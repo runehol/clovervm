@@ -7,16 +7,14 @@
 | Implementation | Partial |
 | Scope | AArch64 compiled managed argument transport, call adaptation, cross-engine entry, return, and safepoint placement |
 | Owning layers | Call-site lowering owns guarded Python adaptation; the AArch64 backend owns argument and result locations; transition adapters own cross-engine reshuffling; the generic allocator and materializer implement the resulting fixed-location constraints and transfers |
-| Validated against | AArch64 adapters, side exits and managed calls at `358fa06d` |
+| Validated against | macOS ARM64 Debug and JIT Release at `494a8e30` (2027-01-01) |
 | Supersedes | N/A |
 | Builds on | [CloverVM Function Calling Convention](function-calling-convention.md) |
 
-AArch64 executes direct and indirect managed calls with fully bound
-arguments from constructed Core graphs. Each adapter restores the SP
-it received. Compiled callers reserve outgoing space once and reuse it
-after every call, including a callee side exit. Automatic tiering is
-opt-in. Python call-site specialization and exception search through
-compiled callers remain open.
+AArch64 executes [guarded positional calls](jit-compiler-and-ir.md#guarded-positional-calls)
+with fully bound arguments. Each adapter restores the SP it received.
+Compiled callers reserve outgoing space once and reuse it after every
+call, including a callee side exit. Automatic tiering is opt-in.
 
 ## Boundary Representation
 
@@ -94,22 +92,23 @@ establish the destination layout, including space for those homes, before
 publishing it. They cannot reinterpret the compiled argument area as a
 complete interpreter parameter window. Recovery copies live overflow arguments into the new vector.
 
-## Planned Guarded Call Adaptation
+## Guarded positional calls
 
-Compiled call sites inline the adaptation predicted by their call inline
-cache. Guards validate the callable, selected `CodeObject`, signature, and
-adaptation assumptions. After all guards pass, optimized adaptation may:
+A fixed-arity call with no receiver insertion already has its arguments
+in parameter order. The guarded callable is a Core dependency and occupies
+no ABI argument slot. A direct call targets a specific compiled version.
+An indirect call additionally needs the selected function in `x20`, which
+can differ from the callable when a class selects a constructor thunk.
 
-- reorder keyword values;
-- insert a bound receiver;
-- select default values;
-- construct other final callee parameters supported by the lowering.
-
-The final adapted parameter vector, not the original bytecode operand order, is
-placed in the JIT calling convention. A guard mismatch takes a pre-call side
-exit. Its recovery reshuffler reconstructs the original bytecode call state
-expected by the interpreter; it does not materialize the speculative adapted
-vector.
+The emitter compares the two tagged inputs of `ValueGuard` in registers
+and branches to recovery on mismatch. A validity check loads the cell
+from the constant pool and tests its valid bit. A failed guard restores
+the original bytecode operands before invocation.
+Calls requiring defaults, keyword reordering or receiver insertion still
+use the interpreter binder. A call with a local handler also exits before
+invocation. [Exception search](single-stack-interpreter.md#exception-unwinding)
+can therefore cross suspended compiled callers without reconstructing a
+handler in any of them.
 
 ## Compiled-Call Allocation Contract
 

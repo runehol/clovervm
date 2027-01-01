@@ -7,7 +7,7 @@
 | Implementation | The indexed 16-byte instruction entry, schema-generated typed views, compact operands and attributes, typed CFG terminators, generic operand traversal and reconstruction, deterministic textual IR printing, instruction poisoning, and graph-rewriter integration are implemented; representative storage measurement and complete Snapshot recovery encodings remain |
 | Scope | Physical instruction storage, typed instruction access, Core value representations, IR-level legality, phase metadata, effects, matching, and compilation lifetime for Core and Semantic IR |
 | Owning layers | The JIT instruction representation owns storage, schema-generated construction, typed access, operand traversal, and reconstruction; the graph builder owns deferred-validation construction; concrete analyses own attached inferred facts and proven-absent effects; the graph rewriter owns staged instruction and parameter-column replacement plus narrow edge splitting; future CFG editing owns general topology mutation |
-| Validated against | `tests/test_jit_storage.cpp`, `tests/test_jit_cfg.cpp`, `tests/test_jit_graph_rewrites.cpp`, and `tests/test_jit_ir_print.cpp` |
+| Validated against | macOS ARM64 Debug and JIT Release at `494a8e30` (2027-01-01) |
 | Supersedes | The open instruction-representation alternatives in [JIT Control-Flow Graph](jit-control-flow-graph.md) and the integer-only instruction reference direction in [JIT Compiler and IR](jit-compiler-and-ir.md) |
 
 Core IR and the optional Semantic IR store instructions in one
@@ -240,7 +240,9 @@ BlockEdge      -> one BlockEdgeId word resolved through CompilationStorage
 Shape          -> one heap-object-pool index resolved as Shape *
 TaggedValueClass -> one word containing a packed semantic tagged-value class
 ValidityCell   -> one heap-object-pool index resolved as ValidityCell *
-BytecodePCOffset     -> one word
+BytecodePCOffset -> one word
+SlotIndex      -> one unsigned word
+ByteOffset     -> two words encoding a signed 64-bit displacement
 ValueConstant  -> one value-pool index resolved as Value
 ```
 
@@ -286,10 +288,17 @@ compile time. Generic reference map and side exit accessors use the family's
 
 A variable operand range is always the final operand declaration. All fixed
 operands therefore occupy kind-constant leading indices in the indirect array,
-followed by the variable tail. `IndirectManagedCall` stores its function at
-operand zero and starts its arguments at operand one. `DirectManagedCall` starts
-at operand zero. In both cases `arguments()[0]` names the first adapted
-argument when present.
+followed by the variable tail. Both Core managed calls start with the
+guarded callable. Lowering removes that operand before allocation.
+
+| Instruction | Fixed operands in order | First argument index |
+|---|---|---|
+| `DirectManagedCall` | callable | 1 |
+| `IndirectManagedCall` | callable, function | 2 |
+| `DirectManagedCallWithRefMap` | none | 0 |
+| `IndirectManagedCallWithRefMap` | function | 1 |
+
+In every form `arguments()[0]` names the first adapted argument when present.
 
 `InstructionOperandTable` is one compilation-owned `std::vector<uint32_t>`.
 Each indirect instruction stores its operands in one contiguous range:
@@ -696,6 +705,26 @@ InlineTagGuard
     expected_class: attr TaggedValueClass
     snapshot: Snapshot
 
+LoadSlot (LoadInlineSlot, LoadOverflowSlot)
+    result: ProgramValue(TaggedValue)
+    base: ProgramValue(TaggedValue)
+    slot_index: attr SlotIndex (uint32_t)
+
+LoadOverflowStorage
+    result: ProgramValue(TaggedValue)
+    base: ProgramValue(TaggedValue)
+
+LoadTaggedValue (MachineSSA and Machine)
+    result: ProgramValue(TaggedValue)
+    base: ProgramValue(TaggedValue)
+    byte_offset: attr ByteOffset (int64_t)
+
+ValueGuard
+    result: ProgramValue(TaggedValue)
+    actual: ProgramValue(TaggedValue)
+    expected: ProgramValue(TaggedValue)
+    snapshot: Snapshot
+
 EliminableValidityCellGuard
 RequiredValidityCellGuard
     result: ProgramValue(TaggedValue)
@@ -705,6 +734,7 @@ RequiredValidityCellGuard
 
 DirectManagedCall
     result: ProgramValue(TaggedValue)
+    callable: ProgramValue(TaggedValue)
     arguments[]: ProgramValue(TaggedValue)
     compiled_target: attr JitCodeObject
     interpreter_return_pc_offset: attr BytecodePCOffset
@@ -718,6 +748,7 @@ DirectManagedCallWithRefMap
 
 IndirectManagedCall
     result: ProgramValue(TaggedValue)
+    callable: ProgramValue(TaggedValue)
     function: ProgramValue(TaggedValue)
     arguments[]: ProgramValue(TaggedValue)
     interpreter_return_pc_offset: attr BytecodePCOffset

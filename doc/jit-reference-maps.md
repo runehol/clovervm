@@ -7,7 +7,7 @@
 | Implementation | Partial |
 | Scope | Writable roots at explicit compiled polls and in callers suspended at collecting calls |
 | Owning layers | Lowering assigns map IDs. Allocation publication selects roots. Materialization resolves locations. AArch64 binds continuations. Each JIT code object owns its table. |
-| Validated against | `358fa06d` (AArch64 managed calls and GC) |
+| Validated against | macOS ARM64 Debug and JIT Release at `494a8e30` (2027-01-01) |
 | Supersedes | N/A |
 
 **AArch64 executes polls and managed calls.** Each stop has a map at
@@ -87,8 +87,9 @@ The collector repairs it before the reload at N.
 
 ## Compiler pipeline
 
-The pipeline accepts translated loop polls and constructed Core graphs
-with fully adapted calls. The Machine IR dump shows the transfers, map ID
+The pipeline accepts translated loop polls and fixed-arity positional
+calls. Lowering inserts entry polls for graphs that can call managed code.
+The Machine IR dump shows the transfers, map ID
 and writable locations at each stop. The [integration tests](../tests/test_aarch64_execution.cpp)
 execute polls and managed calls. Mapped native calls stop at Machine IR.
 
@@ -140,7 +141,8 @@ entry after the parameters, or reuses a leading Core `Poll`. Each call
 and each later poll still gets its own map. The allocator records live
 tagged inputs at entry, including the function in `x20` when needed.
 [Allocation tests](../tests/test_aarch64_execution.cpp) exercise these
-maps on synthetic graphs. Managed calls also execute from constructed Core graphs.
+maps on synthetic graphs. The recursive Fibonacci test checks that both
+translated calls reach MachineSSA and execute the compiled function.
 
 ### Safepoint effects
 
@@ -165,9 +167,9 @@ For example, the current `BoxF64` helper allocates without collecting.
 **Exception handling is independent of safepoint eligibility.** The choice
 between `NativeCall` and `NoSafepointCall` depends only on whether execution
 can reach a safepoint. Neither opcode guarantees that the helper cannot
-raise. Until the JIT supports exception propagation and unwinding,
-[production translation](../src/jit/core_bytecode_translator.cpp) continues
-to reject raising helpers independently of the safepoint check.
+raise. [Production translation](../src/jit/core_bytecode_translator.cpp)
+rejects raising helpers independently of the safepoint check. An exception
+from a managed callee can [cross a compiled caller](single-stack-interpreter.md#exception-unwinding).
 
 Both native call families retain `EffectProfile::MachineState` through
 lowering. A helper can mutate state even when it cannot collect and its
@@ -183,8 +185,9 @@ is visible before lowering assigns a reference map ID.
 
 Core has [two managed call families](../src/jit/instruction.def).
 Their arguments are already adapted to the target's parameter order.
-Production bytecode translation does not yet perform the
-[specialization](#specialization-before-core) required to construct them.
+[Positional call translation](#specialization-before-core) supplies the
+guarded callable as the first operand of both Core forms. It keeps the
+guards live even when the selected target needs no function register.
 
 The direct call’s `compiled_target` attribute holds a resolved
 [`JitCodeObject *`](../src/jit/jit_code_object.h). The heap-object attribute
@@ -194,7 +197,7 @@ Lowering preserves the target without imposing a register constraint.
 An indirect call takes the selected `Function` as a tagged operand and
 has no compiled target attribute. Both forms retain
 the tagged result and `interpreter_return_pc_offset` attribute. The
-[interpreter continuation](jit-compiler-and-ir.md#planned-python-calls)
+[interpreter continuation](jit-compiler-and-ir.md#guarded-positional-calls)
 identifies where the caller resumes in bytecode. The reference map
 identifies writable roots while the caller is suspended. Neither field
 can reconstruct the caller's interpreter state on its own.
@@ -203,19 +206,19 @@ The examples pair each Core call with its lowered form.
 `NoSafepointCall` keeps the same form throughout.
 Parentheses contain value operands and braces contain attributes.
 Each managed form has its own [instruction family](jit-instruction-representation.md).
-`IndirectManagedCall` and its lowered form declare `function` as a fixed,
-named `TaggedValue` operand before the variadic `arguments` range.
-`DirectManagedCall` and its lowered form have only the variadic range.
+Lowering drops `callable` from both calls. Only the indirect form keeps
+a fixed `function` operand before its variadic arguments. A class call
+can guard a class and dispatch through a separate constructor thunk.
 In both cases `arguments()[0]` denotes the first adapted argument when
 present. An indirect call with no arguments still takes the function.
 
 ```text
-DirectManagedCall(args...)
+DirectManagedCall(callable, args...)
     { compiled_target, interpreter_return_pc_offset }
 DirectManagedCallWithRefMap(args...)
     { compiled_target, interpreter_return_pc_offset, reference_map_id }
 
-IndirectManagedCall(function, args...)
+IndirectManagedCall(callable, function, args...)
     { interpreter_return_pc_offset }
 IndirectManagedCallWithRefMap(function, args...)
     { interpreter_return_pc_offset, reference_map_id }
@@ -920,7 +923,7 @@ collection at every safepoint. The trace observer walks the published
 frames and counts only the loop's exact machine continuation. It checks
 that the live object moves at every compiled stop. Zero, one and two
 iterations exercise skipping the loop, falling through and jumping back.
-A subsequent side exit at a global load recovers the relocated parameter
+A subsequent side exit at a cold global load recovers the relocated parameter
 and its local alias before the interpreter collects again. A translated
 identity function still emits a single `ret`.
 
@@ -928,23 +931,12 @@ identity function still emits a single `ret`.
 
 ### Specialization before Core
 
-The proposed specialization uses the Python call's inline cache before
-producing a managed Core call. A general `PythonCall` belongs above Core.
-
-- If the cache is cold or the required adaptation is unsupported,
-  lower the call site to an unconditional side exit at the original call.
-  For example, a variadic call may require tuple packing that
-  specialization cannot yet perform.
-- Otherwise guard the cached assumptions, including callable identity
-  or type and any relevant validity dependencies. A mismatch takes a
-  pre-call side exit. Both paths resume with the original Python call
-  state, before committing the call.
-- Use the resolved function to [adapt arguments](function-call-adaptation.md)
-  into final parameter order, including receiver insertion and defaults
-  where supported. A known compiled target without free variables can
-  then take a direct call with just the arguments. For an indirect call,
-  retain the function for dispatch via `jit_call_entry` and pass it in
-  `x20` even when the eventual compiled body ignores that input.
+The [Core translator](jit-compiler-and-ir.md#guarded-positional-calls)
+uses the inline cache at `CallPositional` when arguments already match
+the target signature. A guard failure recovers the original call operands
+at the call bytecode. Once the call starts, its continuation map describes
+the caller's live roots. Resuming the call bytecode at that point would
+repeat the invocation.
 
 ### Managed call continuations
 
@@ -964,8 +956,11 @@ The return PC identifies the suspended caller's map and owner. The
 After a side exit the preserved compiled record still holds the caller's
 original link. Both `cl_resume_jit_from_side_exit` and
 `cl_resume_jit_from_interpreter` identify a JIT-to-interpreter adapter.
-The caller’s `interpreter_return_pc_offset` remains IR metadata. Exception
-search across compiled callers still needs separate support.
+The caller’s `interpreter_return_pc_offset` remains IR metadata.
+[Exception search](single-stack-interpreter.md#exception-unwinding)
+counts discarded machine calls across compiled frames and adapters.
+It needs no handler state from the map because calls with local handlers
+exit before invocation.
 
 ### Fused closure entry
 

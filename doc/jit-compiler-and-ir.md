@@ -7,7 +7,7 @@
 | Implementation | Partial |
 | Scope | JIT pipeline, Core IR, exit state, effects, backend lowering, and compiled execution contracts |
 | Owning layers | The JIT owns IR and compiled execution; bytecode, runtime frames, object semantics, and reclamation remain authoritative contracts |
-| Validated against | `57c093f2` (2026-08-07) and the focused JIT instruction, CFG, rewrite, allocation-constraint, emitter, code-cache, and executable AArch64 tests. Guard loads and pool publication checked at `b47c67f1`. Compiled entry and reference maps at `308bad6e` (2026-12-27) |
+| Validated against | macOS ARM64 Debug and JIT Release at `494a8e30` (2027-01-01) |
 | Supersedes | N/A |
 
 This document defines the durable architecture and IR contracts for the
@@ -146,8 +146,8 @@ root selection rule for active polls and suspended callers.
 
 ### Initial runtime policy
 
-The interpreter and AArch64 JIT share a managed frame header. Below FP the
-JIT uses [spill storage](jit-register-allocation.md#managed-jit-frame)
+Interpreted and framed AArch64 JIT activations share a two-word machine record.
+Below FP the JIT uses [spill storage](jit-register-allocation.md#managed-jit-frame)
 for tagged values, raw words and unboxed floats. Interpreter recovery
 destinations can overlap this storage. A side exit reconstructs the
 interpreter state before the interpreter can service a pending poll.
@@ -199,7 +199,8 @@ Exit state must therefore distinguish:
 - pre-effect exits that resume at the current bytecode;
 - exits after a committed result that resume at a later bytecode state.
 
-The current JIT does not model general compiled exception unwinding.
+[Exception search](single-stack-interpreter.md#exception-unwinding) crosses
+compiled callers. Local handlers still run in interpreted frames.
 A replayable operation that would raise exits before taking the exception
 and retries the bytecode in the interpreter. Compiled trusted-handler
 calls are restricted to non-raising handlers. Supporting a handler that
@@ -212,11 +213,11 @@ Snapshot and replay point, not merely the same successful-path computation.
 
 ### Calls and runtime boundaries
 
-The current interpreter-to-JIT entry path shares the frame header and
-loads supported arguments into their ABI registers. Direct compiled
-Python calls and return adapters remain future work. The implemented
-entry path and planned call transport are described separately in
-[AArch64 JIT Calling Convention](aarch64-jit-calling-convention.md).
+AArch64 uses [two entry conventions](aarch64-jit-calling-convention.md#cross-engine-calls).
+Indirect dispatch selects the entry for the caller's convention on the
+callee's `CodeObject`. A direct call selects an exact compiled version.
+When execution modes differ, an adapter translates arguments and restores
+the incoming stack pointer on return.
 The active `ThreadState *` is reserved execution context rather than an SSA
 entry value. On AArch64 it remains in fixed `x25` throughout compiled
 execution. Framed functions use `x29` directly as the compiled frame pointer
@@ -224,8 +225,8 @@ and can allocate `x21`. Tagged Python arguments zero through
 seven use `x0` through `x7`. Native-helper lowering moves `x25` into platform
 argument register `x0` when calling a helper whose first C ABI argument is
 `ThreadState *`.
-Every frame retains both its canonical interpreted continuation and an
-executable compiled return target.
+An interpreted frame records its bytecode continuation. A suspended
+compiled caller has a machine return PC for exact reference map lookup.
 
 The exact frame header, target return sequences, post-return stack position,
 and interpreter-return thunk are defined by the
@@ -234,31 +235,78 @@ discipline, re-entry, native result transport, and root publication across C or
 C++ calls are defined by
 [Native/Managed Boundary Contracts](native-managed-boundaries.md).
 
-The only calls emitted on the current AArch64 path are
-[restricted native calls](aarch64-jit-calling-convention.md#restricted-trusted-handler-calls).
+AArch64 also emits [restricted native calls](aarch64-jit-calling-convention.md#restricted-trusted-handler-calls).
 Live values can survive them in registers or ordinary spill slots.
 
-### Planned Python calls
+### Cached global reads
 
-AArch64 executes managed calls from constructed Core graphs. Python
-call-site specialization remains future work. A Python call may
-be the successful action of an overloaded operator IC. State required for
-a continuing call must be available on the successful path, even when
-no speculative exit is taken.
+[`LdaGlobal` and `LdaGlobalTo`](../src/jit/core_bytecode_translator.cpp)
+share a lookup. The first writes the accumulator. The second writes its
+destination register and preserves the accumulator. A cold or invalid
+cache resumes the interpreter at the load. A valid cache supplies a
+storage owner (the module or its builtins), a physical slot and a lookup
+validity cell. Core retains the owner as a managed constant.
 
-Core uses `DirectManagedCall` for an exact compiled version with no free
-variables. Guards and argument adaptation may use the function before
-the call. Once those uses die, the call itself needs only the adapted
-arguments. `IndirectManagedCall` takes the selected function as a fixed
-operand for dispatch, including calls to closures. Neither call takes
-a snapshot. [Lowering](jit-reference-maps.md#call-instructions-and-lowering)
-adds a reference map ID for GC while preserving the interpreter return PC
-as an instruction attribute. For ordinary calls and single-step protocols,
-it is the next bytecode PC after the logical call. For a step in a
-multi-step operator protocol, it is the PC of the paired continuation bytecode,
-such as `CheckOperatorNotImplemented`. Neither family has an optional
-NotImplemented-specific attribute or variant.
+```text
+owner = Const(module)
+checked = RequiredValidityCellGuard(owner, snapshot, cell)
+value = LoadInlineSlot(checked, slot_index)
+```
 
+An overflow slot replaces the last line with two loads.
+
+```text
+storage = LoadOverflowStorage(checked)
+value = LoadOverflowSlot(storage, slot_index)
+```
+
+The cell protects the lookup location. Rebinding an existing name can
+leave it valid, so every read loads the current value. Deletion or
+shadowing a builtin can invalidate the lookup. A failed guard resumes
+at the original bytecode, where lookup can find a different binding or
+raise `NameError`. Even when the value is unused, the guard must survive
+[dead-code elimination](../src/jit/dead_code_elimination.cpp).
+
+The overflow object is an internal tagged reference visible to GC.
+[Lowering](../src/jit/machine_ssa_lowering.cpp) derives byte offsets from
+the runtime layouts and emits `LoadTaggedValue` for each read. Keep the
+loads in order until memory dependencies account for both slot writes
+and replacement of overflow storage.
+
+### Guarded positional calls
+
+[`CallPositional`](../src/jit/core_bytecode_translator.cpp) accepts a
+warm exact-callable cache with fixed arity and no receiver insertion.
+The instruction fixes the argument count. The interpreter handles cold
+sites, other binding or adaptation modes, calls covered by a local
+exception handler, and the builtin functions `globals` and `locals`.
+These cases exit before invocation with the original callable and arguments.
+
+`ValueGuard(actual, expected, snapshot)` compares two tagged values by
+their bits and forwards `actual` on success. The call site supplies the
+cached identity as `expected`. A mutable lookup cell adds an
+`EliminableValidityCellGuard` on that result. Both checks use the same
+pre-call snapshot. A global lookup guard alone cannot establish callable
+identity because the slot can be rebound.
+
+In Core, `ValueGuard` and `EliminableValidityCellGuard` can disappear
+with their last use. `RequiredValidityCellGuard` also carries the
+`ControlFlow` effect, so it survives even when the load is dead.
+Both validity checks lower to `ValidityCellGuardWithSideExit`.
+
+Both Core calls consume the guarded callable, keeping the checks live.
+For a class call this value is the class, while the selected function
+is its constructor thunk. A compiled target without free variables can
+use `DirectManagedCall`. Otherwise `IndirectManagedCall` takes the selected
+function for dispatch. [MachineSSA lowering](jit-reference-maps.md#call-instructions-and-lowering)
+drops the callable dependency once the guards carry control-flow effects.
+It preserves the next bytecode PC and adds a reference map for the
+suspended caller. The call itself takes no snapshot.
+
+### Multi-step operator calls
+
+For a Python call in a multi-step operator protocol, the continuation
+is the paired bytecode, such as `CheckOperatorNotImplemented`.
 Such a call is followed by an explicit `CheckNotImplemented` Core instruction.
 The check consumes the call result and forwards the same tagged value on the
 successful path. If the result is the `NotImplemented` singleton, compiled code
@@ -933,9 +981,10 @@ property.
 The implemented forwarding instruction kinds are:
 
 ```text
-Core:    ShapeGuard, EliminableValidityCellGuard, RequiredValidityCellGuard,
+Core:    ShapeGuard, ValueGuard, EliminableValidityCellGuard, RequiredValidityCellGuard,
          InlineTagGuard, CheckNotImplemented
-MachineSSA: ShapeGuardWithSideExit, ValidityCellGuardWithSideExit,
+MachineSSA: ShapeGuardWithSideExit, ValueGuardWithSideExit,
+         ValidityCellGuardWithSideExit,
          InlineTagGuardWithSideExit
 ```
 
@@ -1939,7 +1988,7 @@ The corresponding higher-effort polymorphic example is in
 - the precise effect taxonomy and alias model;
 - the runtime classification of stable-shape values;
 - how aggressively mutable-shape and validity checks can be optimized;
-- compiled exception handling and cross-frame unwinding;
+- handler recovery after a compiled call has committed and compiled landing pads;
 - final tracing, traceback, and stack-observability policy.
 
 ### Transitions, maps, and backend lifecycle

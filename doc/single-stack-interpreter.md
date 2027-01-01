@@ -7,14 +7,14 @@
 | Implementation | Interpreter calls and AArch64 JIT entries use the native stack in [#357](https://github.com/runehol/clovervm/pull/357). Incremental positional and explicit keyword allocation landed in [#437](https://github.com/runehol/clovervm/pull/437) and [#438](https://github.com/runehol/clovervm/pull/438). |
 | Scope | One native stack for Python frames, C++ and any generated code on every supported platform, with AArch64 and x86-64 examples |
 | Owning layers | The interpreter owns Python calls and dispatch. Assembly routines own physical stack transitions. The JIT owns compiled frames and recovery. The runtime owns exception search, native entry and root publication. |
-| Validated against | Single-stack runtime at `1f3fba7b` and AArch64 managed calls and recovery at `358fa06d` |
+| Validated against | Migration in [#357](https://github.com/runehol/clovervm/pull/357) and macOS ARM64 Debug and JIT Release at `494a8e30` (2027-01-01) |
 | Supersedes | N/A |
 
 Python frames, C++ helpers and compiled code share the native stack.
 The [implementation plan](single-stack-implementation-plan.md) records
 the completed migration and port checks. AArch64 executes compiled
-polls and managed calls from constructed Core graphs. Python call-site
-specialization and mixed-frame exception unwinding remain [Stage 4 work](single-stack-implementation-plan.md#4-enable-compiled-safepoints-and-direct-calls).
+polls and [guarded positional calls](jit-compiler-and-ir.md#guarded-positional-calls).
+Exceptions can cross compiled callers to reach an interpreted handler.
 
 **The callee owns its frame. The caller owns argument cleanup on both
 AArch64 and x86-64.** The callee restores the caller FP and returns through
@@ -1005,34 +1005,29 @@ The walker could then skip the opaque frames.
 
 ## Exception unwinding
 
-[Interpreter search and tracing](../src/runtime/interpreter.cpp) skip
-adjacent adapters after a side exit. Searching through an actual compiled
-caller remains future work. The following describes the intended search.
+[Exception search](../src/runtime/interpreter.cpp) starts with the
+raising interpreted frame. At each interpreted frame it tests the byte
+before the continuation against the bytecode exception table. That byte
+belongs to the raising or suspended instruction even for wide operands.
 
-Search for the innermost applicable handler or cleanup before discarding
-frames. Each frame kind supplies its own lookup key.
-
-| Frame | Raising here | Suspended at a call |
-|---|---|---|
-| Interpreted | Raising bytecode PC | Saved bytecode continuation minus one byte, as in the [current search](https://github.com/runehol/clovervm/blob/5e7fd917d4c669e0d4c877c5a8d5b5ff9132acd4/src/runtime/interpreter.cpp#L598-L629) |
-| Compiled | Raising machine PC | Machine return PC recorded for that call |
-
-If B raises into compiled A, the return PC into A identifies both the
-executing version and its exceptional destination. Skip frames without a handler
-or cleanup, respecting native boundaries. Restore the target state and
-preserve A's incoming link for its eventual return.
+When there is no local handler, the search follows saved frame pointers
+and classifies each return PC using the VM. It skips both kinds of adapter
+and any compiled callers until it finds the next interpreted frame.
+Compiled calls covered by a local handler exit **before** invocation, so
+skipping a compiled frame cannot bypass a handler. The native entry
+adapter catches an escaping exception before search reaches C++.
 
 ### Interpreted catch transfer
 
-`propagate_pending_exception` counts one discarded call each time the search
-moves to an interpreted caller. A handler in the raising frame has count
-zero. The catching frame keeps its incoming return address. The native
-entry adapter catches an escaping exception before the search reaches C++.
+[`ExceptionalTarget::discarded_frames`](../src/runtime/exception_handling.h)
+counts every machine call discarded along the way, including each adapter
+call. A handler in the raising frame has count zero. The catching frame
+keeps its incoming return address. Synthetic markers add nothing to the
+count. The real `bl` during side-exit recovery accounts for the extra
+adapter return even when two adapters are adjacent.
 
-This count suffices for the current x86-64 interpreter. A mixed-frame
-unwinder must count the actual machine calls it skips, including adapter
-calls, before adjusting a protected return stack. AArch64 catch transfer
-does not yet adjust a Guarded Control Stack.
+The x86-64 interpreter uses this count when adjusting an active shadow
+stack. AArch64 catch transfer does not yet adjust a Guarded Control Stack.
 
 The tail transfer uses the opcode convention. The accumulator register
 (`x20` or `r12`) carries the raw count. The other arguments are the target
@@ -1048,7 +1043,9 @@ exception stays in `ThreadState`.
 
 ### Exceptional side exits
 
-**The raising instruction owns the exceptional snapshot.** At compilation
+This is the proposed extension for calls that execute under a local
+handler in compiled code. **The raising instruction owns the exceptional
+snapshot.** At compilation
 time, use the [bytecode exception table](https://github.com/runehol/clovervm/blob/5e7fd917d4c669e0d4c877c5a8d5b5ff9132acd4/src/bytecode/code_object.h#L706-L717)
 to find the local handler PC. Capture the interpreter state required at
 that entry for each operation that can raise or propagate an exception
@@ -1235,9 +1232,12 @@ covers ordinary and implicit calls, entry and return, collection, exception
 transfer and AArch64 side exits. Both ports require a walkable native frame
 chain. The separate stack, sentinel and saved frontier are gone.
 
-Stage 4 verifies root repair in compiled callers suspended at direct
-calls and across interpreted callbacks. Recovering live values on
-exceptional paths through compiled callers remains open.
+[AArch64 execution tests](../tests/test_aarch64_execution.cpp) verify
+root repair across direct calls and interpreted callbacks. They also
+raise through translated direct and indirect calls, check exception
+identity and count the raising operation once. A protected call recovers
+its handler's local before invoking the callee in the interpreter.
+Reconstructing a local handler after a compiled call has begun remains open.
 
 ## Evidence and open questions
 
