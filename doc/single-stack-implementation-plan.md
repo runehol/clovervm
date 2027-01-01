@@ -168,7 +168,11 @@ predates that additional test.
   writable roots across native re-entry and exceptional returns.
 - [ ] Emit compiled reference maps and trace the source `CodeObject`
   from its compiled version.
-- [ ] Implement compiled polling with writable roots and a preserved
+- [x] Publish the [shared AArch64 poll stub](aarch64-jit-calling-convention.md#shared-poll-stub).
+  Verify register preservation and [moving collection through a generated
+  caller](../tests/test_aarch64_execution.cpp), including owner tracing
+  and repair of caller-saved, callee-saved and stack roots.
+- [ ] Emit compiler-generated polls with writable roots and a preserved
   return address. Inspect a straight-line non-allocating leaf for zero
   polls and a looping leaf for backedge polls only.
 - [ ] Run the [code lifetime test](single-stack-interpreter.md#verification).

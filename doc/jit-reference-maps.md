@@ -7,10 +7,10 @@
 | Implementation | Partial |
 | Scope | Writable roots at explicit compiled polls and in callers suspended at collecting calls |
 | Owning layers | Lowering assigns map IDs. Allocation publication selects roots. Materialization resolves locations. AArch64 binds continuations. Each JIT code object owns its table. |
-| Validated against | `6cce1145` (2027-01-01) |
+| Validated against | `eb005a57` (2027-01-01) |
 | Supersedes | N/A |
 
-**Implemented through root scanning.** The compiler builds precise maps for
+**Implemented through the shared AArch64 poll stub.** The compiler builds precise maps for
 explicit polls and collecting calls through Machine IR. The AArch64 backend
 can bind a map to a return address and publish the table with the code.
 The emitter still rejects instructions that can enter a safepoint, so
@@ -825,13 +825,16 @@ remain unchanged during collection.
 
 The [managed frame walker](../src/memory/managed_frame_roots.h) scans
 interpreted and mapped frames. [Synthetic walks](../tests/test_jit_code_object.cpp)
-exercise this path with published maps. Executable stops still need
-instruction emission, publication of the stopped frame and resumption
-from the repaired cells.
+exercise this path with published maps. The
+[AArch64 execution tests](../tests/test_aarch64_execution.cpp) also call
+the [shared poll stub](aarch64-jit-calling-convention.md#shared-poll-stub)
+from a hand-assembled caller inside a managed entry. A full collection
+marks the caller's exact code object and moves three independent objects.
+The caller resumes with the forwarded addresses in `x0`, `x24` and `fp[-1]`.
 
-The first target is [one executable poll](#first-executable-poll) in a
-compiled frame entered from the interpreter. Direct managed calls,
-fused closure entry and native reentry are separate extensions.
+The next target is [a compiler-generated loop poll](#first-executable-poll).
+Direct managed calls, fused closure entry and native reentry are separate
+extensions.
 
 ### Finding a map from a stopped frame
 
@@ -849,7 +852,7 @@ The lookup result alone does not root the object.
 The [scanner](../src/memory/managed_frame_roots.h) visits set bits in
 each bitmap word. Stack bit `i` selects `fp[highest_slot - i]`. Register
 bit `i` selects word `i` in the stopped thread's GPR image. The scanner
-always receives the first 32 register words as a fixed-size span. Only
+receives the GPR area as a fixed-size `SavedGprSpan`. Only
 selected cells need to hold tagged values. Suspended callers must spill
 live register references and have a zero register mask. Only the active
 poll can use the register image.
@@ -886,8 +889,8 @@ Both types of stop use the same [binding mechanism](#registering-continuations).
 
 The [existing visibility invariant](jit-register-allocation.md#frame-visibility-at-safepoints)
 keeps raw spills invisible to GC until the frame returns or completes
-recovery. A continuing poll changes that invariant. The first executable
-test must collect inside a loop and resume in the same compiled activation
+recovery. A continuing poll changes that invariant. The first compiler-generated
+poll test must collect inside a loop and resume in the same compiled activation
 with a relocated object.
 
 1. **Emit the poll.** Insert `Poll` in the
@@ -897,8 +900,7 @@ with a relocated object.
    conditional jumps. Extend the [frame decision](../src/jit/aarch64_cfg_emitter.cpp)
    to treat `PollWithRefMap` as a potential call. Emit the slow call
    and bind its continuation before branching back to the fast path.
-   Preserve allocatable registers and outgoing slots. Keep executable
-   polling disabled until the runtime can scan and resume the frame.
+   Preserve allocatable registers and outgoing slots.
 2. **Publish a compiled stop.** Preserve the managed FP and machine
    continuation in the native chain for the [published walk](../src/runtime/thread_state.cpp).
    Save the GPRs in the stopped thread's
