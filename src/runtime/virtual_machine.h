@@ -98,6 +98,12 @@ namespace cl
 
         ThreadState *get_default_thread() { return threads[0].get(); }
 
+        // The slab is borrowed from its owning code cache.
+        jit::CodeCacheSlab *lookup_code_cache_slab(MachineAddress pc) const
+        {
+            return code_cache_slabs_.lookup(pc);
+        }
+
         ThreadState *make_new_thread();
         [[nodiscard]] Result<const jit::AArch64Stubs *, jit::JitCodeError>
         aarch64_stubs(ThreadState &thread);
@@ -570,6 +576,9 @@ namespace cl
         void initialize_module_bootstrap(std::span<const std::wstring> argv);
         void initialize_builtins(std::span<const std::wstring> argv);
         char *allocate_immortal(size_t n_bytes);
+
+        // Slabs unregister before this index is destroyed.
+        jit::CodeCacheSlabIndex code_cache_slabs_;
 
         // Declared before the slab pool so immortal JIT mappings are destroyed
         // after every heap object and thread that may still refer to them.
