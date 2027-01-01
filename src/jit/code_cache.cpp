@@ -1,5 +1,7 @@
 #include "jit/code_cache.h"
 
+#include "jit/code_cache_slab.h"
+
 #include <algorithm>
 #include <bit>
 #include <cassert>
@@ -38,137 +40,85 @@ namespace cl::jit
         }
     }  // namespace
 
-    class CodeCacheSlab
+    CodeCacheSlab::CodeCacheSlab(
+        std::unique_ptr<PlatformCodeSlab> platform_slab, size_t page_size,
+        size_t code_granularity, bool dedicated, CodeCacheSlabIndex *slab_index)
+        : platform_slab_(std::move(platform_slab)), page_size_(page_size),
+          code_granularity_(code_granularity), dedicated_(dedicated),
+          pool_frontier_(platform_slab_->size()), slab_index_(slab_index)
     {
-    public:
-        CodeCacheSlab(std::unique_ptr<PlatformCodeSlab> platform_slab,
-                      size_t page_size, size_t code_granularity, bool dedicated,
-                      CodeCacheSlabIndex *slab_index)
-            : platform_slab_(std::move(platform_slab)), page_size_(page_size),
-              code_granularity_(code_granularity), dedicated_(dedicated),
-              pool_frontier_(platform_slab_->size()), slab_index_(slab_index)
+        assert(platform_slab_ != nullptr);
+        assert(platform_slab_->size() % page_size == 0);
+        // Register the full span once. Only the version index can tell
+        // whether a PC in this slab belongs to published code.
+        if(slab_index_)
         {
-            assert(platform_slab_ != nullptr);
-            assert(platform_slab_->size() % page_size == 0);
-            // Register the full span once. Only the version index can tell
-            // whether a PC in this slab belongs to published code.
-            if(slab_index_)
-            {
-                const MachineAddress begin = code_address(0);
-                slab_index_->insert(
-                    begin, begin.offset_by(platform_slab_->size()), *this);
-            }
+            const MachineAddress begin = code_address(0);
+            slab_index_->insert(begin, begin.offset_by(platform_slab_->size()),
+                                *this);
+        }
+    }
+
+    CodeCacheSlab::~CodeCacheSlab()
+    {
+        if(slab_index_)
+            slab_index_->remove(code_address(0));
+    }
+
+    Result<CodeAllocation, JitCodeError>
+    CodeCacheSlab::commit(size_t code_offset, size_t encoded_code_size,
+                          size_t pool_offset, size_t pool_size)
+    {
+        size_t committed_size = align_up(encoded_code_size, code_granularity_);
+        assert(code_frontier_ == code_offset);
+        assert(pool_offset <= pool_frontier_);
+        code_frontier_ += committed_size;
+        pool_frontier_ = pool_offset;
+
+        CL_TRY(platform_slab_->commit(code_offset, committed_size, pool_offset,
+                                      pool_size));
+        platform_slab_->begin_code_write();
+        return Result<CodeAllocation, JitCodeError>::ok(
+            CodeAllocation({static_cast<std::byte *>(
+                                platform_slab_->write_pointer_at(code_offset)),
+                            committed_size},
+                           code_slice(code_offset, committed_size),
+                           constant_pool(pool_offset, pool_size),
+                           platform_slab_->data_address_at(pool_offset), this,
+                           code_offset, encoded_code_size));
+    }
+
+    Result<void, JitCodeError>
+    CodeCacheSlab::publish(CodeAllocation &allocation)
+    {
+        CL_TRY(platform_slab_->publish(allocation.code_offset_,
+                                       allocation.encoded_code_size_,
+                                       allocation.code.capacity()));
+
+        return Result<void, JitCodeError>::ok();
+    }
+
+    bool CodeCacheSlab::reservation_fits(size_t reserved_code_size,
+                                         size_t pool_size,
+                                         size_t pool_alignment) const
+    {
+        size_t slab_size = platform_slab_->size();
+        if(reserved_code_size > slab_size - code_frontier_)
+        {
+            return false;
         }
 
-        ~CodeCacheSlab()
+        if(pool_size > pool_frontier_)
         {
-            if(slab_index_)
-                slab_index_->remove(code_address(0));
+            return false;
         }
+        size_t new_pool_frontier =
+            aligned_pool_offset(pool_frontier_, pool_size, pool_alignment);
+        size_t new_code_frontier = code_frontier_ + reserved_code_size;
 
-        bool can_propose(size_t pessimistic_code_capacity, size_t pool_size,
-                         size_t pool_alignment) const
-        {
-            if(dedicated_)
-            {
-                return false;
-            }
-            return reservation_fits(pessimistic_code_capacity, pool_size,
-                                    pool_alignment);
-        }
-
-        MachineAddress code_address(size_t offset) const
-        {
-            return platform_slab_->executable_address_at(offset);
-        }
-
-        MachineAddress constant_pool_address(size_t offset) const
-        {
-            return platform_slab_->data_address_at(offset);
-        }
-
-        size_t code_frontier() const { return code_frontier_; }
-        size_t pool_frontier() const { return pool_frontier_; }
-
-        CodeSlice code_slice(size_t offset, size_t capacity) const
-        {
-            return CodeSlice(platform_slab_->executable_address_at(offset),
-                             capacity);
-        }
-
-        std::span<std::byte> constant_pool(size_t offset, size_t size) const
-        {
-            return {static_cast<std::byte *>(
-                        platform_slab_->write_pointer_at(offset)),
-                    size};
-        }
-
-        Result<CodeAllocation, JitCodeError> commit(size_t code_offset,
-                                                    size_t encoded_code_size,
-                                                    size_t pool_offset,
-                                                    size_t pool_size)
-        {
-            size_t committed_size =
-                align_up(encoded_code_size, code_granularity_);
-            assert(code_frontier_ == code_offset);
-            assert(pool_offset <= pool_frontier_);
-            code_frontier_ += committed_size;
-            pool_frontier_ = pool_offset;
-
-            CL_TRY(platform_slab_->commit(code_offset, committed_size,
-                                          pool_offset, pool_size));
-            platform_slab_->begin_code_write();
-            return Result<CodeAllocation, JitCodeError>::ok(CodeAllocation(
-                {static_cast<std::byte *>(
-                     platform_slab_->write_pointer_at(code_offset)),
-                 committed_size},
-                code_slice(code_offset, committed_size),
-                constant_pool(pool_offset, pool_size),
-                platform_slab_->data_address_at(pool_offset), this, code_offset,
-                encoded_code_size));
-        }
-
-        void end_code_write() { platform_slab_->end_code_write(); }
-
-        Result<void, JitCodeError> publish(CodeAllocation &allocation)
-        {
-            CL_TRY(platform_slab_->publish(allocation.code_offset_,
-                                           allocation.encoded_code_size_,
-                                           allocation.code.capacity()));
-
-            return Result<void, JitCodeError>::ok();
-        }
-
-    private:
-        bool reservation_fits(size_t reserved_code_size, size_t pool_size,
-                              size_t pool_alignment) const
-        {
-            size_t slab_size = platform_slab_->size();
-            if(reserved_code_size > slab_size - code_frontier_)
-            {
-                return false;
-            }
-
-            if(pool_size > pool_frontier_)
-            {
-                return false;
-            }
-            size_t new_pool_frontier =
-                aligned_pool_offset(pool_frontier_, pool_size, pool_alignment);
-            size_t new_code_frontier = code_frontier_ + reserved_code_size;
-
-            size_t lowest_pool_page = align_down(new_pool_frontier, page_size_);
-            return new_code_frontier <= lowest_pool_page;
-        }
-
-        std::unique_ptr<PlatformCodeSlab> platform_slab_;
-        size_t page_size_;
-        size_t code_granularity_;
-        bool dedicated_;
-        size_t code_frontier_ = 0;
-        size_t pool_frontier_;
-        CodeCacheSlabIndex *slab_index_;
-    };
+        size_t lowest_pool_page = align_down(new_pool_frontier, page_size_);
+        return new_code_frontier <= lowest_pool_page;
+    }
 
     CodeAllocation::CodeAllocation(std::span<std::byte> writable_code,
                                    CodeSlice code,
