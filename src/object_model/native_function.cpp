@@ -57,7 +57,8 @@ namespace cl
         TrustedHandlerResolver trusted_handler_resolver = nullptr,
         NativeFunctionMetadata metadata = {})
     {
-        TValue<CodeObject> code = vm->make_immortal_object_value<CodeObject>(
+        ThreadState *thread = vm->get_default_thread();
+        TValue<CodeObject> code = thread->make_object_value<CodeObject>(
             nullptr, vm->global_builtins_module(), nullptr, name);
         FunctionSignature &signature = code.extract()->function_signature;
         signature.n_parameters = n_parameters;
@@ -79,7 +80,7 @@ namespace cl
         for(uint32_t idx = 0; idx < n_keyword_parameter_names; ++idx)
         {
             code.extract()->function_keyword_remap.add(
-                vm->get_default_thread(), code.extract(),
+                thread, code.extract(),
                 vm->get_or_create_interned_string_value(
                     keyword_parameter_names[idx]),
                 static_cast<uint16_t>(first_keyword_parameter_index + idx));
@@ -112,7 +113,7 @@ namespace cl
         }
         code.extract()->trusted_handler_resolver = trusted_handler_resolver;
         return Expected<TValue<Function>>::ok(
-            vm->make_immortal_object_value<Function>(
+            thread->make_object_value<Function>(
                 code, docstring, default_parameters,
                 Optional<TValue<Tuple>>::none(), metadata));
     }

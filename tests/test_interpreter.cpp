@@ -8420,6 +8420,43 @@ run()
     EXPECT_FALSE(thread->has_pending_exception());
 }
 
+TEST(Interpreter, native_functions_retain_their_code_only_while_reachable)
+{
+    test::VmTestContext context;
+    ThreadState *thread = context.thread();
+    ThreadState::ActivationScope active(thread);
+    auto check = [&](TValue<Function> fn) {
+        ASSERT_TRUE(fn.raw_value().is_collectible_ptr());
+        ASSERT_TRUE(
+            fn.extract()->code_object.value().raw_value().is_collectible_ptr());
+        CodeObject *code = fn.extract()->code_object.extract();
+        Function *unrooted;
+        {
+            StackRoot<TValue<Function>> root(thread, fn);
+            const int64_t before = root.raw_value().as.integer;
+            ASSERT_TRUE(context.collect_at_safepoint());
+            EXPECT_NE(before, root.raw_value().as.integer);
+            EXPECT_EQ(code, root.extract()->code_object.extract());
+            // Calling it here would also root it in the entry adapter's call
+            // IC.
+            unrooted = root.extract();
+        }
+        ASSERT_TRUE(context.collect_at_safepoint(
+            [&](const gc::CloverHeapAdapter &marks) {
+                EXPECT_EQ(nullptr, test::trace_survivor(marks, unrooted));
+                EXPECT_FALSE(marks.is_marked(code));
+            }));
+    };
+    check(make_intrinsic_function(&context.vm(), native_zero).value());
+    check(make_extension_function(
+              &context.vm(), interned_string(thread, L"answer"),
+              +[](clover_context *ctx) {
+                  return allocate_handle(ctx, Value::from_smi(17));
+              },
+              Optional<TValue<String>>::none())
+              .value());
+}
+
 TEST(Interpreter, native_target_capacity_survives_builder_move)
 {
     test::VmTestContext context;
@@ -11740,12 +11777,12 @@ TEST(Interpreter, builtin_type_classes_are_vm_roots_and_builtins)
         test_context.vm().get_or_create_interned_string_value(L"__add__");
     TValue<String> dunder_doc_name =
         test_context.vm().get_or_create_interned_string_value(L"__doc__");
+    // The immortal class must retain its collectible methods.
+    ASSERT_TRUE(test_context.collect_at_safepoint());
     Value str_method = str_class->get_own_property(dunder_str_name);
     Value add_method = str_class->get_own_property(dunder_add_name);
     ASSERT_TRUE(has_native_layout<Function>(str_method));
     ASSERT_TRUE(has_native_layout<Function>(add_method));
-    EXPECT_TRUE(heap_ptr_is_immortal(str_method.get_ptr<Object>()));
-    EXPECT_TRUE(heap_ptr_is_immortal(add_method.get_ptr<Object>()));
     Optional<TValue<String>> str_docstring =
         native_cast<Function>(str_method)->docstring.value();
     Optional<TValue<String>> add_docstring =

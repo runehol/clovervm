@@ -5237,9 +5237,10 @@ probe()
             }
             source += L")\n";
             fixture.execute_module(source.c_str());
-            TValue<Function> fn =
+            StackRoot<TValue<Function>> fn(
+                fixture.thread(),
                 make_intrinsic_function(fixture.thread()->get_machine(), target)
-                    .value();
+                    .value());
             EXPECT_EQ(Value::None(), fixture.call(L"caller", fn.raw_value()));
 
             ManagedCallObserver observer;
@@ -5283,8 +5284,9 @@ def invoke(fn):
             return thread->call_clovervm_function(
                 TValue<Function>::from_value_assumed(callback));
         };
-        TValue<Function> fn =
-            make_intrinsic_function(thread->get_machine(), +reenter).value();
+        StackRoot<TValue<Function>> fn(
+            thread,
+            make_intrinsic_function(thread->get_machine(), +reenter).value());
         auto call = [&](Value held) {
             return fixture.call(L"caller", fn.raw_value(),
                                 fixture.function(L"collect").raw_value(), held);
@@ -5349,11 +5351,12 @@ def invoke(fn):
             source += L")\n";
             fixture.execute_module(source.c_str());
             ThreadState *thread = fixture.thread();
-            TValue<Function> fn =
+            StackRoot<TValue<Function>> fn(
+                thread,
                 make_extension_function(
                     thread->get_machine(), interned_string(thread, L"digits"),
                     target, Optional<TValue<String>>::none())
-                    .value();
+                    .value());
             EXPECT_EQ(Value::from_smi(interpreted),
                       fixture.call(L"caller", fn.raw_value()));
             ASSERT_TRUE(fixture.jit_compile(L"caller"));
@@ -5400,11 +5403,12 @@ def invoke(fn):
             return arg;
         };
         ThreadState *thread = fixture.thread();
-        TValue<Function> fn =
+        StackRoot<TValue<Function>> fn(
+            thread,
             make_extension_function(thread->get_machine(),
                                     interned_string(thread, L"reenter"),
                                     +reenter, Optional<TValue<String>>::none())
-                .value();
+                .value());
         auto check = [&] {
             StackRoot<TValue<Float>> held(
                 thread, thread->make_object_value<Float>(42.0));
