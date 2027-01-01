@@ -111,9 +111,11 @@ namespace cl::jit
         auto *graph = builder.finalize();
 
         ASSERT_TRUE(lower_to_machine_ssa(session, *graph));
-        ASSERT_EQ(3u, entry->instructions().size());
-        ASSERT_EQ(2u, graph->reference_map_count());
-        for(uint32_t i = 0; i < 2; ++i)
+        ASSERT_EQ(4u, entry->instructions().size());
+        EXPECT_EQ(InstructionKind::PollWithRefMap,
+                  entry->instruction_at(0).kind());
+        ASSERT_EQ(3u, graph->reference_map_count());
+        for(uint32_t i = 0; i < 3; ++i)
         {
             Instruction mapped = entry->instruction_at(i);
             ASSERT_TRUE(mapped.has_reference_map());
@@ -123,11 +125,11 @@ namespace cl::jit
             EXPECT_TRUE(mapped.may_enter_safepoint());
         }
         auto first =
-            entry->instruction_at(0).as<ManagedCallWithRefMapInstruction>();
+            entry->instruction_at(1).as<ManagedCallWithRefMapInstruction>();
         EXPECT_TRUE(first.arguments().empty());
         EXPECT_EQ(target.get(), first.compiled_target());
         EXPECT_EQ(17u, first.interpreter_return_pc_offset());
-        auto second = entry->instruction_at(1)
+        auto second = entry->instruction_at(2)
                           .as<ManagedClosureCallWithRefMapInstruction>();
         EXPECT_EQ(target.get(), second.compiled_target());
         EXPECT_EQ(37u, second.interpreter_return_pc_offset());
@@ -135,8 +137,54 @@ namespace cl::jit
         ASSERT_EQ(2u, second.arguments().size());
         EXPECT_EQ(value.id(), second.arguments()[0].instruction_id());
         EXPECT_EQ(first.id(), second.arguments()[1].instruction_id());
-        auto ret = entry->instruction_at(2).as<BareReturnInstruction>();
+        auto ret = entry->instruction_at(3).as<BareReturnInstruction>();
         EXPECT_EQ(second.id(), ret.return_value().instruction_id());
+    }
+
+    TEST(JitMachineSSALowering, PollsAtEntryForCallInSuccessor)
+    {
+        CompilationSession session{test::compiler_thread()};
+        auto builder = GraphBuilder::core(session);
+        Block *entry = builder.emplace_block();
+        Block *body = builder.emplace_block();
+        builder.emplace_instruction<UnconditionalBranchInstruction>(
+            entry, builder.make_block_edge(entry, body, {}));
+        auto value =
+            builder.emplace_instruction<ConstInstruction>(body, Value::None());
+        auto call = builder.emplace_instruction<NativeCallInstruction>(
+            body, std::array{TaggedValueRef(value)},
+            erase_trusted_handler_target(
+                +[](ThreadState *, Value input) { return input; }));
+        builder.emplace_instruction<BareReturnInstruction>(
+            body, TaggedValueRef(call));
+        auto *graph = builder.finalize();
+        ASSERT_TRUE(lower_to_machine_ssa(session, *graph));
+        ASSERT_EQ(2u, entry->instructions().size());
+        EXPECT_EQ(InstructionKind::PollWithRefMap,
+                  entry->instruction_at(0).kind());
+        ASSERT_EQ(3u, body->instructions().size());
+        EXPECT_EQ(InstructionKind::NativeCallWithRefMap,
+                  body->instruction_at(1).kind());
+        EXPECT_EQ(InstructionKind::BareReturn, body->instruction_at(2).kind());
+    }
+
+    TEST(JitMachineSSALowering, BoxingAndBoundedHelperNeedNoEntryPoll)
+    {
+        CompilationSession session{test::compiler_thread()};
+        auto builder = GraphBuilder::core(session);
+        Block *entry = builder.emplace_block();
+        auto value = builder.emplace_parameter<ParameterF64Instruction>(entry);
+        auto box = builder.emplace_instruction<BoxF64Instruction>(
+            entry, F64Ref(value));
+        auto call = builder.emplace_instruction<NoSafepointCallInstruction>(
+            entry, std::array{TaggedValueRef(box)},
+            erase_trusted_handler_target(
+                +[](ThreadState *, Value input) { return input; }));
+        builder.emplace_instruction<BareReturnInstruction>(
+            entry, TaggedValueRef(call));
+        auto *graph = builder.finalize();
+        ASSERT_TRUE(lower_to_machine_ssa(session, *graph));
+        EXPECT_EQ(0u, graph->reference_map_count());
     }
 
     TEST(JitMachineSSALowering, AdvancesGraphWithoutSideExits)

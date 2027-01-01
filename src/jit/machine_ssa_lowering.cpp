@@ -324,6 +324,25 @@ namespace cl::jit
             return arguments;
         }
 
+        bool needs_entry_poll(const ControlFlowGraph &graph)
+        {
+            // Recursive descent can run indefinitely without a loop backedge.
+            // Allocation alone and bounded native helpers do not qualify.
+            constexpr EffectProfile effects =
+                EffectProfile::CallPython | EffectProfile::MayEnterSafepoint;
+            for(const Block *block: graph.blocks())
+            {
+                for(Instruction instruction: block->instructions())
+                {
+                    const auto &metadata =
+                        instruction_kind_metadata(instruction.kind());
+                    if(has_effects(metadata.may_effects, effects))
+                        return true;
+                }
+            }
+            return false;
+        }
+
         class MachineSSALoweringRewrite
         {
         public:
@@ -336,6 +355,21 @@ namespace cl::jit
                 {
                     plan_by_owner_.emplace(plans_[index].owner, index);
                 }
+            }
+
+            RewriteInsertion at_block_entry(RewriteContext &context,
+                                            const GraphQueries &queries,
+                                            const Block &block)
+            {
+                const ControlFlowGraph &graph = queries.graph();
+                if(&block != graph.normal_entry_block() ||
+                   block.instruction_at(0).kind() == InstructionKind::Poll ||
+                   !needs_entry_poll(graph))
+                    return RewriteInsertion::none();
+
+                return RewriteInsertion::insert(
+                    {context.make_instruction<PollWithRefMapInstruction>(
+                        context.emplace_reference_map())});
             }
 
             RewriteResult rewrite_instruction(RewriteContext &context,

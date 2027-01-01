@@ -4558,13 +4558,13 @@ target = make(42)
         ASSERT_TRUE(allocation);
         const auto &output = allocation.value();
         const auto &machine = *output.graph;
-        ASSERT_EQ(1u, machine.reference_map_count());
-        const auto roots = machine.reference_map(ReferenceMapId(0));
+        ASSERT_EQ(2u, machine.reference_map_count());
+        const Instruction call = entry->instruction_at(1);
+        ASSERT_EQ(InstructionKind::NativeCallWithRefMap, call.kind());
+        const auto roots = machine.reference_map(call.reference_map_id());
         ASSERT_EQ(1u, roots.size());
         ASSERT_FALSE(roots.front().is_register());
         EXPECT_EQ(StackOffset(-8), roots.front().stack());
-        EXPECT_EQ(InstructionKind::NativeCallWithRefMap,
-                  entry->instruction_at(0).kind());
 
         CodeCache cache;
         auto emission = emit_aarch64_from_cfg(machine, output.assignments,
@@ -4871,7 +4871,8 @@ target = make(42)
         size_t index = 0;
         for(Instruction call: machine.normal_entry_block()->instructions())
         {
-            if(!call.has_reference_map())
+            if(!call.has_reference_map() ||
+               call.kind() == InstructionKind::PollWithRefMap)
                 continue;
             ASSERT_LT(index, overflow.size());
             const bool closure = index == 1;
@@ -5121,7 +5122,7 @@ target = make(42)
         const auto &output = allocation.value();
         EXPECT_EQ(3u, output.assignments.frame_layout().outgoing_slots());
         const auto &machine = *output.graph;
-        ASSERT_EQ(3u, machine.reference_map_count());
+        ASSERT_EQ(4u, machine.reference_map_count());
         size_t stores = 0;
         bool saw_poll = false;
         for(Instruction instruction:
@@ -5137,6 +5138,11 @@ target = make(42)
             }
             if(instruction.kind() == InstructionKind::PollWithRefMap)
             {
+                if(instruction.reference_map_id() == ReferenceMapId(0))
+                {
+                    EXPECT_EQ(0u, stores);
+                    continue;
+                }
                 EXPECT_EQ(3u, stores);
                 saw_poll = true;
             }
@@ -5304,7 +5310,7 @@ target = make(42)
             ASSERT_TRUE(allocation);
             const auto &output = allocation.value();
             const auto &machine = *output.graph;
-            ASSERT_EQ(1u, machine.reference_map_count());
+            ASSERT_EQ(2u, machine.reference_map_count());
             const Block *block = machine.normal_entry_block();
             const auto instructions = block->instructions();
             auto found = std::ranges::find(
@@ -5360,9 +5366,7 @@ target = make(42)
         ASSERT_TRUE(allocation);
         const auto &output = allocation.value();
         const auto &machine = *output.graph;
-        ASSERT_EQ(1u, machine.reference_map_count());
-        const auto roots = machine.reference_map(ReferenceMapId(0));
-        ASSERT_EQ(1u, roots.size());
+        ASSERT_EQ(2u, machine.reference_map_count());
         std::optional<StackOffset> tagged_slot;
         std::optional<StackOffset> double_slot;
         bool saw_call = false;
@@ -5390,6 +5394,9 @@ target = make(42)
                 ASSERT_TRUE(tagged_slot);
                 ASSERT_TRUE(double_slot);
                 EXPECT_NE(*tagged_slot, *double_slot);
+                const auto roots =
+                    machine.reference_map(instruction.reference_map_id());
+                ASSERT_EQ(1u, roots.size());
                 EXPECT_EQ(ResolvedLocation::stack(*tagged_slot), roots.front());
                 saw_call = true;
             }
