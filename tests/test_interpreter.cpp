@@ -8642,6 +8642,48 @@ TEST(Interpreter, native_entry_links_survive_nested_reentry)
 }
 
 #if defined(__aarch64__)
+template <typename... Args>
+static Value adapter_stop_iteration(ThreadState *thread, Args...)
+{
+    return thread->set_pending_stop_iteration_value(Value::from_smi(123));
+}
+
+TEST(Interpreter, intrinsic_adapters_preserve_argument_order_and_propagate)
+{
+    test::VmTestContext context;
+    ThreadState *thread = context.thread();
+    ThreadState::ActivationScope active(thread);
+    auto check = [&](InterpreterEntry entry, int expected, auto... args) {
+        SCOPED_TRACE(sizeof...(args));
+        auto invoke = [&](auto target) {
+            TValue<Function> function =
+                make_intrinsic_function(&context.vm(), target).value();
+            function.extract()->code_object.extract()->interpreter_call_entry =
+                entry;
+            return thread->call_clovervm_function(function, args...);
+        };
+        EXPECT_EQ(Value::from_smi(expected),
+                  invoke(native_digits<decltype(args)...>));
+        ASSERT_TRUE(invoke(adapter_stop_iteration<decltype(args)...>)
+                        .is_exception_marker());
+        EXPECT_EQ(L"StopIteration: 123",
+                  format_pending_python_exception(thread));
+        thread->clear_pending_exception();
+    };
+
+    const auto d = Value::from_smi;
+    check(cl_interpreter_to_intrinsic0, 0);
+    check(cl_interpreter_to_intrinsic1, 1, d(1));
+    check(cl_interpreter_to_intrinsic2, 12, d(1), d(2));
+    check(cl_interpreter_to_intrinsic3, 123, d(1), d(2), d(3));
+    check(cl_interpreter_to_intrinsic4, 1234, d(1), d(2), d(3), d(4));
+    check(cl_interpreter_to_intrinsic5, 12345, d(1), d(2), d(3), d(4), d(5));
+    check(cl_interpreter_to_intrinsic6, 123456, d(1), d(2), d(3), d(4), d(5),
+          d(6));
+    check(cl_interpreter_to_intrinsic7, 1234567, d(1), d(2), d(3), d(4), d(5),
+          d(6), d(7));
+}
+
 TEST(Interpreter, intrinsic_adapter_returns_or_unwinds_to_interpreted_caller)
 {
     test::VmTestContext context;
