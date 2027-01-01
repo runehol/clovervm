@@ -355,9 +355,9 @@ The tagged result is a Late definition in `x0`. The resolved target
 supplies the entry address. [Caller-owned frame setup](#caller-owned-frame-setup)
 accounts for the code object.
 
-The guarded target determines the free-variable count. Two functions
-sharing code can have different closure tuples, so take the tuple from
-the resolved function instance.
+The following table describes the synthetic call forms used by allocation
+tests. Executable calls will use the [compiled entry contract](closure-cells.md#jit-entry-accumulator-and-side-exits)
+and pass the function itself when the callee needs its closure.
 
 | Target | Core family | Constraint on `x20` |
 |---|---|---|
@@ -947,8 +947,10 @@ producing a managed Core call. A general `PythonCall` belongs above Core.
   state, before committing the call.
 - Use the resolved function to [adapt arguments](function-call-adaptation.md)
   into final parameter order, including receiver insertion and defaults
-  where supported. Select `ManagedClosureCall` and extract the instance's
-  closure tuple only when the guarded target has free variables.
+  where supported. A known compiled target without free variables can
+  then take a direct call with just the arguments. For an indirect call,
+  retain the function for dispatch via `jit_call_entry` and pass it in
+  `x20` even when the eventual compiled body ignores that input.
 
 ### Caller-owned frame setup
 
@@ -1015,12 +1017,10 @@ Both execution modes would use the following order.
 3. Continue with any `MakeCell` instructions and the body. A subsequent
    side exit must recover the copied cells without repeating entry.
 
-The interpreter and compiled entry must agree on the closure input.
-Update the
-[entry accumulator constraint](../src/jit/aarch64_allocation_constraints.cpp)
-to require `x20` only for a closure. Test both modes with collection at
-entry. Verify that recovery sees the relocated cells and resumes after
-the fused operation.
+Compiled entry already takes the function in `x20` only when the body
+has free variables. For fused entry, test both modes with collection
+after the copy. Verify that recovery sees the relocated cells and resumes
+after the fused operation.
 
 ### Suspended callers and mixed frames
 

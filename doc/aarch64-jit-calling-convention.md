@@ -27,7 +27,7 @@ All Python-visible parameters use `TaggedValue` at a non-inlined function
 boundary:
 
 ```text
-function on entry    -> x20
+function on entry    -> x20 (compiled body requires it only with free variables)
 compiled frame base  -> x21 (when framed)
 active ThreadState * -> x25
 native stack pointer  -> sp
@@ -138,10 +138,12 @@ managed return result   -> FixedLocation(x0)
 managed previous fp     -> AnyLocation
 ```
 
-Ordinary arguments are Early uses. Only a closure call has an additional
-Early input in `x20` for the closure tuple. Both families define their
-result Late in `x0`. The closure consumes no ordinary argument slot.
-Machine IR supports stack arguments for both managed call families.
+Ordinary arguments are Early uses and the result is defined Late in
+`x0`. The existing synthetic `ManagedClosureCall` tests use a closure tuple
+in `x20`. That form has no executable call emission. The planned indirect
+call passes the selected `Function` in `x20` for dispatch and interpreter
+adaptation. A direct call to a known compiled body without free variables
+omits this input. Both forms keep the same ordinary argument slots.
 
 For argument `i >= 8`, let `argument_offset = 8 * (i - 8)`. The
 [stack locations](jit-reference-maps.md#stack-areas) use different bases.

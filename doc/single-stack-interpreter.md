@@ -346,14 +346,12 @@ no exception check.**
 
 ### If the same call enters compiled code
 
-AArch64 vector entry preserves the tagged target `Function` in `x20`,
-including for functions without free variables. Bound arguments start
-in `x0`. Future direct compiled calls must preserve this convention.
-
-The callee loads the closure from the actual function instance when
-needed. If a side exit resumes at `CopyFreeVars`, recover that function
-as the interpreter accumulator. Track it as a tagged root while live.
-Specializing the closure convention can wait.
+AArch64 vector entry passes the tagged target `Function` in `x20`.
+Bound arguments start in `x0`. Only compiled bodies with free variables
+consume the function. They track it while live and recover it for a side
+exit at `CopyFreeVars`. Other bodies start with an empty logical accumulator
+and can be called directly without setting `x20`. An indirect call still
+needs the function for dispatch and possible interpreter entry.
 
 The vector entry loads up to eight arguments into `x0` through `x7`,
 pops the loaded pairs and tail-branches to the compiled body. For
@@ -1282,7 +1280,7 @@ checks and outstanding platform coverage.
 | Safepoints | Request collection during binding and verify tier selection is unchanged. Check interpreted entry and resume today. Exercise a pending request during managed recursion at compiled entry. Verify the interpreter resume poll repairs a live tagged result returned by a poll-free leaf. |
 | Compiled leaves | Check that boxing and bounded, non-reentrant helpers alone introduce no boundary polls. Verify a straight-line leaf has no polls and a looping leaf services a request on a backedge. Repeat direct calls to a poll-free leaf in a compiled loop and verify the caller services the request. |
 | JIT | Inspect both sides of a frameless call. Force a guard exit, collect after recovery and return. Repeat with displaced FPs, spills overlapping the new header and both growing and shrinking frames. |
-| Managed entry | Call two closures sharing code but capturing different values through both vector and direct entry. Force a side exit at `CopyFreeVars` and check each result. Verify ordinary direct calls also supply the function in `x20`. |
+| Managed entry | Call two closures sharing code through vector entry and eventually indirect entry. Check distinct captures after a side exit at `CopyFreeVars`. Verify a body without free variables ignores unrelated incoming `x20` bits. |
 | Code lifetime | Suspend version A, install B and drop external references. Force full collection and verify A's PC still selects A. Resume, load a pool constant and side-exit to the source bytecode. Once A is unreachable, collect again and verify its PC no longer resolves. |
 | Direct call lifetime | Keep a compiled caller with a direct call to A alive. Install B and collect with no active A frame or other strong reference to A. Invoke the caller and verify it still reaches A with valid constants and PC metadata. Drop the caller, collect again and verify A can be reclaimed. |
 | Exceptional exits | Verify a handler-only input survives a fully clobbering call. Raise before and after assigning a local under one handler. Force collection in a nested call, recover a handler-only value and verify the call runs once. Check explicit raise, cleanup and re-raise across mixed frames. |

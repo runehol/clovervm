@@ -206,8 +206,12 @@ predates that additional test.
 - [ ] Restore SP from the compiled caller's known frame extent when a
   callee can leave arguments on the stack. Compare a direct register
   return with a return after a side exit at the same call site.
-- [ ] Trace each compiled caller’s exact direct targets and enable supported
-  direct managed calls with the same `x20` contract. Repeat the nested
+- [x] Require a compiled function input only for bodies with free variables.
+  Verify entry maps and early recovery with and without `CopyFreeVars`.
+- [ ] Replace the synthetic managed call forms with direct and indirect
+  calls. Pass the function in `x20` for indirect calls, including closures.
+- [ ] Trace each compiled caller’s exact direct targets and enable direct
+  calls to known compiled bodies without free variables. Repeat the nested
   callback case with compiled A. Collect while A is suspended and verify
   that the repaired values survive return.
 - [ ] Run the [direct call lifetime test](single-stack-interpreter.md#verification)
