@@ -942,6 +942,17 @@ namespace cl::jit
                     break;
                 }
 
+                CL_JIT_MACHINE_INSTRUCTION_CASE(ValueGuardWithSideExit, guard)
+                {
+                    assembler.cmp(gpr(assignments.input(
+                                      guard, guard.actual_operand_index)),
+                                  gpr(assignments.input(
+                                      guard, guard.expected_operand_index)));
+                    assembler.b(AArch64Condition::NotEqual,
+                                side_exit_target(guard));
+                    break;
+                }
+
                 CL_JIT_MACHINE_INSTRUCTION_CASE(ValidityCellGuardWithSideExit,
                                                 guard_instruction)
                 {
