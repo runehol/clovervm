@@ -407,6 +407,91 @@ namespace cl::jit
         }
     }
 
+#if defined(__aarch64__)
+    TEST(ReferenceMapLookup, ExtensionMapsCoverOnlyArgumentAndHandleCells)
+    {
+        test::VmTestContext context;
+        const VirtualMachine &vm = context.vm();
+        auto check = [&](const char *label, int arity, int argument_base) {
+            SCOPED_TRACE(arity);
+            SCOPED_TRACE(argument_base);
+            const MachineAddress pc =
+                cl::detail::MachineAddressAccess::from_pointer(label);
+            ReferenceMapLookup entry = vm.lookup_reference_map(pc);
+            ASSERT_NE(nullptr, entry.map);
+            EXPECT_EQ(nullptr, entry.owner);
+            EXPECT_EQ(entry, vm.lookup_reference_map_uncached(pc));
+            const ReferenceMapView map = decode_reference_map(entry.map);
+            EXPECT_EQ(0u, map.register_mask);
+            ASSERT_EQ(1u, map.stack_bitmap.size());
+            const int highest =
+                arity && argument_base > 0 ? argument_base + arity - 1 : -5;
+            EXPECT_EQ(highest, map.highest_slot);
+            uint32_t bits = 0;
+            for(int slot = -12; slot <= -5; ++slot)
+                bits |= 1u << (highest - slot);
+            for(int i = 0; i < arity; ++i)
+                bits |= 1u << (highest - argument_base - i);
+            EXPECT_EQ(bits, map.stack_bitmap.front());
+        };
+#define CL_NATIVE_ADAPTER_ARITY(n)                                             \
+    check(&cl_resume_interpreter_from_extension##n, n, 2);                     \
+    check(&cl_resume_jit_from_extension##n, n, -12 - n);
+#include "runtime/native_adapter_arity.def"
+#undef CL_NATIVE_ADAPTER_ARITY
+    }
+
+    TEST(ReferenceMapLookup, ExtensionMapSurvivesJitCollisionAndSweep)
+    {
+        test::VmTestContext context;
+        ThreadState *thread = context.thread();
+        ThreadState::ActivationScope active(thread);
+        VirtualMachine &vm = context.vm();
+        const MachineAddress adapter =
+            cl::detail::MachineAddressAccess::from_pointer(
+                &cl_resume_interpreter_from_extension1);
+        const ReferenceMapLookup expected = vm.lookup_reference_map(adapter);
+        ASSERT_NE(nullptr, expected.map);
+
+        // Probe the actual cache policy without duplicating the hash or
+        // relying on a particular relative placement of text and JIT code.
+        DirectMappedPcCache<bool, 1024> probe;
+        probe.publish(adapter, true);
+        constexpr size_t size = 4096 * sizeof(uint32_t);
+        CodeCache &cache = thread->code_cache();
+        auto proposal = cache.propose(size, 0, 1);
+        ASSERT_TRUE(proposal);
+        auto result = proposal.value().commit(size);
+        ASSERT_TRUE(result);
+        CodeAllocation &allocation = result.value();
+        std::ranges::fill(allocation.writable_code().first(size), std::byte{0});
+        ASSERT_TRUE(cache.publish(allocation));
+        const MachineAddress begin = allocation.code.execute_address();
+        MachineAddress pc = begin;
+        while(pc < begin.offset_by(size) &&
+              !probe.lookup(pc, [](MachineAddress) { return true; }))
+            pc = pc.offset_by(sizeof(uint32_t));
+        ASSERT_LT(pc, begin.offset_by(size));
+        ReferenceMapTableBuilder builder;
+        ASSERT_TRUE(builder.add(pc, {}));
+
+        {
+            StackHeapRoot<JitCodeObject> root(
+                thread, thread->make_internal_raw<JitCodeObject>(
+                            &vm, nullptr, allocation.code,
+                            test_interpreter_tail_entry_thunk(),
+                            allocation.constant_pool(), 0, size,
+                            FrameLayout(0, 0, 0), builder.finalize()));
+            ASSERT_EQ(root.get(), vm.lookup_reference_map(pc).owner);
+            EXPECT_EQ(expected, vm.lookup_reference_map(adapter));
+        }
+        ASSERT_TRUE(context.collect_at_safepoint());
+        ASSERT_EQ(ReferenceMapLookup{}, vm.lookup_reference_map(pc));
+        EXPECT_EQ(expected, vm.lookup_reference_map(adapter));
+    }
+
+#endif
+
     TEST(JitCodeObject, CachedLookupMatchesUncachedThroughCollisionsAndSweep)
     {
         test::VmTestContext context;

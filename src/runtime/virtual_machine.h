@@ -623,9 +623,8 @@ namespace cl
 
         // Slabs unregister before this index is destroyed.
         jit::CodeCacheSlabIndex code_cache_slabs_;
-        // Intrinsics have no live adapter slots. Extension handles will
-        // require maps in this linked range.
-        const ReferenceMapTable native_adapter_maps_{};
+        // Owns the static adapter maps borrowed by the PC cache.
+        const ReferenceMapTable native_adapter_maps_;
         DirectMappedPcCache<ReferenceMapLookup, 1024> reference_map_cache_;
 
         // Declared before the slab pool so immortal JIT mappings are destroyed
