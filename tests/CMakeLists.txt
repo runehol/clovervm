@@ -91,6 +91,7 @@ target_sources(test_clovervm PRIVATE
 	test_aarch64_allocation_constraints.cpp
 	test_aarch64_transition.cpp
 	test_code_cache.cpp
+	test_direct_mapped_pc_cache.cpp
 	test_jit_allocation_constraints.cpp
 	test_jit_allocation_type.cpp
 	jit_allocation_histories.cpp
