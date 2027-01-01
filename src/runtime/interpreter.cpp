@@ -6825,6 +6825,30 @@ namespace cl
         }
     }
 
+#if defined(__aarch64__)
+    static_assert(parameter_register(0) * sizeof(Value) == 16 &&
+                  value_exception == 3);
+
+    // Standalone intrinsic wrappers have one target. Keep the vector layout
+    // private to C++ and let assembly call the target at a mapped return PC.
+    extern "C" IntrinsicFunction1 cl_intrinsic1_target(const CodeObject *code)
+    {
+        assert(code->native_function_targets.size() == 1);
+        return code->native_function_targets.front().fixed1;
+    }
+
+    extern "C" NOINLINE INTERP_CC Value cl_propagate_adapter_exception(PARAMS)
+    {
+        accumulator = normalize_native_exception_marker(thread);
+        ExceptionalTarget target =
+            resolve_exception_from_adapter(thread->get_machine(), fp);
+        MUSTTAIL return cl_interpreter_catch(
+            std::bit_cast<Value>(target.discarded_frames), target.fp,
+            target.interpreted_pc, thread->active_dispatch(),
+            target.code_object, thread);
+    }
+#endif
+
     NOINLINE static INTERP_CC Value op_return_or_raise_exception_slow(PARAMS)
     {
         accumulator = normalize_native_exception_marker(thread);

@@ -8636,6 +8636,35 @@ TEST(Interpreter, native_entry_links_survive_nested_reentry)
     EXPECT_EQ(nullptr, test_context.thread()->published_walk());
 }
 
+#if defined(__aarch64__)
+TEST(Interpreter, intrinsic_adapter_returns_or_unwinds_to_interpreted_caller)
+{
+    test::VmTestContext context;
+    ThreadState::ActivationScope active(context.thread());
+    CodeObject *code = context.compile_file(LR"(
+assert native_call(42) == 42
+try:
+    native_call(None)
+except SystemError as error:
+    assert str(error) == "exception marker without pending exception"
+    caught = True
+caught
+)");
+    auto function = make_intrinsic_function(
+        &context.vm(), +[](ThreadState *, Value argument) {
+            return argument == Value::None() ? Value::exception_marker()
+                                             : argument;
+        });
+    ASSERT_TRUE(function.has_value());
+    function.value().extract()->code_object.extract()->interpreter_call_entry =
+        cl_interpreter_to_intrinsic1;
+    store_global_to_module_for_test(context, code, L"native_call",
+                                    function.value());
+    EXPECT_EQ(Value::True(), context.thread()->run_clovervm_code_object(code));
+    EXPECT_FALSE(context.thread()->has_pending_exception());
+}
+#endif
+
 static Value native_call_and_cleanup(ThreadState *thread, Value callback)
 {
     EXPECT_EQ(1u, thread->managed_entry_depth());

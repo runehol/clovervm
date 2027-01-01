@@ -170,6 +170,38 @@ HIDDEN(SYM(cl_interpreter_marker))
 SYM(cl_interpreter_marker):
     brk #0
 
+// The bound argument stays in the caller's vector at fp[2]. The native
+// ABI preserves the thread (x25). Fixed calls can leave the callable in
+// x23, so the exception path reloads dispatch from the thread.
+.globl SYM(cl_native_adapters_begin)
+HIDDEN(SYM(cl_native_adapters_begin))
+SYM(cl_native_adapters_begin):
+.globl SYM(cl_interpreter_to_intrinsic1)
+HIDDEN(SYM(cl_interpreter_to_intrinsic1))
+SYM(cl_interpreter_to_intrinsic1):
+    stp x29, x30, [sp, #-16]!
+    mov x29, sp
+    mov x0, x24
+    bl SYM(cl_intrinsic1_target)
+    mov x16, x0
+    mov x0, x25
+    ldr x1, [x29, #16]
+    blr x16
+.globl SYM(cl_resume_interpreter_from_intrinsic1)
+HIDDEN(SYM(cl_resume_interpreter_from_intrinsic1))
+SYM(cl_resume_interpreter_from_intrinsic1):
+    cmp x0, #3                  // Value::exception_marker()
+    b.eq 1f
+    ldp x29, x30, [sp], #16
+    ret
+1:
+    // Keep the adapter record intact for the first unwind step.
+    mov x21, x29
+    b SYM(cl_propagate_adapter_exception)
+.globl SYM(cl_native_adapters_end)
+HIDDEN(SYM(cl_native_adapters_end))
+SYM(cl_native_adapters_end):
+
 #if defined(__ELF__)
 .section .note.GNU-stack,"",%progbits
 #endif
