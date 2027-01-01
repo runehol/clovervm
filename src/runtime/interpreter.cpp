@@ -94,6 +94,9 @@ namespace cl
     static_assert(CL_FUNCTION_CODE_OBJECT == offsetof(Function, code_object));
     static_assert(CL_CODE_CALL_ENTRY ==
                   offsetof(CodeObject, interpreter_call_entry));
+    static_assert(CL_CODE_JIT_CALL_ENTRY ==
+                  offsetof(CodeObject, jit_call_entry));
+    static_assert(sizeof(CodeObject::jit_call_entry) == sizeof(uintptr_t));
     static_assert(CL_CODE_BELOW_FP_SLOTS ==
                   offsetof(CodeObject, interpreter_below_fp_slots));
     static_assert(sizeof(CodeObject::interpreter_below_fp_slots) == 4);

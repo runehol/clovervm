@@ -38,7 +38,7 @@
     .hidden \name
 #endif
 \name:
-    ldr x16, [x24, #CL_CODE_JIT]
+    ldr x16, [x24, #CL_CODE_JIT_CALL_ENTRY]
     .if \count >= 2
     ldp x0, x1, [sp]
     .endif
@@ -51,7 +51,6 @@
     .if \count >= 8
     ldp x6, x7, [sp, #48]
     .endif
-    ldr x16, [x16, #CL_JIT_ENTRY]
     .if \count
     add sp, sp, #(\count * 8)
     .endif
