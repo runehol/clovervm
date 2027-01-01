@@ -5,6 +5,8 @@
 #include "jit/graph_rewriter.h"
 #include "jit/instruction_reconstruction.h"
 #include "jit/use_lists.h"
+#include "object_model/object.h"
+#include "object_model/overflow_slots.h"
 #include "runtime/fatal.h"
 
 #include <absl/container/flat_hash_map.h>
@@ -382,6 +384,37 @@ namespace cl::jit
                 if(sunk_instructions_->contains(instruction.id()))
                 {
                     return RewriteResult::erase();
+                }
+
+                if(instruction.kind() == InstructionKind::LoadOverflowStorage)
+                {
+                    auto load =
+                        instruction.as<LoadOverflowStorageInstruction>();
+                    return RewriteResult::replace(
+                        context.make_instruction<LoadTaggedValueInstruction>(
+                            load.base(),
+                            CL_OFFSETOF(Object, overflow_storage)));
+                }
+
+                if(instruction_family_kind(instruction.kind()) ==
+                   InstructionFamilyKind::LoadSlot)
+                {
+                    auto load = instruction.as<LoadSlotInstruction>();
+                    size_t start;
+                    switch(load.subkind())
+                    {
+                        case LoadSlotSubkind::LoadInlineSlot:
+                            start = sizeof(InlineSlotObject);
+                            break;
+                        case LoadSlotSubkind::LoadOverflowSlot:
+                            start = OverflowSlots::slots_offset();
+                            break;
+                    }
+                    const int64_t offset =
+                        start + sizeof(Value) * load.slot_index();
+                    return RewriteResult::replace(
+                        context.make_instruction<LoadTaggedValueInstruction>(
+                            load.base(), offset));
                 }
 
                 if(instruction.kind() == InstructionKind::Poll)

@@ -3,6 +3,8 @@
 #include "jit/compilation_session.h"
 #include "jit/graph_builder.h"
 #include "jit_managed_call_test_support.h"
+#include "object_model/object.h"
+#include "object_model/overflow_slots.h"
 #include "object_model/validity_cell.h"
 #include "runtime/trusted_handler.h"
 #include "test_helpers.h"
@@ -44,6 +46,36 @@ namespace cl::jit
         ASSERT_TRUE(guard.has_side_exit());
         EXPECT_EQ(SideExitRegionId(17), guard.side_exit_region());
         EXPECT_TRUE(guard.side_exit_arguments().empty());
+    }
+
+    TEST(JitMachineSSALowering, SlotLoadsUsePhysicalIndicesAndStorageBases)
+    {
+        CompilationSession session{test::compiler_thread()};
+        auto builder = GraphBuilder::core(session);
+        Block *entry = builder.emplace_block();
+        auto owner = builder.emplace_parameter<ParameterInstruction>(entry);
+        auto object = builder.emplace_instruction<LoadInlineSlotInstruction>(
+            entry, TaggedValueRef(owner), 2u);
+        auto storage =
+            builder.emplace_instruction<LoadOverflowStorageInstruction>(
+                entry, TaggedValueRef(object));
+        auto value = builder.emplace_instruction<LoadOverflowSlotInstruction>(
+            entry, TaggedValueRef(storage), 1u << 29);
+        builder.emplace_instruction<BareReturnInstruction>(
+            entry, TaggedValueRef(value));
+        auto *graph = builder.finalize();
+        ASSERT_TRUE(lower_to_machine_ssa(session, *graph));
+        ASSERT_EQ(4u, entry->instructions().size());
+        auto first = entry->instruction_at(0).as<LoadTaggedValueInstruction>();
+        auto second = entry->instruction_at(1).as<LoadTaggedValueInstruction>();
+        auto third = entry->instruction_at(2).as<LoadTaggedValueInstruction>();
+        EXPECT_EQ(sizeof(InlineSlotObject) + 2 * sizeof(Value),
+                  first.byte_offset());
+        EXPECT_EQ(first.id(), second.base().instruction_id());
+        EXPECT_EQ(CL_OFFSETOF(Object, overflow_storage), second.byte_offset());
+        EXPECT_EQ(second.id(), third.base().instruction_id());
+        EXPECT_EQ(OverflowSlots::slots_offset() + (1ULL << 32),
+                  third.byte_offset());
     }
 
     TEST(JitMachineSSALowering, NativeCallGetsItsOwnMapAndRewritesResultUses)

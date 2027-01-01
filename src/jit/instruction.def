@@ -253,6 +253,29 @@ CL_JIT_INSTRUCTION(BoxF64, CL_JIT_IR_LEVELS(CoreMachineSSAMachineTransition),
 #undef CL_JIT_BoxF64_ATTRIBUTES
 #undef CL_JIT_BoxF64_OPERANDS
 
+// Slot reads depend on mutable storage. Do not move or common them across
+// writes or storage replacement without tracking memory dependencies.
+#define CL_JIT_LoadSlot_OPERANDS(fixed, variadic, snapshot_values)            \
+    fixed(base, ProgramValue, TaggedValue)
+#define CL_JIT_LoadSlot_ATTRIBUTES(attribute) attribute(slot_index, SlotIndex)
+#define CL_JIT_LoadSlot_SUBKINDS(each, ...)                                   \
+    each(LoadInlineSlot, __VA_ARGS__)                                          \
+    each(LoadOverflowSlot, __VA_ARGS__)
+CL_JIT_INSTRUCTION_FAMILY(
+    LoadSlot, CL_JIT_IR_LEVELS(Core),
+    CL_JIT_RESULT(ProgramValue, TaggedValue, Def),
+    CL_JIT_EFFECT_BOUNDS(None, None), CL_JIT_LoadSlot_OPERANDS,
+    CL_JIT_LoadSlot_ATTRIBUTES, CL_JIT_LoadSlot_SUBKINDS)
+#undef CL_JIT_LoadSlot_ATTRIBUTES
+
+#define CL_JIT_LoadOverflowStorage_ATTRIBUTES(attribute)
+CL_JIT_INSTRUCTION(LoadOverflowStorage, CL_JIT_IR_LEVELS(Core),
+                   CL_JIT_RESULT(ProgramValue, TaggedValue, Def),
+                   CL_JIT_EFFECT_BOUNDS(None, None), CL_JIT_LoadSlot_OPERANDS,
+                   CL_JIT_LoadOverflowStorage_ATTRIBUTES)
+#undef CL_JIT_LoadOverflowStorage_ATTRIBUTES
+#undef CL_JIT_LoadSlot_OPERANDS
+
 #define CL_JIT_LoadTaggedValue_OPERANDS(fixed, variadic, snapshot_values)     \
     fixed(base, ProgramValue, TaggedValue)
 #define CL_JIT_LoadTaggedValue_ATTRIBUTES(attribute) attribute(byte_offset, ByteOffset)
