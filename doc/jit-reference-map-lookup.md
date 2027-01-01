@@ -7,7 +7,7 @@
 | Implementation | Partial. The collector scans mapped frames using exact return PCs. Static adapter lookup remains planned. |
 | Scope | Shared executable range lookup, exact reference maps and cache lifecycle for static adapters and JIT code |
 | Owning layers | The runtime owns map construction, lookup and the per-VM cache. Assembly supplies adapter labels. Each JIT code object owns its compiled maps. |
-| Validated against | `6cce1145` (2027-01-01) |
+| Validated against | macOS ARM64 Debug and JIT Release at `494a8e30` (2027-01-01) |
 | Supersedes | N/A |
 
 Given a return PC, the stack walker needs the exact reference map and
@@ -198,7 +198,10 @@ object's maps only once reclamation is permitted.
   in either order](../tests/test_jit_code_object.cpp) and
   [failed publication](../tests/test_code_cache.cpp).
 - [ ] When `CodeObject` supports replacing installed code, verify that the
-  previous object remains discoverable while live.
+  previous object remains discoverable while live. The test-only replacement
+  in [SuspendedCallerKeepsReplacedVersionAlive](../tests/test_aarch64_execution.cpp)
+  verifies lookup through the suspended caller and reclamation after return.
+  Production publication remains one-shot.
 - [x] **Connect uncached JIT lookup.** Resolve compiled objects independently
   of map presence. [Tests](../tests/test_jit_code_object.cpp) cover exact
   hits, empty maps, unmapped instructions, native misses and reclamation.
@@ -219,6 +222,7 @@ object's maps only once reclamation is permitted.
   collection fixtures in Release. Measure hit, empty, collision and
   tombstone rates on mixed walks before tuning capacity or adding rebuilds.
 
-AArch64 emits maps for [explicit polls](jit-reference-maps.md#executable-integration).
-Collecting calls still require separate execution work.
+AArch64 emits maps for [polls](jit-reference-maps.md#executable-integration)
+and [managed calls](jit-reference-maps.md#managed-call-continuations).
+Collecting native calls still require separate execution work.
 A missing map at a known adapter or compiled safepoint is an invariant failure.

@@ -9,7 +9,7 @@
 | Supersedes | N/A |
 | Scope | Prioritized work that turns the current executable AArch64 JIT slice into a broader and runtime-complete compiler |
 | Design authority | [JIT Compiler and IR](jit-compiler-and-ir.md), [JIT Register Allocation](jit-register-allocation.md), [JIT Reference Maps](jit-reference-maps.md), [JIT Register Allocation Materialization](jit-register-allocation-materialization.md), [JIT Side-Exit Lowering](jit-side-exit-lowering.md), and [JIT Transition Programs](jit-transition-program.md) |
-| Validated against | Original compiler sequence at `f2fe20d8`, GC boundaries at `b47c67f1`. Compiled entry and reference maps at `308bad6e` (2026-12-27) |
+| Validated against | macOS ARM64 Debug and JIT Release at `494a8e30` (2027-01-01) |
 
 This roadmap records implementation order rather than adding architecture. The
 owning design documents remain authoritative for IR, allocation, recovery,
@@ -62,13 +62,11 @@ operator set grows.
 
 ### 3. Add Known-Field Access
 
-Add known-offset field loads behind the existing executable shape and validity
-guards. This is the first high-leverage object-oriented slice and should reuse
-the established runtime exit path.
-
-Guard commoning and motion may begin here, once repeated shape checks exist in
-real generated programs. Keep shape and validity checks independently
-optimizable as required by their separate Core instructions.
+[Global reads](jit-compiler-and-ir.md#cached-global-reads) already use inline
+and overflow slots. Reuse those loads for guarded attribute reads once
+the selected lookup plan proves an ordinary storage access. Account for
+descriptor invocation and observable missing attributes before removing
+an unused lookup.
 
 Before adding stores, preserve [remembered coverage](generational-write-barriers.md#store-invariant)
 for each affected owner. A guard can exit before a store. After the store,
@@ -77,10 +75,18 @@ with a young child across a minor, then repeat after remembered-set reset.
 
 ### 4. Broaden Compiled Calls
 
-AArch64 executes [direct and indirect managed calls](jit-reference-maps.md#managed-call-continuations)
-from constructed Core graphs. Python call-site lowering still needs
-guards and argument adaptation. Exception dispatch across suspended
-compiled callers is a separate concern.
+AArch64 executes [guarded positional calls](jit-compiler-and-ir.md#guarded-positional-calls)
+and [cached global reads](jit-compiler-and-ir.md#cached-global-reads).
+[Mixed-frame exception search](single-stack-interpreter.md#exception-unwinding)
+reaches interpreted handlers. Calls under a local handler exit before
+invocation.
+
+- Force moving collection during compiled recursion and verify entry roots.
+- Extend call adaptation beyond exact fixed arity. Preserve original
+  operands for pre-call exits.
+- Before compiling protected calls, represent handler-only values across
+  call clobbers and recover without replaying the callee.
+- Model memory dependencies before moving or sharing slot loads.
 
 Semantic IR, inference, inlining, and polymorphic partition realization remain
 deferred until the direct Core path has broader executable coverage and
