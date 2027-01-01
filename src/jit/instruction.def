@@ -476,7 +476,7 @@ CL_JIT_INSTRUCTION(PollWithRefMap, CL_JIT_IR_LEVELS(MachineSSAMachine),
 #define CL_JIT_NativeCall_OPERANDS(fixed, variadic, program_values)           \
     variadic(arguments, ProgramValue, TaggedValue)
 #define CL_JIT_NativeCall_ATTRIBUTES(attribute)                               \
-    attribute(target, TrustedHandlerTarget)
+    attribute(target, NativeCallTarget)
 #define CL_JIT_NativeCallWithRefMap_ATTRIBUTES(attribute)                     \
     CL_JIT_NativeCall_ATTRIBUTES(attribute)                                   \
     attribute(reference_map_id, ReferenceMapId)

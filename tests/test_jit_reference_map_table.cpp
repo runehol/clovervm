@@ -39,7 +39,9 @@ namespace cl::jit
             +[](ThreadState *, Value v) { return v; });
         auto call =
             builder.emplace_instruction<NativeCallWithRefMapInstruction>(
-                entry, std::array{TaggedValueRef(value)}, target,
+                entry, std::array{TaggedValueRef(value)},
+                NativeCallTarget{target,
+                                 TrustedHandlerEffects::MayEnterSafepoint},
                 ReferenceMapId(0));
         auto empty = builder.emplace_instruction<PollWithRefMapInstruction>(
             entry, ReferenceMapId(2));

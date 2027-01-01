@@ -35,6 +35,14 @@ namespace cl::jit
     class JitCodeObject;
     class ProgramValueRefRange;
 
+    struct NativeCallTarget
+    {
+        TrustedHandlerTarget function;
+        TrustedHandlerEffects effects;
+
+        bool operator==(const NativeCallTarget &) const = default;
+    };
+
     struct InstructionOperandAllocation
     {
         uint32_t offset;
@@ -54,9 +62,9 @@ namespace cl::jit
     load_instruction_heap_object_attribute(const CompilationStorage &storage,
                                            uint32_t index);
     uint32_t
-    store_instruction_function_pointer_attribute(CompilationStorage &storage,
-                                                 TrustedHandlerTarget target);
-    TrustedHandlerTarget load_instruction_function_pointer_attribute(
+    store_instruction_native_call_target_attribute(CompilationStorage &storage,
+                                                   NativeCallTarget target);
+    NativeCallTarget load_instruction_native_call_target_attribute(
         const CompilationStorage &storage, uint32_t index);
 
     enum class ResultClass : uint8_t
@@ -1265,7 +1273,7 @@ namespace cl::jit
     using InstructionAttributeStorage_SideExitRegionId = uint32_t;
     using InstructionAttributeStorage_ReferenceMapId = uint32_t;
     using InstructionAttributeStorage_BlockEdge = uint32_t;
-    using InstructionAttributeStorage_TrustedHandlerTarget = uint32_t;
+    using InstructionAttributeStorage_NativeCallTarget = uint32_t;
 
     template <typename Storage>
     Storage decode_instruction_attribute_storage(const uint32_t *words)
@@ -1376,11 +1384,10 @@ namespace cl::jit
     decode_instruction_attribute_BlockEdge(const CompilationStorage *storage,
                                            const uint32_t *words);
 
-    inline TrustedHandlerTarget
-    decode_instruction_attribute_TrustedHandlerTarget(
+    inline NativeCallTarget decode_instruction_attribute_NativeCallTarget(
         const CompilationStorage *storage, const uint32_t *words)
     {
-        return load_instruction_function_pointer_attribute(
+        return load_instruction_native_call_target_attribute(
             *storage, decode_instruction_attribute_storage<uint32_t>(words));
     }
 
@@ -1484,14 +1491,13 @@ namespace cl::jit
                                                 uint32_t *words,
                                                 BlockEdge *edge);
 
-    inline void encode_instruction_attribute_TrustedHandlerTarget(
-        CompilationStorage *storage, uint32_t *words,
-        TrustedHandlerTarget target)
+    inline void encode_instruction_attribute_NativeCallTarget(
+        CompilationStorage *storage, uint32_t *words, NativeCallTarget target)
     {
-        assert(target != nullptr);
+        assert(target.function != nullptr);
         encode_instruction_attribute_storage(
             words,
-            store_instruction_function_pointer_attribute(*storage, target));
+            store_instruction_native_call_target_attribute(*storage, target));
     }
 
     struct InstructionConstructorEnd
@@ -1553,7 +1559,7 @@ namespace cl::jit
 #define CL_JIT_ATTRIBUTE_TYPE_SideExitRegionId SideExitRegionId
 #define CL_JIT_ATTRIBUTE_TYPE_ReferenceMapId ReferenceMapId
 #define CL_JIT_ATTRIBUTE_TYPE_BlockEdge BlockEdge *
-#define CL_JIT_ATTRIBUTE_TYPE_TrustedHandlerTarget TrustedHandlerTarget
+#define CL_JIT_ATTRIBUTE_TYPE_NativeCallTarget NativeCallTarget
 #define CL_JIT_ATTRIBUTE_TYPE(attribute_class)                                 \
     CL_JIT_JOIN(CL_JIT_ATTRIBUTE_TYPE_, attribute_class)
 #define CL_JIT_DECLARE_OPERAND_INDEX(name, operand_class, representation) name,
@@ -2062,7 +2068,7 @@ namespace cl::jit
 #undef CL_JIT_DECLARE_FIXED_PARAMETER
 #undef CL_JIT_ATTRIBUTE_TYPE
 #undef CL_JIT_ATTRIBUTE_TYPE_BlockEdge
-#undef CL_JIT_ATTRIBUTE_TYPE_TrustedHandlerTarget
+#undef CL_JIT_ATTRIBUTE_TYPE_NativeCallTarget
 #undef CL_JIT_ATTRIBUTE_TYPE_ReferenceMapId
 #undef CL_JIT_ATTRIBUTE_TYPE_SideExitRegionId
 #undef CL_JIT_ATTRIBUTE_TYPE_BytecodePCOffset

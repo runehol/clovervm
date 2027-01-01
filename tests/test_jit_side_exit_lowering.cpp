@@ -90,7 +90,8 @@ namespace cl::jit
             +[](ThreadState *, Value first, Value) { return first; });
         std::array args{TaggedValueRef(b), TaggedValueRef(a)};
         auto call = builder.emplace_instruction<NativeCallInstruction>(
-            entry, args, target);
+            entry, args,
+            NativeCallTarget{target, TrustedHandlerEffects::MayEnterSafepoint});
         builder.emplace_instruction<BareReturnInstruction>(
             entry, TaggedValueRef(call));
         auto *graph = builder.finalize();
@@ -114,7 +115,9 @@ namespace cl::jit
                   NativeCallWithRefMapInstruction::MustEffects);
         EXPECT_EQ(NativeCallInstruction::MayEffects,
                   NativeCallWithRefMapInstruction::MayEffects);
-        EXPECT_EQ(target, lowered.target());
+        EXPECT_EQ(target, lowered.target().function);
+        EXPECT_EQ(TrustedHandlerEffects::MayEnterSafepoint,
+                  lowered.target().effects);
         ASSERT_EQ(2u, lowered.arguments().size());
         EXPECT_EQ(b.id(), lowered.arguments()[0].instruction_id());
         EXPECT_EQ(a.id(), lowered.arguments()[1].instruction_id());
@@ -184,8 +187,13 @@ namespace cl::jit
             builder.emplace_instruction<ConstInstruction>(body, Value::None());
         auto call = builder.emplace_instruction<NativeCallInstruction>(
             body, std::array{TaggedValueRef(value)},
-            erase_trusted_handler_target(
-                +[](ThreadState *, Value input) { return input; }));
+            NativeCallTarget{
+                erase_trusted_handler_target(
+                    +[](ThreadState *, Value input) { return input; }),
+                TrustedHandlerEffects::MayEnterSafepoint |
+                    TrustedHandlerEffects::Allocate |
+                    TrustedHandlerEffects::CallPython |
+                    TrustedHandlerEffects::MutateExistingObjects});
         builder.emplace_instruction<BareReturnInstruction>(
             body, TaggedValueRef(call));
         auto *graph = builder.finalize();
@@ -209,8 +217,10 @@ namespace cl::jit
             entry, F64Ref(value));
         auto call = builder.emplace_instruction<NoSafepointCallInstruction>(
             entry, std::array{TaggedValueRef(box)},
-            erase_trusted_handler_target(
-                +[](ThreadState *, Value input) { return input; }));
+            NativeCallTarget{
+                erase_trusted_handler_target(
+                    +[](ThreadState *, Value input) { return input; }),
+                TrustedHandlerEffects::None});
         builder.emplace_instruction<BareReturnInstruction>(
             entry, TaggedValueRef(call));
         auto *graph = builder.finalize();

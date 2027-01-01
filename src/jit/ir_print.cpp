@@ -411,11 +411,31 @@ namespace cl::jit
                 }
             }
 
-            void attribute_TrustedHandlerTarget(std::string_view name,
-                                                TrustedHandlerTarget)
+            void attribute_NativeCallTarget(std::string_view name,
+                                            NativeCallTarget target)
             {
                 attribute_separator(name);
                 write("<trusted_handler>");
+                if(target.effects == TrustedHandlerEffects::None)
+                    return;
+                attribute_separator("effects");
+                bool first = true;
+                auto flag = [&](TrustedHandlerEffects effect,
+                                std::string_view label) {
+                    if(!has_trusted_handler_effects(target.effects, effect))
+                        return;
+                    if(!first)
+                        write("|");
+                    write(label);
+                    first = false;
+                };
+                flag(TrustedHandlerEffects::Allocate, "Allocate");
+                flag(TrustedHandlerEffects::MutateExistingObjects,
+                     "MutateExistingObjects");
+                flag(TrustedHandlerEffects::MayRaise, "MayRaise");
+                flag(TrustedHandlerEffects::CallPython, "CallPython");
+                flag(TrustedHandlerEffects::MayEnterSafepoint,
+                     "MayEnterSafepoint");
             }
 
             void finish()

@@ -725,7 +725,8 @@ namespace cl::jit
         EXPECT_EQ(shape_guard.id(), call.arguments()[0].instruction_id());
         EXPECT_EQ(inline_guard.id(), call.arguments()[1].instruction_id());
         EXPECT_EQ(erase_trusted_handler_target(test_translated_trusted_handler),
-                  call.target());
+                  call.target().function);
+        EXPECT_EQ(TrustedHandlerEffects::Allocate, call.target().effects);
         ReturnInstruction return_instruction =
             entry->instruction_at(entry->instructions().size() - 1)
                 .as<ReturnInstruction>();

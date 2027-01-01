@@ -979,7 +979,9 @@ namespace cl::jit::regalloc
             +[](ThreadState *, Value left, Value) { return left; };
         const auto call =
             builder.emplace_instruction<NoSafepointCallInstruction>(
-                entry, args, erase_trusted_handler_target(handler));
+                entry, args,
+                NativeCallTarget{erase_trusted_handler_target(handler),
+                                 TrustedHandlerEffects::None});
         builder.emplace_instruction<BareReturnInstruction>(
             entry, TaggedValueRef(call));
         const auto &graph = *builder.finalize();
@@ -1126,7 +1128,9 @@ namespace cl::jit::regalloc
             const auto handler = +[](ThreadState *, Value a) { return a; };
             const auto call =
                 builder.emplace_instruction<NoSafepointCallInstruction>(
-                    entry, args, erase_trusted_handler_target(handler));
+                    entry, args,
+                    NativeCallTarget{erase_trusted_handler_target(handler),
+                                     TrustedHandlerEffects::None});
             const auto ret = builder.emplace_instruction<BareReturnInstruction>(
                 entry, TaggedValueRef(value));
             const auto &graph = *builder.finalize();
@@ -1225,7 +1229,9 @@ namespace cl::jit::regalloc
             +[](ThreadState *, Value argument) { return argument; };
         const auto call =
             builder.emplace_instruction<NoSafepointCallInstruction>(
-                entry, args, erase_trusted_handler_target(handler));
+                entry, args,
+                NativeCallTarget{erase_trusted_handler_target(handler),
+                                 TrustedHandlerEffects::None});
         const auto sum = builder.emplace_instruction<AddF64Instruction>(
             entry, F64Ref(b), F64Ref(b));
         const auto result =

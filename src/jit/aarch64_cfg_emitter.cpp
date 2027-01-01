@@ -793,8 +793,8 @@ namespace cl::jit
                                 .encoding() == index + 1);
                     }
                     assembler.mov(XRegister(0), AArch64ThreadStateRegister);
-                    assembler.bl(
-                        trusted_handler_address(call_instruction.target()));
+                    assembler.bl(trusted_handler_address(
+                        call_instruction.target().function));
                     break;
                 }
 

@@ -224,9 +224,10 @@ namespace cl::jit
             +[](ThreadState *, Value input) { return input; });
         std::array args{TaggedValueRef(value)};
         auto bounded = builder.emplace_instruction<NoSafepointCallInstruction>(
-            entry, args, target);
+            entry, args, NativeCallTarget{target, TrustedHandlerEffects::None});
         auto mapped = builder.emplace_instruction<NativeCallInstruction>(
-            entry, args, target);
+            entry, args,
+            NativeCallTarget{target, TrustedHandlerEffects::MayEnterSafepoint});
         builder.emplace_instruction<BareReturnInstruction>(
             entry, TaggedValueRef(value));
         ControlFlowGraph *graph = builder.finalize();

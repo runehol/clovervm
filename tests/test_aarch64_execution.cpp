@@ -78,6 +78,12 @@ namespace cl::jit
         constinit thread_local ThreadState *expected_trusted_handler_thread =
             nullptr;
 
+        constexpr TrustedHandlerEffects ReentrantEffects =
+            TrustedHandlerEffects::Allocate |
+            TrustedHandlerEffects::MutateExistingObjects |
+            TrustedHandlerEffects::CallPython |
+            TrustedHandlerEffects::MayEnterSafepoint;
+
         Value test_trusted_binary_handler(ThreadState *thread, Value lhs,
                                           Value rhs)
         {
@@ -4947,8 +4953,10 @@ target = make(42)
         // Only x1, the tenth argument at FP + 24 and x20 reach the call.
         auto call = builder.emplace_instruction<NativeCallInstruction>(
             entry, std::array{args[1], args[9], TaggedValueRef(function)},
-            erase_trusted_handler_target(
-                +[](ThreadState *, Value a, Value, Value) { return a; }));
+            NativeCallTarget{
+                erase_trusted_handler_target(
+                    +[](ThreadState *, Value a, Value, Value) { return a; }),
+                ReentrantEffects});
         builder.emplace_instruction<ReturnInstruction>(
             entry, TaggedValueRef(call), PointerRef(fp));
         auto *graph = builder.finalize();
@@ -5024,7 +5032,8 @@ target = make(42)
         std::array args{TaggedValueRef(value)};
         auto target = erase_trusted_handler_target(
             +[](ThreadState *, Value input) { return input; });
-        builder.emplace_instruction<NativeCallInstruction>(entry, args, target);
+        builder.emplace_instruction<NativeCallInstruction>(
+            entry, args, NativeCallTarget{target, ReentrantEffects});
         builder.emplace_instruction<BareReturnInstruction>(
             entry, TaggedValueRef(value));
         auto *graph = builder.finalize();
@@ -6519,11 +6528,14 @@ def collect(): pass
         builder.emplace_instruction<PollInstruction>(entry);
         auto native = builder.emplace_instruction<NativeCallInstruction>(
             entry, std::array{TaggedValueRef(plain)},
-            erase_trusted_handler_target(
-                +[](ThreadState *, Value v) { return v; }));
+            NativeCallTarget{erase_trusted_handler_target(
+                                 +[](ThreadState *, Value v) { return v; }),
+                             ReentrantEffects});
         auto helper = builder.emplace_instruction<NoSafepointCallInstruction>(
             entry, std::array{TaggedValueRef(native), incoming},
-            erase_trusted_handler_target(test_trusted_binary_handler));
+            NativeCallTarget{
+                erase_trusted_handler_target(test_trusted_binary_handler),
+                TrustedHandlerEffects::None});
         auto indirect =
             builder.emplace_instruction<IndirectManagedCallInstruction>(
                 entry, function, function,
@@ -6557,6 +6569,8 @@ def collect(): pass
              "poll_with_ref_map {reference_map_id = rm2 [[fp - 8], "
              "[fp + 16], x0]}",
              "native_call_with_ref_map [%9@x1] {target = <trusted_handler>, "
+             "effects = "
+             "Allocate|MutateExistingObjects|CallPython|MayEnterSafepoint, "
              "reference_map_id = rm3 [[fp - 8], [fp + 16]]}",
              "no_safepoint_call [%10@x1, %8@x2] {target = <trusted_handler>}",
              "indirect_managed_call_with_ref_map %1@x20, [%11@x0, %8@x1] "
@@ -6839,7 +6853,9 @@ def collect(): pass
             auto input = builder.emplace_parameter<ParameterInstruction>(entry);
             std::vector<TaggedValueRef> args(arity, TaggedValueRef(input));
             auto call = builder.emplace_instruction<NativeCallInstruction>(
-                entry, args, reinterpret_cast<TrustedHandlerTarget>(target));
+                entry, args,
+                NativeCallTarget{reinterpret_cast<TrustedHandlerTarget>(target),
+                                 ReentrantEffects});
             builder.emplace_instruction<BareReturnInstruction>(
                 entry, TaggedValueRef(call));
             auto *graph = builder.finalize();
@@ -6898,7 +6914,8 @@ def collect(): pass
         std::array args{TaggedValueRef(tagged)};
         auto target = erase_trusted_handler_target(
             +[](ThreadState *, Value value) { return value; });
-        builder.emplace_instruction<NativeCallInstruction>(entry, args, target);
+        builder.emplace_instruction<NativeCallInstruction>(
+            entry, args, NativeCallTarget{target, ReentrantEffects});
         auto unboxed = builder.emplace_instruction<UnboxF64Instruction>(
             entry, TaggedValueRef(tagged));
         auto sum = builder.emplace_instruction<AddF64Instruction>(
@@ -6986,7 +7003,8 @@ def collect(): pass
                         entry, Value::from_smi(static_cast<int64_t>(i + 1))));
             auto call = builder.emplace_instruction<NoSafepointCallInstruction>(
                 entry, arguments,
-                reinterpret_cast<TrustedHandlerTarget>(target));
+                NativeCallTarget{reinterpret_cast<TrustedHandlerTarget>(target),
+                                 TrustedHandlerEffects::None});
             builder.emplace_instruction<BareReturnInstruction>(
                 entry, TaggedValueRef(call));
             ControlFlowGraph *graph = builder.finalize();
@@ -7041,7 +7059,9 @@ def collect(): pass
         NoSafepointCallInstruction call =
             builder.emplace_instruction<NoSafepointCallInstruction>(
                 entry, std::span<const TaggedValueRef>(arguments),
-                erase_trusted_handler_target(test_trusted_binary_handler));
+                NativeCallTarget{
+                    erase_trusted_handler_target(test_trusted_binary_handler),
+                    TrustedHandlerEffects::None});
         builder.emplace_instruction<BareReturnInstruction>(
             entry, TaggedValueRef(call));
         ControlFlowGraph *graph = builder.finalize();
@@ -7358,7 +7378,9 @@ def collect(): pass
         std::array args{TaggedValueRef(input), TaggedValueRef(input)};
         auto call = builder.emplace_instruction<NoSafepointCallInstruction>(
             entry, args,
-            erase_trusted_handler_target(test_trusted_binary_handler));
+            NativeCallTarget{
+                erase_trusted_handler_target(test_trusted_binary_handler),
+                TrustedHandlerEffects::None});
         builder.emplace_instruction<BareReturnInstruction>(
             entry, TaggedValueRef(call));
         ControlFlowGraph *graph = builder.finalize();

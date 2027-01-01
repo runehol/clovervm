@@ -870,7 +870,8 @@ namespace cl::jit
         NoSafepointCallInstruction handler_call =
             builder.make_instruction<NoSafepointCallInstruction>(
                 std::span<const TaggedValueRef>(handler_arguments),
-                test_trusted_handler_target());
+                NativeCallTarget{test_trusted_handler_target(),
+                                 TrustedHandlerEffects::None});
 
         std::array<ProgramValueRef, 1> captured = {value};
         for(size_t index = 0; index < 1024; ++index)
@@ -885,13 +886,15 @@ namespace cl::jit
                 BytecodePCOffset{17});
             builder.make_instruction<NoSafepointCallInstruction>(
                 std::span<const TaggedValueRef>(handler_arguments),
-                test_trusted_handler_target());
+                NativeCallTarget{test_trusted_handler_target(),
+                                 TrustedHandlerEffects::None});
         }
 
         EXPECT_EQ(Value::True(), constant.constant());
         EXPECT_EQ(shape, shape_guard.expected_shape());
         EXPECT_EQ(validity, validity_guard.validity());
-        EXPECT_EQ(test_trusted_handler_target(), handler_call.target());
+        EXPECT_EQ(test_trusted_handler_target(),
+                  handler_call.target().function);
         EXPECT_FALSE(Instruction(handler_call).may_enter_safepoint());
         EXPECT_FALSE(Instruction(handler_call).has_reference_map());
         ASSERT_EQ(1u, handler_call.arguments().size());

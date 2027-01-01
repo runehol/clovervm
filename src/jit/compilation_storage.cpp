@@ -46,16 +46,16 @@ namespace cl::jit
     }
 
     uint32_t
-    store_instruction_function_pointer_attribute(CompilationStorage &storage,
-                                                 TrustedHandlerTarget target)
+    store_instruction_native_call_target_attribute(CompilationStorage &storage,
+                                                   NativeCallTarget target)
     {
-        return storage.instruction_function_pointers_.append(target);
+        return storage.instruction_native_call_targets_.append(target);
     }
 
-    TrustedHandlerTarget load_instruction_function_pointer_attribute(
+    NativeCallTarget load_instruction_native_call_target_attribute(
         const CompilationStorage &storage, uint32_t index)
     {
-        return storage.instruction_function_pointers_.at(index);
+        return storage.instruction_native_call_targets_.at(index);
     }
 
     JitCodeObject *decode_instruction_attribute_JitCodeObject(

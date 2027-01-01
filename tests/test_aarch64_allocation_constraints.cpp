@@ -361,11 +361,14 @@ namespace cl::jit
         };
         std::array<NoSafepointCallInstruction, 3> calls = {
             builder.emplace_instruction<NoSafepointCallInstruction>(
-                entry, std::span(arguments).first<1>(), targets[0]),
+                entry, std::span(arguments).first<1>(),
+                NativeCallTarget{targets[0], TrustedHandlerEffects::None}),
             builder.emplace_instruction<NoSafepointCallInstruction>(
-                entry, std::span(arguments).first<2>(), targets[1]),
+                entry, std::span(arguments).first<2>(),
+                NativeCallTarget{targets[1], TrustedHandlerEffects::None}),
             builder.emplace_instruction<NoSafepointCallInstruction>(
-                entry, std::span(arguments).first<3>(), targets[2]),
+                entry, std::span(arguments).first<3>(),
+                NativeCallTarget{targets[2], TrustedHandlerEffects::None}),
         };
         builder.emplace_instruction<BareReturnInstruction>(
             entry, TaggedValueRef(calls.back()));
@@ -417,7 +420,9 @@ namespace cl::jit
         auto call =
             builder.emplace_instruction<NativeCallWithRefMapInstruction>(
                 entry, args,
-                erase_trusted_handler_target(trusted_unary_handler),
+                NativeCallTarget{
+                    erase_trusted_handler_target(trusted_unary_handler),
+                    TrustedHandlerEffects::MayEnterSafepoint},
                 builder.emplace_reference_map());
         builder.emplace_instruction<BareReturnInstruction>(
             entry, TaggedValueRef(call));
@@ -457,10 +462,14 @@ namespace cl::jit
         const auto unary = std::span(arguments).first<1>();
         auto native =
             builder.emplace_instruction<NativeCallWithRefMapInstruction>(
-                entry, unary, handler, builder.emplace_reference_map());
+                entry, unary,
+                NativeCallTarget{handler,
+                                 TrustedHandlerEffects::MayEnterSafepoint},
+                builder.emplace_reference_map());
         auto non_collecting =
             builder.emplace_instruction<NoSafepointCallInstruction>(
-                entry, unary, handler);
+                entry, unary,
+                NativeCallTarget{handler, TrustedHandlerEffects::None});
         std::vector<Instruction> calls;
         for(size_t arity: {0u, 1u, 8u, 9u, 11u, 10u})
         {
