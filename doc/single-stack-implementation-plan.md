@@ -187,8 +187,12 @@ predates that additional test.
   [Execution tests](../tests/test_aarch64_execution.cpp) cover returns through
   arity 16, a default ninth argument, odd and even side exits with permuted
   parameters, and relocation of a stack argument before recovery.
-- [ ] Supply a JIT-to-interpreter adapter for interpreted callees before
-  enabling indirect compiled calls through `jit_call_entry`.
+- [x] Install a [JIT-to-interpreter adapter](aarch64-jit-calling-convention.md#cross-engine-calls)
+  at AArch64 finalization. The [test caller](../tests/aarch64_test_entry.S)
+  checks the returned stack extent. [Execution tests](../tests/test_aarch64_execution.cpp)
+  cover arities zero through twelve and a closure with relocated register
+  and stack arguments.
+- [ ] Enable indirect compiled calls through `jit_call_entry`.
 - [ ] Add entry and return polls for compiled non-leaf functions.
 - [ ] Run the [code lifetime test](single-stack-interpreter.md#verification).
   Replace a suspended version and collect at a compiled safepoint. Check

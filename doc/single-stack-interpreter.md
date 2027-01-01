@@ -407,8 +407,9 @@ runs these steps in order.
 3. On success, retain the compiled version through `CodeObject::jit_code`,
    set `jit_call_entry` to its executable address, then publish the
    [vector thunk](aarch64-jit-calling-convention.md#entry-and-exit-thunks)
-   in `interpreter_call_entry`. If compilation is declined, the interpreter
-   entry stays installed, the JIT entry stays null and the budget is exhausted.
+   in `interpreter_call_entry`. If compilation is declined, the budget is
+   exhausted and both [entry points](aarch64-jit-calling-convention.md#cross-engine-calls)
+   keep their initial targets.
 4. Poll for a pending safepoint, then continue with the next bytecode.
    The current frame never transfers into the newly compiled body.
 

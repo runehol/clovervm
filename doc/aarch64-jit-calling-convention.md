@@ -249,8 +249,12 @@ in `x24` and the thread in `x25`.
 
 | [CodeObject](../src/bytecode/code_object.h) state | `interpreter_call_entry` | `jit_call_entry` |
 |---|---|---|
-| Finalized, interpreted | `cl_interpreter_enter` | `MachineAddress::null()` |
+| Finalized, interpreted | `cl_interpreter_enter` | Static JIT-to-interpreter adapter |
 | Compatible compiled version installed | Vector thunk for the register prefix | Compiled machine entry |
+
+[Finalization](../src/bytecode/code_object_builder.cpp) selects a static
+adapter for the bound parameter count. Its address is valid for the
+process lifetime. Use `has_jit_code()` to check for compiled code.
 
 [Publication](../src/bytecode/code_object.cpp) retains the version through
 `jit_code`, stores its executable address in `jit_call_entry`, then installs
@@ -262,12 +266,22 @@ entries unchanged.
 
 Publication selects a [vector entry](../src/jit/aarch64_jit_entry.S) for
 zero, two, four, six or eight register slots. For N bound parameters,
-[entry and recovery](../src/jit/aarch64_jit_entry.cpp) both use
+[both adapters and recovery](../src/jit/aarch64_jit_entry.h) use
 `D = round_up_to_even(min(N, 8))`. The thunk loads `jit_call_entry` from
 `x24` into `x16`, loads D slots in pairs into `x0–x7`, advances SP by
 `8 * D` bytes and branches through `x16`. With zero arguments only the
 target load and branch remain. For N above eight, SP points to argument
 8 (zero-based). Any trailing padding stays above the last argument.
+
+In the reverse direction the caller supplies the function in `x20`,
+the thread in `x25` and bound arguments in registers and at SP. The
+[adapter](../src/jit/aarch64_jit_entry.S) loads the function's code object
+into `x24`, subtracts `8 * D` bytes from SP and stores the register pairs.
+For an odd arity below eight, the last store includes a padding word.
+For nine arguments the ninth argument and its padding stay in place.
+The adapter tail-branches to [interpreter entry](../src/runtime/aarch64_interpreter.S)
+with the original LR. It has no frame or safepoint. By the first poll
+the interpreter owns the complete vector and scans only logical arguments.
 
 The [compiler](../src/jit/jit_compiler.cpp) declines a recovery state
 that cannot fit alongside the two inputs of a binary side exit. The
@@ -300,6 +314,12 @@ executor restores the interpreter frame and returns the accumulator in
 Normal returns put the result in `x0` and return through the incoming
 machine link. The interpreter continuation restores its own stack extent,
 marker and dispatch state. Caller cleanup works for every supported arity.
+
+An interpreted callee returns with SP pointing at its argument vector
+and `x29` restored. A framed compiled caller must restore `x21` from
+`x29` and reset SP from its own frame extent. The
+[test caller](../tests/aarch64_test_entry.S) checks the returned SP
+before cleanup. Production emission of indirect calls remains planned.
 
 ## Safepoints and Side Exits
 
@@ -361,7 +381,7 @@ compiled unwinding and stack walking.
   pair-loading entry thunk from the target `CodeObject` arity and caches its
   address in `JitCodeObject`; entry does not decode arity.
 - Return transitions do not depend on arity.
-- Stack-passed compiled arguments are outside the current entry contract.
+- Both entry adapters leave stack arguments in place above the register prefix.
 - Entry adapters preserve the caller's link. Generated code owns LR
   preservation and returns directly to the caller.
 - Side exits capture live registers before calling the transition executor.
