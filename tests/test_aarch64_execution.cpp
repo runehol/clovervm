@@ -2,6 +2,7 @@
 #include "builtin_types/tuple.h"
 #include "bytecode/code_object_builder.h"
 #include "compiler/scope.h"
+#include "gc/clover_heap_adapter.h"
 #include "jit/aarch64_allocation_constraints.h"
 #include "jit/aarch64_assembler.h"
 #include "jit/aarch64_backend.h"
@@ -27,6 +28,7 @@
 #include "memory/root.h"
 #include "object_model/cell.h"
 #include "object_model/function.h"
+#include "object_model/native_function.h"
 #include "object_model/validity_cell.h"
 #include "runtime/machine_address_internal.h"
 #include "runtime/runtime_helpers.h"
@@ -472,6 +474,101 @@ def delete_equality():
                           thread);
         EXPECT_FALSE(thread->safepoint_requested());
         EXPECT_EQ(expected, registers);
+    }
+
+    static void check_collecting_poll(ThreadState *thread)
+    {
+        VirtualMachine &vm = *thread->get_machine();
+        auto stubs = vm.aarch64_stubs(*thread);
+        ASSERT_TRUE(stubs);
+        AArch64MacroAssembler a(AArch64ValuePoolMode::NearLiteral);
+        a.push_frame_record();
+        a.mov(XRegister(21), XRegister(29));
+        a.emit_arithmetic_imm12(ArithmeticOp::Sub, xsp, xsp, 16);
+        // Three independent roots in X0, X24 and FP[-1]. X3 is a raw
+        // pointer to the output buffer, outside the reference map.
+        a.mov(XRegister(24), XRegister(1));
+        a.str(XRegister(2), xsp, 8);
+        Label continuation = a.emitter().make_label();
+        a.bl((*stubs)->poll());
+        a.emitter().resolve(continuation);
+        a.ldr(XRegister(2), xsp, 8);
+        a.str(XRegister(0), XRegister(3), 0);
+        a.str(XRegister(24), XRegister(3), 8);
+        a.str(XRegister(2), XRegister(3), 16);
+        a.pop_frame_record();
+        a.emit_ret();
+
+        CodeCache &cache = thread->code_cache();
+        auto allocation = a.emitter().finalize(cache);
+        ASSERT_TRUE(allocation);
+        CodeAllocation &code = allocation.value();
+        const MachineAddress entry = code.code.execute_address();
+        const MachineAddress pc =
+            entry.offset_by(a.emitter().label_offset(continuation));
+        ReferenceMapTableBuilder maps;
+        ASSERT_TRUE(maps.add(pc, std::array{-1}, 1u | (1u << 24)));
+        ASSERT_TRUE(cache.publish(code));
+
+        // The mapped frame is the only root for both the owner and the floats.
+        struct Observation
+        {
+            JitCodeObject *owner;
+            std::array<HeapObject *, 3> originals{};
+            std::array<HeapObject *, 3> forwarded{};
+            unsigned collections = 0;
+        } state{thread->make_internal_raw<JitCodeObject>(
+            &vm, code.code, select_aarch64_interpreter_tail_jit_entry_thunk(4),
+            code.constant_pool(), 0, code.encoded_code_size(),
+            FrameLayout(0, 1, 0), maps.finalize())};
+        std::array<HeapObject *, 3> resumed{};
+        std::array<uint64_t, MaxRegisterEntryParameters> args{};
+        for(size_t i = 0; i < resumed.size(); ++i)
+        {
+            state.originals[i] = thread->make_object_raw<Float>(i + 1);
+            args[i] = reinterpret_cast<uintptr_t>(state.originals[i]);
+        }
+        args[3] = reinterpret_cast<uintptr_t>(resumed.data());
+        vm.set_safepoint_trace_observer_for_testing(
+            [](void *opaque, const gc::CloverHeapAdapter &marks) {
+                auto &observed = *static_cast<Observation *>(opaque);
+                ASSERT_EQ(1u, ++observed.collections);
+                EXPECT_TRUE(marks.is_marked(observed.owner));
+                for(size_t i = 0; i < observed.originals.size(); ++i)
+                {
+                    HeapObject *copy =
+                        marks.forwarded_to(observed.originals[i]);
+                    ASSERT_NE(nullptr, copy);
+                    EXPECT_NE(observed.originals[i], copy);
+                    observed.forwarded[i] = copy;
+                }
+            },
+            &state);
+        vm.request_collection(CollectionKind::Full);
+        cl_test_enter_jit(Value::not_present(), args.data(), nullptr,
+                          entry.bits(), nullptr, thread);
+        vm.set_safepoint_trace_observer_for_testing(nullptr, nullptr);
+        EXPECT_EQ(1u, state.collections);
+        EXPECT_EQ(state.forwarded, resumed);
+        EXPECT_EQ(state.owner, vm.lookup_reference_map(pc).owner);
+        EXPECT_EQ(nullptr, thread->published_walk());
+    }
+
+    TEST(AArch64Execution, PollStubResumesWithRelocatedRoots)
+    {
+        // Enter through the interpreter to give the native walk a real
+        // outermost return boundary.
+        test::VmTestContext context;
+        ThreadState *thread = context.thread();
+        ThreadState::ActivationScope active(thread);
+        TValue<Function> probe =
+            make_intrinsic_function(&context.vm(),
+                                    [](ThreadState *current) -> Value {
+                                        check_collecting_poll(current);
+                                        return Value::True();
+                                    })
+                .value();
+        EXPECT_EQ(Value::True(), thread->call_clovervm_function(probe));
     }
 
     TEST(AArch64Execution, BoxF64StubPreservesRegistersAtExactFitAndRefill)
