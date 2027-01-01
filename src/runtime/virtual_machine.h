@@ -600,7 +600,7 @@ namespace cl
 
         // Slabs unregister before this index is destroyed.
         jit::CodeCacheSlabIndex code_cache_slabs_;
-        DirectMappedPcCache<uint32_t, 1024> reference_map_cache_;
+        DirectMappedPcCache<const uint32_t *, 1024> reference_map_cache_;
 
         // Declared before the slab pool so immortal JIT mappings are destroyed
         // after every heap object and thread that may still refer to them.

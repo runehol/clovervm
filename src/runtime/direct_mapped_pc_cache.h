@@ -8,6 +8,7 @@
 #include <bit>
 #include <cstddef>
 #include <cstdint>
+#include <type_traits>
 
 namespace cl
 {
@@ -15,6 +16,7 @@ namespace cl
     // access. Readers never refill buckets, even on successful slow lookups.
     template <typename T, size_t Capacity> class DirectMappedPcCache
     {
+        static_assert(std::is_trivially_copyable_v<T>);
         static_assert(Capacity >= 2 && std::has_single_bit(Capacity));
 
         static constexpr uintptr_t Empty = 0;
@@ -23,9 +25,8 @@ namespace cl
         struct Entry
         {
             uintptr_t pc;
-            const T *value;
+            T value;
         };
-        static_assert(sizeof(Entry) == 16);
 
         static size_t bucket(uintptr_t pc)
         {
@@ -34,33 +35,33 @@ namespace cl
         }
 
     public:
-        // The payload is borrowed until the caller unpublishes it.
-        void publish(MachineAddress pc, const T *value)
+        // Only the key determines occupancy. T{} is also a valid payload.
+        void publish(MachineAddress pc, T value)
         {
             const uintptr_t key = pc.bits();
-            if(key == Empty || key == Tombstone || !value)
+            if(key == Empty || key == Tombstone)
                 fatal("invalid PC cache entry");
             entries_[bucket(key)] = {key, value};
         }
 
-        void unpublish(MachineAddress pc, const T *value)
+        void unpublish(MachineAddress pc, T value)
         {
             const uintptr_t key = pc.bits();
             Entry &entry = entries_[bucket(key)];
             // A displaced key may still be live in the same bucket.
             if(entry.pc == key && entry.value == value)
-                entry = {Tombstone, nullptr};
+                entry = {Tombstone, T{}};
         }
 
         template <typename SlowLookup>
-        const T *lookup(MachineAddress pc, SlowLookup &&slow_lookup) const
+        T lookup(MachineAddress pc, SlowLookup &&slow_lookup) const
         {
             const uintptr_t key = pc.bits();
             const Entry &entry = entries_[bucket(key)];
             if(entry.pc == key)
                 return entry.value;
             if(entry.pc == Empty)
-                return nullptr;
+                return T{};
             return slow_lookup(pc);
         }
 

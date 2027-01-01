@@ -19,8 +19,7 @@ namespace cl
 
     TEST(DirectMappedPcCache, EmptyAndExactHitsSkipSlowLookup)
     {
-        static_assert(sizeof(DirectMappedPcCache<uint32_t, 1024>) == 16384);
-        DirectMappedPcCache<int, 4> cache;
+        DirectMappedPcCache<const int *, 4> cache;
         const int value = 0;
         auto unexpected = [](MachineAddress) -> const int * {
             ADD_FAILURE() << "unexpected slow lookup";
@@ -30,11 +29,18 @@ namespace cl
         cache.publish(a, &value);
         EXPECT_EQ(&value, cache.lookup(a, unexpected));
         EXPECT_EQ(nullptr, cache.lookup(a.offset_by(4), unexpected));
+        cache.publish(b, nullptr);
+        EXPECT_EQ(nullptr, cache.lookup(b, unexpected));
+        EXPECT_EQ(&value,
+                  cache.lookup(a, [&](MachineAddress) { return &value; }));
+        cache.unpublish(b, nullptr);
+        EXPECT_EQ(&value,
+                  cache.lookup(b, [&](MachineAddress) { return &value; }));
     }
 
     TEST(DirectMappedPcCache, CollisionsAndTombstonesNeverRefill)
     {
-        DirectMappedPcCache<int, 4> cache;
+        DirectMappedPcCache<const int *, 4> cache;
         const int first = 1, second = 2;
         int calls = 0;
         auto slow = [&](MachineAddress pc) {
@@ -61,20 +67,31 @@ namespace cl
 
     TEST(DirectMappedPcCache, OnlyUnpublishesTheMatchingPair)
     {
-        DirectMappedPcCache<int, 4> cache;
-        const int old_value = 1, replacement = 2;
-        cache.publish(a, &old_value);
-        cache.publish(b, &replacement);
-        cache.unpublish(a, &old_value);
-        cache.unpublish(a, &replacement);
-        cache.unpublish(b, &old_value);
-        EXPECT_EQ(&replacement,
-                  cache.lookup(b, [](MachineAddress) { return nullptr; }));
+        struct Payload
+        {
+            int first;
+            int second;
+
+            bool operator==(const Payload &) const = default;
+        };
+        DirectMappedPcCache<Payload, 4> cache;
+        auto miss = [](MachineAddress) { return Payload{}; };
+        EXPECT_EQ(Payload{}, cache.lookup(a, miss));
+
+        const Payload published{1, 2};
+        cache.publish(a, published);
+        cache.publish(b, published);
+        cache.unpublish(a, published);
+        cache.unpublish(b, {1, 3});
+        cache.unpublish(b, {3, 2});
+        EXPECT_EQ(published, cache.lookup(b, miss));
+        cache.unpublish(b, published);
+        EXPECT_EQ(Payload{}, cache.lookup(b, miss));
     }
 
     TEST(DirectMappedPcCache, ParallelReadersLeaveCollisionsAndTombstonesIntact)
     {
-        DirectMappedPcCache<int, 4> cache;
+        DirectMappedPcCache<const int *, 4> cache;
         const int first = 1, second = 2;
         cache.publish(a, &first);
         cache.publish(b, &second);
@@ -97,15 +114,14 @@ namespace cl
         readers();
     }
 
-    TEST(DirectMappedPcCache, RejectsReservedKeysAndNullValues)
+    TEST(DirectMappedPcCache, RejectsReservedKeys)
     {
-        DirectMappedPcCache<int, 4> cache;
+        DirectMappedPcCache<const int *, 4> cache;
         const int value = 1;
         for(uintptr_t key: {uintptr_t{0}, UINTPTR_MAX})
             EXPECT_DEATH(
                 cache.publish(detail::MachineAddressAccess::from_bits(key),
                               &value),
                 "invalid PC cache entry");
-        EXPECT_DEATH(cache.publish(a, nullptr), "invalid PC cache entry");
     }
 }  // namespace cl
