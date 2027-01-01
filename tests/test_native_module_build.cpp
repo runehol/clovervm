@@ -135,13 +135,7 @@ run_import()
                 [&](Value *frame, const char *site, const Value *,
                     const Value *) {
                     if(site == &cl_resume_interpreter_from_intrinsic5)
-                    {
-                        Value name = frame[parameter_register(0)];
-                        if(has_native_layout<String>(name) &&
-                           string_view(TValue<String>::from_value_assumed(
-                               name)) == L"_test_native")
-                            hook = frame;
-                    }
+                        hook = frame;
                 });
             ASSERT_NE(nullptr, hook);
             if(observed.initializer_polls == 0)

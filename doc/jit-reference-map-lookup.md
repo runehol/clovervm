@@ -4,7 +4,7 @@
 |---|---|
 | Document type | Design |
 | Status | Proposed |
-| Implementation | Partial. The collector scans mapped frames using exact return PCs. Static adapter lookup remains planned. |
+| Implementation | Partial. The collector scans mapped frames using exact return PCs. The linked adapter range is indexed. Intrinsics have no maps. Extension maps remain planned. |
 | Scope | Shared executable range lookup, exact reference maps and cache lifecycle for static adapters and JIT code |
 | Owning layers | The runtime owns map construction, lookup and the per-VM cache. Assembly supplies adapter labels. Each JIT code object owns its compiled maps. |
 | Validated against | macOS ARM64 Debug and JIT Release at `494a8e30` (2027-01-01) |
@@ -25,16 +25,20 @@ object to read a map.
 
 | Source | Executable range | Map storage | Setup |
 |---|---|---|---|
-| Static adapters | Linked assembly between start and end symbols | Immutable runtime table built from linked labels | Once per VM before the first adapter call |
+| Extension adapters (planned) | Linked assembly between start and end symbols | Immutable runtime table built from linked labels | Once per VM before the first adapter call |
 | JIT | Executable slab containing compiled versions | Immutable table owned by each `JitCodeObject` | Slab creation and `JitCodeObject` construction |
 
 Build intrinsic and extension adapters alongside each port’s
 [runtime assembly](../src/CMakeLists.txt#L478), including x86-64 and
 AArch64 builds with the JIT disabled. They require no executable allocation.
-Bind each map to the label immediately after its native call. A single return PC must
-always describe the same writable roots. If two arities need different
-layouts, give them distinct return sites. In particular, account for
-extension handle cells that remain live across callbacks.
+Intrinsic adapters never read arguments after the native call. They have
+no reference maps. Intrinsics root any values they need across a safepoint
+and reload them from those roots. Compiled callers still map their own
+live values at the managed call.
+
+Extension adapters need maps for writable slots backing handles across
+callbacks. Bind each map to the label immediately after its native call.
+If two arities need different layouts, give them distinct return sites.
 
 ## Shared map format
 
@@ -104,16 +108,17 @@ by value. Both pointers are borrowed.
 |---|---|---|
 | No exact map, including an unmapped instruction inside JIT code | Null | Null |
 | Compiled continuation, including a map with zero roots | Header | Exact `JitCodeObject` |
-| Static adapter continuation (planned) | Header | Null |
+| Intrinsic adapter continuation | Null | Null |
+| Extension adapter continuation (planned) | Header | Null |
 
 On a miss the walker continues without a second lookup to classify the
-frame. The execution protocol must supply maps for every collecting site.
+frame. A collecting site needs a map for any live adapter slots or compiled owner.
 On a hit the [walker](../src/memory/managed_frame_roots.h) visits the
 owner if present and scans the map even when the owner is null. The
 cache itself keeps no object alive.
 
-When static adapters are available, check their linked half-open range
-before slab lookup and search their table directly for PCs in that range.
+The slow path checks the linked half-open adapter range before slab lookup
+and searches its table directly for PCs in that range.
 Static adapters require no slab index entries.
 
 ## The direct-mapped cache
@@ -154,7 +159,7 @@ The emitter must bind each mapped return PC to a continuation instruction
 inside the encoded code range. This keeps cache hits consistent with slab
 lookup. The constructor registers the object in its slab and
 [publishes every entry](../src/runtime/virtual_machine.cpp#L699) before
-the code can run. Future static adapters must publish their PCs
+the code can run. Extension adapters must publish their mapped PCs
 before the first call and keep the table alive while reachable.
 
 During [JitCodeObject destruction](../src/jit/jit_code_object.cpp#L56),

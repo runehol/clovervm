@@ -385,128 +385,23 @@ namespace cl::jit
         EXPECT_EQ(ReferenceMapLookup{}, vm.lookup_reference_map(pc));
     }
 
-    TEST(ReferenceMapLookup, LinkedIntrinsicsMapOnlyBoundArguments)
+    TEST(ReferenceMapLookup, IntrinsicArgumentsAreDeadDuringNativeCalls)
     {
         test::VmTestContext context;
-        ThreadState *thread = context.thread();
-        ThreadState::ActivationScope active(thread);
         const VirtualMachine &vm = context.vm();
-        using cl::detail::MachineAddressAccess;
-        TValue<String> original =
-            thread->make_object_value<String>(L"argument");
-        TValue<String> moved = thread->make_object_value<String>(L"moved");
         const char *const labels[]{
 #define CL_INTRINSIC_ADAPTER(n) &cl_resume_interpreter_from_intrinsic##n,
 #include "runtime/intrinsic_adapter.def"
 #undef CL_INTRINSIC_ADAPTER
         };
-        for(size_t arity = 0; arity < std::size(labels); ++arity)
+        for(const char *label: labels)
         {
-            SCOPED_TRACE(arity);
             const MachineAddress pc =
-                MachineAddressAccess::from_pointer(labels[arity]);
-            EXPECT_EQ(nullptr, vm.lookup_code_cache_slab(pc));
-            const ReferenceMapLookup entry = vm.lookup_reference_map(pc);
-            ASSERT_NE(nullptr, entry.map);
-            EXPECT_EQ(nullptr, entry.owner);
-            EXPECT_EQ(entry, vm.lookup_reference_map_uncached(pc));
+                cl::detail::MachineAddressAccess::from_pointer(label);
+            EXPECT_EQ(ReferenceMapLookup{}, vm.lookup_reference_map(pc));
             EXPECT_EQ(ReferenceMapLookup{},
-                      vm.lookup_reference_map_uncached(pc.offset_by(4)));
-            EXPECT_EQ(0u, decode_reference_map(entry.map).register_mask);
-
-            // Keep a spare slot even at maximum arity to detect over-scanning.
-            alignas(FrameAlignmentBytes) Value frame[FrameAboveFpSlots + 8];
-            frame[0] = encode_frame_payload_ptr(std::end(frame));
-            frame[1] = encode_frame_payload_ptr(&cl_outermost_return);
-            Value *args = frame + FrameAboveFpSlots;
-            std::fill(args, std::end(frame), original.raw_value());
-            NativeStackWalk walk{frame, labels[arity],
-                                 reinterpret_cast<uintptr_t>(frame)};
-            visit_native_stack_root_slots(
-                *thread, walk, [&](HeapReferenceSlot slot) {
-                    ASSERT_EQ(original.extract(), slot.load_pointer());
-                    slot.rewrite_pointer(moved.extract());
-                });
-            for(size_t i = 0; i < 8; ++i)
-                EXPECT_EQ(i < arity ? moved.raw_value() : original.raw_value(),
-                          args[i]);
+                      vm.lookup_reference_map_uncached(pc));
         }
-        for(const char *label:
-            {&cl_native_adapters_begin, &cl_native_adapters_end})
-        {
-            const MachineAddress address =
-                MachineAddressAccess::from_pointer(label);
-            EXPECT_EQ(ReferenceMapLookup{},
-                      vm.lookup_reference_map_uncached(address));
-        }
-    }
-
-    TEST(ReferenceMapLookup, AdapterArgumentSurvivesJitCollisionAndSweep)
-    {
-        test::VmTestContext context;
-        ThreadState *thread = context.thread();
-        ThreadState::ActivationScope active(thread);
-        VirtualMachine &vm = context.vm();
-        const MachineAddress adapter =
-            cl::detail::MachineAddressAccess::from_pointer(
-                &cl_resume_interpreter_from_intrinsic1);
-        const ReferenceMapLookup expected = vm.lookup_reference_map(adapter);
-        ASSERT_NE(nullptr, expected.map);
-
-        // Probe the actual cache policy without duplicating the hash or
-        // relying on a particular relative placement of text and JIT code.
-        DirectMappedPcCache<bool, 1024> probe;
-        probe.publish(adapter, true);
-        constexpr size_t size = 4096 * sizeof(uint32_t);
-        CodeCache &cache = thread->code_cache();
-        auto proposal = cache.propose(size, 0, 1);
-        ASSERT_TRUE(proposal);
-        auto result = proposal.value().commit(size);
-        ASSERT_TRUE(result);
-        CodeAllocation &allocation = result.value();
-        std::ranges::fill(allocation.writable_code().first(size), std::byte{0});
-        ASSERT_TRUE(cache.publish(allocation));
-        const MachineAddress begin = allocation.code.execute_address();
-        MachineAddress pc = begin;
-        while(pc < begin.offset_by(size) &&
-              !probe.lookup(pc, [](MachineAddress) { return true; }))
-            pc = pc.offset_by(sizeof(uint32_t));
-        ASSERT_LT(pc, begin.offset_by(size));
-        ReferenceMapTableBuilder builder;
-        ASSERT_TRUE(builder.add(pc, {}));
-
-        auto check_argument = [&] {
-            ASSERT_EQ(expected, vm.lookup_reference_map(adapter));
-            TValue<String> original =
-                thread->make_object_value<String>(L"argument");
-            TValue<String> moved = thread->make_object_value<String>(L"moved");
-            alignas(FrameAlignmentBytes)
-                Value frame[4]{encode_frame_payload_ptr(frame + 4),
-                               encode_frame_payload_ptr(&cl_outermost_return),
-                               original.raw_value(), original.raw_value()};
-            NativeStackWalk walk{frame, &cl_resume_interpreter_from_intrinsic1,
-                                 reinterpret_cast<uintptr_t>(frame)};
-            visit_native_stack_root_slots(
-                *thread, walk, [&](HeapReferenceSlot slot) {
-                    ASSERT_EQ(original.extract(), slot.load_pointer());
-                    slot.rewrite_pointer(moved.extract());
-                });
-            EXPECT_EQ(moved.raw_value(), frame[2]);
-            EXPECT_EQ(original.raw_value(), frame[3]);
-        };
-        {
-            StackHeapRoot<JitCodeObject> root(
-                thread, thread->make_internal_raw<JitCodeObject>(
-                            &vm, nullptr, allocation.code,
-                            test_interpreter_tail_entry_thunk(),
-                            allocation.constant_pool(), 0, size,
-                            FrameLayout(0, 0, 0), builder.finalize()));
-            ASSERT_EQ(root.get(), vm.lookup_reference_map(pc).owner);
-            check_argument();
-        }
-        ASSERT_TRUE(context.collect_at_safepoint());
-        ASSERT_EQ(ReferenceMapLookup{}, vm.lookup_reference_map(pc));
-        check_argument();
     }
 
     TEST(JitCodeObject, CachedLookupMatchesUncachedThroughCollisionsAndSweep)

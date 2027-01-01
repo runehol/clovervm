@@ -8621,11 +8621,7 @@ TEST(Interpreter, native_entry_links_survive_nested_reentry)
                 });
             ASSERT_NE(nullptr, outer_fp);
             EXPECT_GT(outer_fp, adapter_fp);
-            EXPECT_EQ(fp[parameter_register(0)],
-                      outer_fp[parameter_register(5)]);
-            EXPECT_EQ(code,
-                      native_cast<Function>(outer_fp[parameter_register(6)])
-                          ->code_object.extract());
+            EXPECT_TRUE(has_native_layout<List>(fp[parameter_register(0)]));
             if(observation.visits++ == 0)
             {
                 observation.outer_fp = outer_fp;
