@@ -3420,7 +3420,8 @@ def check_errors():
     }
 
     static void check_compiled_loop(PythonJitExecutionFixture &fixture,
-                                    int iterations)
+                                    int iterations,
+                                    Borrowed<TValue<Float>> value)
     {
         ThreadState *thread = fixture.thread();
         VirtualMachine &vm = *thread->get_machine();
@@ -3428,8 +3429,6 @@ def check_errors():
         ASSERT_EQ(1u, jit->reference_maps().entries().size());
         const MachineAddress continuation =
             jit->reference_maps().entries().front().pc;
-        StackRoot<TValue<Float>> value(thread,
-                                       thread->make_object_value<Float>(42.0));
         struct Observation
         {
             ThreadState *thread;
@@ -3437,8 +3436,7 @@ def check_errors():
             Borrowed<TValue<Float>> value;
             int64_t previous;
             int polls = 0;
-        } state{thread, continuation, value.borrow(),
-                value.raw_value().as.integer};
+        } state{thread, continuation, value, value.raw_value().as.integer};
 
         // Entry and return can also collect. Count only this compiled poll.
         vm.set_safepoint_trace_observer_for_testing(
@@ -3482,9 +3480,56 @@ def loop(n, value):
 loop(2, None)
 )");
         ASSERT_TRUE(fixture.jit_compile(L"loop"));
-        check_compiled_loop(fixture, 0);
-        check_compiled_loop(fixture, 1);
-        check_compiled_loop(fixture, 2);
+        StackRoot<TValue<Float>> value(
+            fixture.thread(), fixture.thread()->make_object_value<Float>(42.0));
+        check_compiled_loop(fixture, 0, value.borrow());
+        check_compiled_loop(fixture, 1, value.borrow());
+        check_compiled_loop(fixture, 2, value.borrow());
+    }
+
+    TEST(AArch64Execution, CompiledLoopRecoversRelocatedAliasesAtSideExit)
+    {
+        PythonJitExecutionFixture fixture;
+        fixture.execute_module(LR"(
+def consume(value):
+    return value
+
+def loop(n, value):
+    alias = value
+    while n:
+        n -= 1
+    return consume(alias)
+
+loop(2, None)
+)");
+        ASSERT_TRUE(fixture.jit_compile(L"loop"));
+        StackRoot<TValue<Float>> value(
+            fixture.thread(), fixture.thread()->make_object_value<Float>(42.0));
+        struct Recovery
+        {
+            CodeObject *loop;
+            Borrowed<TValue<Float>> value;
+            int exits = 0;
+        } state{fixture.code_object(L"loop"), value.borrow()};
+        VirtualMachine &vm = *fixture.thread()->get_machine();
+        // The global load exits to the interpreter. Inspect its reconstructed
+        // frame before the next forced collection can move the value again.
+        vm.set_safepoint_callback_for_testing(
+            [](void *opaque, ThreadState *, Value, Value *fp, CodeObject *code,
+               uint32_t offset, const PublishedFrameState &) {
+                auto &state = *static_cast<Recovery *>(opaque);
+                if(code != state.loop ||
+                   Bytecode(code->code[offset]) != Bytecode::LdaGlobalTo)
+                    return;
+                ++state.exits;
+                EXPECT_EQ(Value::from_smi(0), fp[parameter_register(0)]);
+                EXPECT_EQ(state.value.raw_value(), fp[parameter_register(1)]);
+                EXPECT_EQ(state.value.raw_value(), fp[local_register(0)]);
+            },
+            &state);
+        check_compiled_loop(fixture, 2, value.borrow());
+        vm.set_safepoint_callback_for_testing(nullptr, nullptr);
+        EXPECT_EQ(1, state.exits);
     }
 
     TEST(AArch64Execution, TranslatedIdentityRemainsFramelessAndPollFree)
