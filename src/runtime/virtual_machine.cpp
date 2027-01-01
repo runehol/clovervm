@@ -668,7 +668,7 @@ namespace cl
 
     jit::CodeCache *VirtualMachine::make_code_cache()
     {
-        auto code_cache = std::make_unique<jit::CodeCache>();
+        auto code_cache = std::make_unique<jit::CodeCache>(code_cache_slabs_);
         jit::CodeCache *result = code_cache.get();
         jit_code_caches.push_back(std::move(code_cache));
         return result;

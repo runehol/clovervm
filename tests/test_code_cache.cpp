@@ -299,13 +299,76 @@ namespace cl::jit
         EXPECT_EQ(page_size, allocation.code.capacity());
     }
 
-    TEST(CodeCacheLifetime, GivesEachThreadAVmOwnedCache)
+    TEST(CodeCacheLifetime, IndexesFullSlabsUntilCacheDestruction)
+    {
+        CodeCacheSlabIndex slabs;
+        constexpr size_t page = CacheAndPlatform::PageSize;
+        auto platform =
+            std::make_unique<test_support::FakePlatformCodeMemory>(page, 16);
+        auto *memory = platform.get();
+        auto cache =
+            std::make_unique<CodeCache>(std::move(platform), 2 * page, &slabs);
+        const MachineAddress base =
+            cl::detail::MachineAddressAccess::from_bits(0x10000000);
+
+        memory->fail_allocation = true;
+        EXPECT_FALSE(cache->propose(16, 1, 1));
+        EXPECT_EQ(nullptr, slabs.lookup(base));
+        memory->fail_allocation = false;
+        CodeAllocationProposal proposal =
+            take_proposal(cache->propose(16, 1, 1));
+        ASSERT_EQ(base, proposal.code_address());
+        CodeCacheSlab *slab = slabs.lookup(base);
+        ASSERT_NE(nullptr, slab);
+        EXPECT_EQ(slab, slabs.lookup(proposal.constant_pool_address()));
+        EXPECT_EQ(nullptr, slabs.lookup(base.offset_by(2 * page)));
+        EXPECT_EQ(nullptr,
+                  slabs.lookup(cl::detail::MachineAddressAccess::from_pointer(
+                      memory->last_slab->write_pointer_at(0))));
+
+        memory->fail_commit = true;
+        EXPECT_FALSE(proposal.commit(16));
+        memory->fail_commit = false;
+        {
+            CodeAllocationProposal retry =
+                take_proposal(cache->propose(16, 0, 1));
+            EXPECT_EQ(slab, slabs.lookup(retry.code_address()));
+            CodeAllocation allocation = take_allocation(retry.commit(16));
+            memory->fail_publication = true;
+            EXPECT_FALSE(cache->publish(allocation));
+            EXPECT_EQ(slab, slabs.lookup(allocation.code.execute_address()));
+        }
+
+        const MachineAddress dedicated =
+            take_proposal(cache->propose(3 * page, 0, 1)).code_address();
+        ASSERT_NE(nullptr, slabs.lookup(dedicated));
+        EXPECT_EQ(slab, slabs.lookup(base));
+        EXPECT_NE(slab, slabs.lookup(dedicated));
+        cache.reset();
+        EXPECT_EQ(nullptr, slabs.lookup(base));
+        EXPECT_EQ(nullptr, slabs.lookup(dedicated));
+    }
+
+    TEST(CodeCacheLifetime, SharesTheVMIndexAcrossThreadCaches)
     {
         VirtualMachine vm;
         ThreadState *first = vm.get_default_thread();
         ThreadState *second = vm.make_new_thread();
 
         EXPECT_NE(&first->code_cache(), &second->code_cache());
+        const MachineAddress a =
+            take_proposal(first->code_cache().propose(16, 0, 1)).code_address();
+        const MachineAddress b =
+            take_proposal(second->code_cache().propose(16, 0, 1))
+                .code_address();
+        CodeCacheSlab *first_slab = vm.lookup_code_cache_slab(a);
+        CodeCacheSlab *second_slab = vm.lookup_code_cache_slab(b);
+        ASSERT_NE(nullptr, first_slab);
+        ASSERT_NE(nullptr, second_slab);
+        EXPECT_NE(first_slab, second_slab);
+
+        VirtualMachine other;
+        EXPECT_EQ(nullptr, other.lookup_code_cache_slab(a));
     }
 
 }  // namespace cl::jit

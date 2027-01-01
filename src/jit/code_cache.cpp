@@ -42,13 +42,28 @@ namespace cl::jit
     {
     public:
         CodeCacheSlab(std::unique_ptr<PlatformCodeSlab> platform_slab,
-                      size_t page_size, size_t code_granularity, bool dedicated)
+                      size_t page_size, size_t code_granularity, bool dedicated,
+                      CodeCacheSlabIndex *slab_index)
             : platform_slab_(std::move(platform_slab)), page_size_(page_size),
               code_granularity_(code_granularity), dedicated_(dedicated),
-              pool_frontier_(platform_slab_->size())
+              pool_frontier_(platform_slab_->size()), slab_index_(slab_index)
         {
             assert(platform_slab_ != nullptr);
             assert(platform_slab_->size() % page_size == 0);
+            // Register the full span once. Only the version index can tell
+            // whether a PC in this slab belongs to published code.
+            if(slab_index_)
+            {
+                const MachineAddress begin = code_address(0);
+                slab_index_->insert(
+                    begin, begin.offset_by(platform_slab_->size()), *this);
+            }
+        }
+
+        ~CodeCacheSlab()
+        {
+            if(slab_index_)
+                slab_index_->remove(code_address(0));
         }
 
         bool can_propose(size_t pessimistic_code_capacity, size_t pool_size,
@@ -152,6 +167,7 @@ namespace cl::jit
         bool dedicated_;
         size_t code_frontier_ = 0;
         size_t pool_frontier_;
+        CodeCacheSlabIndex *slab_index_;
     };
 
     CodeAllocation::CodeAllocation(std::span<std::byte> writable_code,
@@ -255,10 +271,16 @@ namespace cl::jit
     {
     }
 
+    CodeCache::CodeCache(CodeCacheSlabIndex &slab_index)
+        : CodeCache(make_preferred_code_memory(), DefaultSlabSize, &slab_index)
+    {
+    }
+
     CodeCache::CodeCache(std::unique_ptr<PlatformCodeMemory> platform_memory,
-                         size_t standard_slab_size)
+                         size_t standard_slab_size,
+                         CodeCacheSlabIndex *slab_index)
         : platform_memory_(std::move(platform_memory)),
-          standard_slab_size_(standard_slab_size)
+          standard_slab_size_(standard_slab_size), slab_index_(slab_index)
     {
         assert(platform_memory_ != nullptr);
         assert(std::has_single_bit(page_size()));
@@ -339,7 +361,8 @@ namespace cl::jit
             slab = slabs_
                        .emplace_back(std::make_unique<CodeCacheSlab>(
                            std::move(platform_slab), page_size(),
-                           code_allocation_granularity(), !use_standard_slab))
+                           code_allocation_granularity(), !use_standard_slab,
+                           slab_index_))
                        .get();
         }
 
