@@ -2,6 +2,7 @@
 #include "builtin_types/float.h"
 #include "jit/aarch64_assembler.h"
 #include "jit/aarch64_jit_registers.h"
+#include "jit/aarch64_transition.h"
 #include "object_model/class_object.h"
 #include "runtime/machine_address_internal.h"
 #include "runtime/thread_state.h"
@@ -105,6 +106,51 @@ namespace cl::jit
             a.emit_arithmetic_imm12(ArithmeticOp::Add, xsp, xsp, BoxSaveBytes);
             a.emit_ret();
         }
+
+        // Save every allocator-visible register at its architectural index.
+        // Even callee-saved GPRs must reload any pointers rewritten by GC.
+        void transfer_poll_registers(AArch64MacroAssembler &a, LoadStoreOp op)
+        {
+            static_assert(ThreadState::transition_execution_context_offset() ==
+                          0);
+            static_assert(TransitionExecutionContext::register_file_offset() ==
+                          0);
+            static_assert(TransitionExecutionContext::GprSlotCount ==
+                          AArch64TransitionSIMDBase);
+            constexpr XRegister thread = AArch64ThreadStateRegister;
+            for(int i = 0; i < 16; i += 2)
+                a.emit_load_store_pair(op, XRegister(i), XRegister(i + 1),
+                                       thread, i * 8);
+            for(int i: {19, 22, 26})
+                a.emit_load_store_pair(op, XRegister(i), XRegister(i + 1),
+                                       thread, i * 8);
+            for(int i: {24, 28})
+                a.emit_load_store_unsigned_offset(op, XRegister(i), thread,
+                                                  i * 8);
+            for(int i = 0; i < 30; i += 2)
+            {
+                if(i >= 8 && i < 16)
+                    continue;
+                a.emit_load_store_pair(op, DRegister(i), DRegister(i + 1),
+                                       thread,
+                                       (AArch64TransitionSIMDBase + i) * 8);
+            }
+        }
+
+        void poll_safepoint(ThreadState *thread) { thread->poll_safepoint(); }
+
+        void emit_poll(AArch64MacroAssembler &a)
+        {
+            // The saved LR identifies the compiled caller's exact map.
+            a.push_frame_record();
+            transfer_poll_registers(a, LoadStoreOp::Store);
+            a.mov(XRegister(0), AArch64ThreadStateRegister);
+            a.bl(cl::detail::MachineAddressAccess::from_pointer(
+                reinterpret_cast<const void *>(&poll_safepoint)));
+            transfer_poll_registers(a, LoadStoreOp::Load);
+            a.pop_frame_record();
+            a.emit_ret();
+        }
     }  // namespace
     AArch64Stubs::AArch64Stubs() : cache_(make_stub_cache()) {}
 
@@ -125,6 +171,10 @@ namespace cl::jit
         AArch64MacroAssembler assembler(AArch64ValuePoolMode::NearLiteral);
         emit_box_f64(assembler, thread);
         box_f64_ = CL_TRY(publish(assembler));
+
+        AArch64MacroAssembler poll_assembler(AArch64ValuePoolMode::NearLiteral);
+        emit_poll(poll_assembler);
+        poll_ = CL_TRY(publish(poll_assembler));
         return Result<void, JitCodeError>::ok();
     }
 }  // namespace cl::jit

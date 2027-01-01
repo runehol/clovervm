@@ -420,6 +420,60 @@ def delete_equality():
         EXPECT_NE(*stubs, *separate);
     }
 
+    TEST(AArch64Execution, PollStubPreservesAllocatorRegisters)
+    {
+        test::VmTestContext context;
+        ThreadState *thread = context.thread();
+        ThreadState::ActivationScope active(thread);
+        auto stubs = context.vm().aarch64_stubs(*thread);
+        ASSERT_TRUE(stubs);
+
+        // Keep the buffer address on the stack so all allocatable registers
+        // can hold distinct values across the stub call.
+        CodeCache cache;
+        AArch64MacroAssembler a(AArch64ValuePoolMode::NearLiteral);
+        constexpr XRegister buffer(16);
+        a.push_frame_record();
+        a.mov(XRegister(21), XRegister(29));
+        a.emit_arithmetic_imm12(ArithmeticOp::Sub, xsp, xsp, 16);
+        a.str(XRegister(0), xsp, 0);
+        auto transfer = [&](LoadStoreOp op) {
+            a.ldr(buffer, xsp, 0);
+            for(int i = 0; i <= 28; ++i)
+                if(i < 16 || i == 19 || i == 20 || (i >= 22 && i <= 24) ||
+                   i >= 26)
+                    a.emit_load_store_unsigned_offset(op, XRegister(i), buffer,
+                                                      i * 8);
+            for(int i = 0; i < 30; i += 2)
+                if(i < 8 || i >= 16)
+                    a.emit_load_store_pair(op, DRegister(i), DRegister(i + 1),
+                                           buffer,
+                                           (AArch64TransitionSIMDBase + i) * 8);
+        };
+        transfer(LoadStoreOp::Load);
+        a.bl((*stubs)->poll());
+        transfer(LoadStoreOp::Store);
+        a.pop_frame_record();
+        a.emit_ret();
+        auto code = a.emitter().finalize(cache);
+        ASSERT_TRUE(code);
+        ASSERT_TRUE(cache.publish(*code));
+
+        std::array<uint64_t, AArch64TransitionRegisterSlotCount> registers;
+        for(size_t i = 0; i < registers.size(); ++i)
+            registers[i] = 0xfeedface00000000ULL + i;
+        const auto expected = registers;
+        std::array<uint64_t, MaxRegisterEntryParameters> args{
+            reinterpret_cast<uintptr_t>(registers.data())};
+        context.vm().clear_safepoint_request();
+        context.vm().safepoint_requests().request_poll_for_testing();
+        cl_test_enter_jit(Value::not_present(), args.data(), nullptr,
+                          code.value().code.execute_address().bits(), nullptr,
+                          thread);
+        EXPECT_FALSE(thread->safepoint_requested());
+        EXPECT_EQ(expected, registers);
+    }
+
     TEST(AArch64Execution, BoxF64StubPreservesRegistersAtExactFitAndRefill)
     {
         test::VmTestContext context;

@@ -23,6 +23,7 @@ namespace cl::jit
     public:
         AArch64Stubs();
         MachineAddress box_f64() const { return box_f64_.value(); }
+        MachineAddress poll() const { return poll_.value(); }
 
     private:
         [[nodiscard]] Result<void, JitCodeError>
@@ -31,6 +32,7 @@ namespace cl::jit
         publish(AArch64MacroAssembler &assembler);
         CodeCache cache_;
         std::optional<MachineAddress> box_f64_;
+        std::optional<MachineAddress> poll_;
     };
 }  // namespace cl::jit
 #endif
