@@ -4979,6 +4979,116 @@ def collect(): pass
                   vm.lookup_jit_code_object(source->jit_call_entry));
     }
 
+    TEST(AArch64Execution, ManagedCallsRepairSuspendedCallerAcrossMixedFrames)
+    {
+        PythonJitExecutionFixture fixture;
+        fixture.execute_module(LR"(
+def caller(fn, held): pass
+def loop(n):
+    while n:
+        n -= 1
+    return n
+def callback(n): return loop(n)
+loop(2)
+)");
+        ASSERT_TRUE(fixture.jit_compile(L"loop"));
+        ThreadState *thread = fixture.thread();
+        VirtualMachine &vm = *thread->get_machine();
+        JitCodeObject *loop = fixture.code_object(L"loop")->get_jit_code();
+        CompilationSession session{*thread};
+        auto builder = GraphBuilder::core(session);
+        Block *entry = builder.emplace_block();
+        TaggedValueRef fn(
+            builder.emplace_parameter<ParameterInstruction>(entry));
+        TaggedValueRef held(
+            builder.emplace_parameter<ParameterInstruction>(entry));
+        TaggedValueRef one(builder.emplace_instruction<ConstInstruction>(
+            entry, Value::from_smi(1)));
+        // First reach the compiled loop via an interpreted callback, then
+        // call it directly. Neither callee receives the caller's live value.
+        builder.emplace_instruction<IndirectManagedCallInstruction>(
+            entry, fn, std::array{one}, BytecodePCOffset{7});
+        builder.emplace_instruction<DirectManagedCallInstruction>(
+            entry, std::array{one}, loop, BytecodePCOffset{13});
+        builder.emplace_instruction<BareReturnInstruction>(entry, held);
+        ASSERT_NO_FATAL_FAILURE(publish_managed_caller(
+            fixture, L"caller", session, *builder.finalize()));
+        const auto maps = fixture.code_object(L"caller")
+                              ->get_jit_code()
+                              ->reference_maps()
+                              .entries();
+        ASSERT_EQ(3u, maps.size());
+        ASSERT_EQ(1u, loop->reference_maps().entries().size());
+        StackRoot<TValue<Float>> expected(
+            thread, thread->make_object_value<Float>(42.0));
+        struct Observation
+        {
+            ThreadState *thread;
+            Borrowed<TValue<Float>> expected;
+            int64_t previous;
+            MachineAddress loop;
+            std::span<const ReferenceMapEntry> calls;
+            std::array<unsigned, 2> polls{};
+        } state{thread, expected.borrow(),
+                expected.value().raw_value().as.integer,
+                loop->reference_maps().entries().front().pc, maps.subspan(1)};
+        vm.set_safepoint_trace_observer_for_testing(
+            [](void *opaque, const gc::CloverHeapAdapter &) {
+                auto &seen = *static_cast<Observation *>(opaque);
+                const Value current = seen.expected.raw_value();
+                const NativeStackWalk *walk = seen.thread->published_walk();
+                ASSERT_NE(nullptr, walk);
+                bool in_loop = false;
+                bool crossed_interpreter = false;
+                walk->visit_frames([&](Value *fp, const char *pc, const Value *,
+                                       const Value *) {
+                    const auto address =
+                        cl::detail::MachineAddressAccess::from_pointer(pc);
+                    if(address == seen.loop)
+                        in_loop = true;
+                    if(!in_loop)
+                        return;
+                    if(classify_frame(pc) == StaticFrameKind::Interpreter)
+                        crossed_interpreter = true;
+                    for(size_t i = 0; i < seen.calls.size(); ++i)
+                    {
+                        if(address != seen.calls[i].pc)
+                            continue;
+                        // Only the indirect call passes through callback.
+                        EXPECT_EQ(i == 0, crossed_interpreter);
+                        ++seen.polls[i];
+                        EXPECT_NE(seen.previous, current.as.integer);
+                        const auto map =
+                            decode_reference_map(seen.calls[i].map);
+                        EXPECT_EQ(0u, map.register_mask);
+                        // The loop count can also survive the first call.
+                        bool repaired = false;
+                        visit_reference_map_root_slots(
+                            map, fp,
+                            seen.thread->transition_execution_context()
+                                .saved_gprs(),
+                            [&](HeapReferenceSlot slot) {
+                                repaired |=
+                                    slot.load_pointer() == current.as.ptr;
+                            });
+                        EXPECT_TRUE(repaired);
+                    }
+                });
+                seen.previous = current.as.integer;
+            },
+            &state);
+        vm.start_forcing_safepoints(SafepointAction::ExplicitFullCollection);
+        Value result =
+            fixture.call(L"caller", fixture.function(L"callback").raw_value(),
+                         expected.value().raw_value());
+        vm.stop_forcing_safepoints();
+        vm.clear_safepoint_request();
+        vm.set_safepoint_trace_observer_for_testing(nullptr, nullptr);
+        EXPECT_EQ(expected.value().raw_value(), result);
+        EXPECT_EQ(1u, state.polls[0]);
+        EXPECT_EQ(1u, state.polls[1]);
+    }
+
     TEST(AArch64Execution, ManagedCallRegisterBoundariesAndEmission)
     {
         StackHeapRoot<JitCodeObject> target =
