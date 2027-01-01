@@ -4716,7 +4716,7 @@ target = make(42)
             test_support::make_compiled_target(test::compiler_thread());
         for(auto kind: {InstructionKind::DirectManagedCallWithRefMap,
                         InstructionKind::IndirectManagedCallWithRefMap})
-            for(size_t arity: {0u, 8u})
+            for(size_t arity: {0u, 8u, 9u})
             {
                 SCOPED_TRACE(static_cast<unsigned>(kind));
                 SCOPED_TRACE(arity);
@@ -4750,7 +4750,7 @@ target = make(42)
                     lower_to_aarch64_machine_ir(session, *graph, {});
                 ASSERT_TRUE(allocation);
                 const auto &output = allocation.value();
-                EXPECT_EQ(0u,
+                EXPECT_EQ(arity == 9 ? 1u : 0u,
                           output.assignments.frame_layout().outgoing_slots());
                 const auto &machine = *output.graph;
                 const auto instructions =
@@ -4764,10 +4764,13 @@ target = make(42)
                 if(is_indirect)
                     EXPECT_EQ(ResolvedLocation::reg({RegisterClass::GPR, 20}),
                               output.assignments.input(mapped, 0));
-                for(uint32_t i = 0; i < arity; ++i)
+                for(uint32_t i = 0; i < arity && i < 8; ++i)
                     EXPECT_EQ(ResolvedLocation::reg({RegisterClass::GPR,
                                                      static_cast<uint8_t>(i)}),
                               output.assignments.input(mapped, first + i));
+                if(arity == 9)
+                    EXPECT_EQ(ResolvedLocation::stack(StackOffset(-16)),
+                              output.assignments.input(mapped, first + 8));
                 EXPECT_EQ(ResolvedLocation::reg(x0),
                           output.assignments.result(mapped.id()));
                 // The argument copies die Early and the result begins Late.
@@ -4781,6 +4784,54 @@ target = make(42)
                 EXPECT_EQ(JitCodeError::UnsupportedInstruction,
                           emission.error());
             }
+    }
+
+    TEST(AArch64Execution, IndirectManagedCallRootsFunctionUntilLastUse)
+    {
+        CompilationSession session{test::compiler_thread()};
+        auto builder = GraphBuilder::core(session);
+        Block *entry = builder.emplace_block();
+        TaggedValueRef function(
+            builder.emplace_parameter<ParameterInstruction>(entry));
+        auto first =
+            builder.emplace_instruction<IndirectManagedCallInstruction>(
+                entry, function, std::span<const TaggedValueRef>{},
+                BytecodePCOffset{7});
+        auto second =
+            builder.emplace_instruction<IndirectManagedCallInstruction>(
+                entry, function, std::array{TaggedValueRef(first)},
+                BytecodePCOffset{13});
+        builder.emplace_instruction<BareReturnInstruction>(
+            entry, TaggedValueRef(second));
+        auto *graph = builder.finalize();
+        ASSERT_TRUE(optimize_core_ir(session, *graph));
+        auto allocation = lower_to_aarch64_machine_ir(session, *graph, {});
+        ASSERT_TRUE(allocation);
+        const auto &output = allocation.value();
+        const auto &machine = *output.graph;
+        size_t count = 0;
+        for(Instruction instruction:
+            machine.normal_entry_block()->instructions())
+        {
+            if(instruction.kind() !=
+               InstructionKind::IndirectManagedCallWithRefMap)
+                continue;
+            auto call =
+                instruction.as<IndirectManagedCallWithRefMapInstruction>();
+            EXPECT_EQ(
+                ResolvedLocation::reg({RegisterClass::GPR, 20}),
+                output.assignments.input(call, call.function_operand_index));
+            const auto roots = machine.reference_map(call.reference_map_id());
+            if(count == 0)
+            {
+                ASSERT_EQ(1u, roots.size());
+                EXPECT_TRUE(roots.front().is_stack());
+            }
+            else
+                EXPECT_TRUE(roots.empty());
+            ++count;
+        }
+        EXPECT_EQ(2u, count);
     }
 
     TEST(AArch64Execution, IndirectManagedCallsKeepDistinctFunctions)

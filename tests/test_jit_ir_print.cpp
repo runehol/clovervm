@@ -394,6 +394,8 @@ namespace cl::jit
 
     TEST(JitIRPrint, PrintsVariadicCallsAndNonDefaultBlockParameterTypes)
     {
+        StackHeapRoot<JitCodeObject> other_target =
+            test_support::make_compiled_target(test::compiler_thread());
         StackHeapRoot<JitCodeObject> plain_target =
             test_support::make_compiled_target(test::compiler_thread());
         CompilationSession session{test::compiler_thread()};
@@ -414,8 +416,8 @@ namespace cl::jit
             entry, arguments, plain_target.get(), BytecodePCOffset{9});
         builder.emplace_instruction<IndirectManagedCallInstruction>(
             entry, function, arguments, BytecodePCOffset{11});
-        builder.emplace_instruction<IndirectManagedCallInstruction>(
-            entry, argument, arguments, BytecodePCOffset{13});
+        builder.emplace_instruction<DirectManagedCallInstruction>(
+            entry, arguments, other_target.get(), BytecodePCOffset{13});
         F64Ref sum(
             builder.emplace_instruction<AddF64Instruction>(entry, f64, f64));
         TaggedValueRef boxed(
@@ -429,7 +431,7 @@ namespace cl::jit
                   "interpreter_return_pc_offset = 9}\n"
                   "  %5 = indirect_managed_call %0, [%1] {"
                   "interpreter_return_pc_offset = 11}\n"
-                  "  %6 = indirect_managed_call %1, [%1] {"
+                  "  %6 = direct_managed_call [%1] {compiled_target = jit1, "
                   "interpreter_return_pc_offset = 13}\n"
                   "  %7 = add_f64 %2, %2\n"
                   "  %8 = box_f64 %7\n"
