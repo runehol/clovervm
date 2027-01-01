@@ -582,6 +582,68 @@ def delete_equality():
         EXPECT_EQ(Value::True(), thread->call_clovervm_function(probe));
     }
 
+    static void check_compiled_poll(ThreadState *thread)
+    {
+        VirtualMachine &vm = *thread->get_machine();
+        CompilationSession session{*thread};
+        auto builder = GraphBuilder::core(session);
+        Block *entry = builder.emplace_block();
+        auto value = builder.emplace_parameter<ParameterInstruction>(entry);
+        builder.emplace_instruction<PollInstruction>(entry);
+        builder.emplace_instruction<BareReturnInstruction>(
+            entry, TaggedValueRef(value));
+        ControlFlowGraph *graph = builder.finalize();
+        ASSERT_TRUE(optimize_core_ir(session, *graph));
+        auto compiled = compile_to_aarch64(
+            session, *graph, thread->code_cache(), no_side_exit_thunk(), {});
+        ASSERT_TRUE(compiled);
+        PublishedCode &code = compiled.value();
+        thread->make_internal_raw<JitCodeObject>(
+            &vm, code.code(),
+            select_aarch64_interpreter_tail_jit_entry_thunk(1),
+            code.constant_pool(), code.tagged_value_count(),
+            code.encoded_code_size(), code.frame_layout(),
+            code.take_reference_maps());
+
+        // The independent root gives us the expected address after relocation.
+        StackHeapRoot<Float> expected(thread,
+                                      thread->make_object_raw<Float>(42.0));
+        const uintptr_t original = reinterpret_cast<uintptr_t>(expected.get());
+        vm.stop_forcing_safepoints();
+        vm.clear_safepoint_request();
+        auto saved = thread->transition_execution_context().saved_gprs();
+        saved[0] = 0;
+        EXPECT_EQ(original, execute_published_jit(code, {original}, thread));
+        EXPECT_EQ(0u, saved[0]);  // No stub entry.
+
+        vm.safepoint_requests().request_poll_for_testing();
+        EXPECT_EQ(original, execute_published_jit(code, {original}, thread));
+        EXPECT_FALSE(thread->safepoint_requested());
+        EXPECT_EQ(original, saved[0]);
+
+        vm.request_collection(CollectionKind::Full);
+        const uint64_t resumed =
+            execute_published_jit(code, {original}, thread);
+        EXPECT_NE(original, resumed);
+        EXPECT_EQ(reinterpret_cast<uintptr_t>(expected.get()), resumed);
+        EXPECT_EQ(nullptr, thread->published_walk());
+    }
+
+    TEST(AArch64Execution, CompiledPollSkipsServicesAndResumesAfterRelocation)
+    {
+        test::VmTestContext context;
+        ThreadState *thread = context.thread();
+        ThreadState::ActivationScope active(thread);
+        TValue<Function> probe =
+            make_intrinsic_function(&context.vm(),
+                                    [](ThreadState *current) -> Value {
+                                        check_compiled_poll(current);
+                                        return Value::True();
+                                    })
+                .value();
+        EXPECT_EQ(Value::True(), thread->call_clovervm_function(probe));
+    }
+
     TEST(AArch64Execution, BoxF64StubPreservesRegistersAtExactFitAndRefill)
     {
         test::VmTestContext context;
