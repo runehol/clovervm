@@ -15,6 +15,27 @@ set (CMAKE_CXX_EXTENSIONS OFF)
 include(cmake/StandardProjectSettings.cmake)
 include(cmake/Architecture.cmake)
 
+# Native entry stubs expect the interpreter's preserve_none register layout.
+if(CL_ARCH)
+    include(CheckCXXSourceCompiles)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
+        "${PROJECT_SOURCE_DIR}/src/util/compiler.h")
+    # Re-evaluate when a reconfigure changes compiler flags or the header.
+    unset(CLOVERVM_USES_PRESERVE_NONE CACHE)
+    check_cxx_source_compiles("
+        #include \"${PROJECT_SOURCE_DIR}/src/util/compiler.h\"
+        #define STRINGIFY_IMPL(x) #x
+        #define STRINGIFY(x) STRINGIFY_IMPL(x)
+        static_assert(sizeof(STRINGIFY(PRESERVE_NONE)) > 1);
+        int main() { return 0; }
+    " CLOVERVM_USES_PRESERVE_NONE)
+    if(NOT CLOVERVM_USES_PRESERVE_NONE)
+        message(FATAL_ERROR
+            "CloverVM's ${CL_ARCH} interpreter requires a C++ compiler with "
+            "preserve_none enabled. The native stubs cannot use the ordinary ABI.")
+    endif()
+endif()
+
 # Link this 'library' to set the c++ standard / compile-time options requested
 add_library(project_options INTERFACE)
 target_compile_features(project_options INTERFACE c_std_11 cxx_std_20)

@@ -2,23 +2,7 @@ include( CTest )
 
 include(GoogleTest)
 
-# Use the interpreter's own selection, including its ordinary-ABI fallback.
-include(CheckCXXSourceCompiles)
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
-    "${PROJECT_SOURCE_DIR}/src/util/compiler.h")
-# Re-evaluate when a reconfigure changes compiler flags or the header.
-unset(CLOVERVM_USES_PRESERVE_NONE CACHE)
-check_cxx_source_compiles("
-    #include \"${PROJECT_SOURCE_DIR}/src/util/compiler.h\"
-    #define STRINGIFY_IMPL(x) #x
-    #define STRINGIFY(x) STRINGIFY_IMPL(x)
-    static_assert(sizeof(STRINGIFY(PRESERVE_NONE)) > 1);
-    int main() { return 0; }
-" CLOVERVM_USES_PRESERVE_NONE)
-
-if(NOT CLOVERVM_USES_PRESERVE_NONE)
-    message(STATUS "Skipping interpreter ABI probe: preserve_none is inactive")
-elseif(CL_ARCH)
+if(CL_ARCH)
     add_executable(interpreter_abi_probe interpreter_abi_probe.cpp
         ${CL_ARCH}_interpreter_abi_probe.S)
     if(CL_AARCH64)
