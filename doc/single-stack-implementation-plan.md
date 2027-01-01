@@ -180,6 +180,11 @@ predates that additional test.
   [Execution tests](../tests/test_aarch64_execution.cpp) verify a frameless
   identity function, relocation on taken and fall-through loop jumps,
   and recovery of relocated aliases on a subsequent side exit.
+- [x] Publish separate [interpreter and JIT entries](aarch64-jit-calling-convention.md#cross-engine-calls)
+  on `CodeObject`. Verify the direct target load in all five vector thunks
+  and [calls with zero through eight arguments](../tests/test_aarch64_execution.cpp).
+- [ ] Supply a JIT-to-interpreter adapter for interpreted callees before
+  enabling indirect compiled calls through `jit_call_entry`.
 - [ ] Add entry and return polls for compiled non-leaf functions.
 - [ ] Run the [code lifetime test](single-stack-interpreter.md#verification).
   Replace a suspended version and collect at a compiled safepoint. Check

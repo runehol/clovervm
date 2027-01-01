@@ -244,16 +244,29 @@ remain available exclusively to this poll until restoration finishes.
 ## Cross-Engine Calls
 
 The interpreter binds a padded argument vector below its frame and calls
-the entry published on the code object. The call establishes the link to
+`CodeObject::interpreter_call_entry`. The call establishes the link to
 `cl_interpreter_resume`. The function travels in `x20`, the code object
 in `x24` and the thread in `x25`.
+
+| [CodeObject](../src/bytecode/code_object.h) state | `interpreter_call_entry` | `jit_call_entry` |
+|---|---|---|
+| Finalized, interpreted | `cl_interpreter_enter` | `MachineAddress::null()` |
+| Compatible compiled version installed | Vector thunk for the padded arity | Compiled machine entry |
+
+[Publication](../src/bytecode/code_object.cpp) retains the version through
+`jit_code`, stores its executable address in `jit_call_entry`, then installs
+the thunk. The address borrows the version's lifetime. The VM publishes
+once under exclusive mutator access. A declined compilation leaves both
+entries unchanged.
 
 ## Entry And Exit Thunks
 
 Publication selects a [vector entry](../src/jit/aarch64_jit_entry.S) for
-zero, two, four, six or eight padded parameters. It loads the argument pairs
-into `x0–x7`, releases the vector and branches to the selected version's
-executable address. The compiled callee owns its frame.
+zero, two, four, six or eight padded parameters. The thunk loads
+`jit_call_entry` directly from `x24` into `x16`, loads the argument pairs
+into `x0–x7`, releases the vector and branches through `x16`. With zero
+arguments only the target load and branch remain. The compiled callee
+owns its frame.
 
 The [test adapter](../tests/aarch64_test_entry.S) loads register arguments
 from a padded array and branches directly to generated code with the C++

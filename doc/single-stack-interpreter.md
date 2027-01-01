@@ -405,10 +405,11 @@ runs these steps in order.
 2. When automatic tiering is enabled and the function is eligible, consume
    its remaining budget. On the transition to zero, call the compiler on
    the slow path with the initialized interpreter frame in place.
-3. On success, retain the compiled version through `CodeObject::jit_code`
-   before publishing its compatible vector entry in `interpreter_call_entry`.
-   The executable address alone does not keep the version alive. If compilation
-   is declined, leave the interpreter entry installed and the budget exhausted.
+3. On success, retain the compiled version through `CodeObject::jit_code`,
+   set `jit_call_entry` to its executable address, then publish the
+   [vector thunk](aarch64-jit-calling-convention.md#entry-and-exit-thunks)
+   in `interpreter_call_entry`. If compilation is declined, the interpreter
+   entry stays installed, the JIT entry stays null and the budget is exhausted.
 4. Poll for a pending safepoint, then continue with the next bytecode.
    The current frame never transfers into the newly compiled body.
 
