@@ -30,16 +30,10 @@ CloverVM uses register/accumulator bytecode over managed frame slots:
 - most expression results and every ordinary return value travel through the
   accumulator;
 - the frame pointer identifies the current managed frame;
-- the current hand-written interpreter and native runtime execute on the native
-  machine stack while accessing the separate Clover stack explicitly.
+- interpreted, compiled and native code share the machine stack.
 
-The Clover stack is not a C or C++ ABI stack. During JIT bring-up, generated
-Python code retains the native architectural stack and addresses Clover storage
-through a fixed managed-frame register. On AArch64 that register is `x21`;
-`sp` and `x29` retain their platform ABI meanings. Arbitrary native frames and
-managed values therefore remain on their respective stacks without a stack
-switch. Native/managed transition rules are defined separately in
-[Native/Managed Boundary Contracts](native-managed-boundaries.md).
+See [Native/Managed Boundary Contracts](native-managed-boundaries.md)
+for re-entry and root publication.
 
 ## Logical Registers
 
@@ -209,8 +203,7 @@ An ordinary managed return carries its result in the accumulator. It restores:
 Generated managed returns restore the previous managed frame pointer from
 `fp[0]` and return through the active hardware link register. The durable
 continuation in `fp[1]` supports paths that must reconstruct that link state.
-Native boundary returns additionally restore the thread's published Clover
-frame frontier as described in the boundary document.
+Native boundary returns restore the enclosing managed entry depth.
 
 JIT IR represents this distinction explicitly. `Return` consumes the result,
 previous frame pointer, return code object, and return PC, then performs the
@@ -247,37 +240,10 @@ resume metadata.
 
 ## Stack Ownership And Root Visibility
 
-The current hand-written interpreter uses a separate Clover stack containing
-only VM-controlled managed state:
-
-- frame headers;
-- parameters;
-- locals and temporaries;
-- caller argument sources and interpreter continuation state.
-
-The initial JIT preserves this split without changing the architectural stack
-pointer. Generated Python code addresses managed frame state through a
-fixed managed-frame register while `sp` and the platform
-frame pointer continue to describe the native activation. The compiled-return
-header slot remains the durable managed continuation while the hardware link
-register carries the active call and return.
-
-At safepoints and native re-entry boundaries, the runtime publishes the
-managed frontier and all required roots. Native adapters install and restore
-the fixed thread and managed-frame
-registers around generated execution; they do not switch stacks. Nested
-re-entry links a new managed activation to the published frontier while nesting
-normally on the native stack.
-
-The [managed frame walker](../src/memory/managed_frame_roots.h) visits
-each frame's logical parameters, locals, temporaries, saved operand and
-code object. It skips padding and raw frame metadata. The host stack
-stays outside that scan.
-
-A later generated interpreter and mixed-stack walker may move managed Python
-frames onto the ordinary platform stack. That migration requires exact frame
-classification across managed and native regions and is not part of the initial
-calling convention used to bring up the JIT.
+The [frame walker](../src/memory/managed_frame_roots.h) visits each
+interpreted frame's parameters, locals, temporaries, saved operand and
+code object. It skips padding and raw metadata. Native code registers
+its own roots. The thread publishes a walk only during safepoint service.
 
 ## Required Invariants
 
@@ -294,13 +260,9 @@ calling convention used to bring up the JIT.
 - Public calls use `Function` entry semantics; direct code-object entry is an
   internal pre-adapted operation.
 - Method receiver binding changes argument contents, not frame layout.
-- During JIT bring-up, generated code, C, C++, extensions, and the hand-written
-  interpreter retain the native architectural stack, which remains opaque to
-  managed root scanning; transition or handle records publish every managed
-  value needed across a native boundary.
-- Generated managed code addresses durable frame state through the fixed
-  managed-frame register and never places managed values, spills, or outgoing
-  managed call windows on the native stack.
+- Managed and native activations share the machine stack. Native helpers
+  must keep managed values live across collection through explicit roots.
+
 - The frame walker skips alignment padding. Raw frame payloads use the
   prescribed encoding.
 - Changes to header layout, register encoding, alignment, or entry/return shape
@@ -312,7 +274,7 @@ calling convention used to bring up the JIT.
 - [Function Call Adaptation](function-call-adaptation.md) owns Python signature
   binding, defaults, keyword calls, `*args`, and `**kwargs` policy.
 - [Native/Managed Boundary Contracts](native-managed-boundaries.md) owns
-  boundary activations, frame-frontier publication, and native result
+  boundary activations, stack-walk publication, and native result
   conventions.
 - [Exception Transport And Protocols](exception-transport-and-protocols.md) owns
   managed unwinding and exception-marker adaptation.

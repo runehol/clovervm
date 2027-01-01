@@ -4,7 +4,7 @@
 |---|---|
 | Document type | Implementation plan |
 | Status | Draft |
-| Implementation | Stage 3 uses native frames for interpreter calls, callbacks, collection, exceptions and AArch64 JIT execution. Unused managed stack storage and probes remain for cleanup. Linux ARM64 still needs CI verification. |
+| Implementation | Stage 3 uses native frames for interpreter calls, callbacks, collection, exceptions and AArch64 JIT execution. Stage 3d removed the separate stack and temporary migration probes. Linux ARM64 still needs CI verification. |
 | Scope | Move Python frames onto the native stack on every port, then enable compiled safepoints and direct managed calls |
 | Owning layers | Bytecode owns slot encoding. The interpreter owns binding and dispatch. Assembly owns stack transitions. The runtime owns walking and unwinding. The JIT owns compiled frames, maps and recovery. |
 | Validated against | [Design at 298bb202](https://github.com/runehol/clovervm/blob/298bb2022c3a2d0de73093b2ebada04256dbc0f7/doc/single-stack-interpreter.md) and [main at 7ed0c540](https://github.com/runehol/clovervm/commit/7ed0c5400b6af1f55ead562030c73b86fcecf644) (2026-12-31) |
@@ -275,7 +275,7 @@ The Linux ARM64 check can run alongside stub development.
   known interpreter FP and PC or a native helper. Check alignment and forward
   progress. Pair each saved FP with the return PC identifying its caller.
   Cross `cl_recursive_return` and stop at `cl_outermost_return` in the
-  [nested callback test](../tests/interpreter_abi_probe.cpp). Check
+  [nested callback test](../tests/test_interpreter.cpp). Check
   [writable roots and padding](../tests/test_native_stack.cpp).
 - [x] Route pending exceptions through one search. Count skipped calls
   up to the first applicable handler and pass the count in the accumulator
@@ -355,11 +355,11 @@ The Release opcode frame check also passed. Rosetta does not verify CET.
 
 ### 3d. Remove the old stack
 
-- [ ] Remove the [reservation probe](#reservation-probe) and
+- [x] Remove the [reservation probe](#reservation-probe) and
   [nested round-trip probe](#native-round-trip-probe), including their
   C++ and assembly stand-ins. Keep the `preserve_none` checks for register
   assignments, tagged operands, tail transfers and marker walks.
-- [ ] Remove managed stack allocation, sentinel and published frontier,
+- [x] Remove managed stack allocation, sentinel and published frontier,
   including `clover_frame_frontier`, `link_native_entry_frame` and
   `restore_native_caller`. Audit remaining publication users for actual
   safepoint and native rooting needs.
@@ -472,15 +472,9 @@ unused x86-64 return slots and real callbacks on the native stack.
 
 ### Reservation probe
 
-The standalone [ABI probe](../tests/interpreter_abi_probe.cpp) links the
-[AArch64](../src/runtime/aarch64_interpreter.S) or
-[x86-64](../src/runtime/x86_64_interpreter.S) production stubs to distinct
-binder labels in the corresponding architecture’s probe. It models the
-function field with the padded byte counts for zero through four parameters
-(0, 16, 16, 32, 32). Each label records the incoming state and returns its
-own address. On x86-64 the probe seeds the two nonempty reservation slots
-with sentinels to detect an unexpected marker copy. It restores the test
-stack from FP before returning to the harness.
+Retired after activation. The harness connected production reservation
+stubs to test binders for zero through four parameters. It checked the
+target and padded byte count and detected writes to unused x86-64 slots.
 
 The original eleven stubs passed on macOS ARM64 with Apple Clang 21 and GCC 16.2
 and on macOS x86-64 with Apple Clang 21 under Rosetta. The Linux assembly
@@ -488,25 +482,11 @@ was cross-assembled for both targets.
 
 ### Native round-trip probe
 
-The [C++ harness](../tests/interpreter_abi_probe.cpp) calls both production
-native entry stubs with zero through seven positional arguments. It checks
-the callable, argument order, padded extent, initial accumulator and
-distinct saved return PCs. Each entry runs a caller, a middle function and
-a leaf with different frame extents. The two nested calls cover all
-25 combinations of zero through four arguments.
-Each nested call uses the production `reserve_fixed` stub with a null cache.
-The probe binder fills the reserved slots, saves the caller's continuation
-and tail-calls `cl_interpreter_call`. The stand-in function and code object
-use tagged addresses and the generated production offsets. The entry pointer
-targets `cl_interpreter_enter`.
-
-The [AArch64](../tests/aarch64_interpreter_abi_probe.S) and
-[x86-64](../tests/x86_64_interpreter_abi_probe.S) harnesses substitute
-the C++ endpoints. They record entry and resume state before a compiler
-prologue. The test body checks the marker, argument addresses and values,
-and the saved PC pointing to `cl_interpreter_resume`. It tail-calls the
-production `cl_interpreter_return`. Both nested calls exercise production caller
-cleanup and verify restored FP, SP, continuation and result.
+Retired after activation. The harness exercised outermost and recursive
+entry with zero through seven arguments, nested calls with zero through
+four arguments, caller cleanup and exception unwinding. The interpreter
+tests now exercise the production endpoints directly. The remaining
+[ABI probe](../tests/interpreter_abi_probe.cpp) checks compiler behavior.
 
 The production native entry paths passed on macOS ARM64 with Apple Clang
 in Debug and Release and on macOS x86-64 under Rosetta in Release.
