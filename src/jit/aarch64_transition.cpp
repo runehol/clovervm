@@ -15,17 +15,18 @@ namespace cl::jit
     static_assert(AArch64TransitionRegisterSlotCount ==
                   TransitionExecutionContext::RegisterFileSlotCount);
 
-    TransitionLocation aarch64_transition_location(ResolvedLocation location)
+    TransitionLocation aarch64_transition_location(ResolvedLocation location,
+                                                   int32_t fp_delta_slots)
     {
         if(location.is_stack())
         {
-            constexpr int32_t slot_bytes = sizeof(Value);
+            constexpr int64_t slot_bytes = sizeof(Value);
             const int32_t bytes = location.stack().byte_offset();
             if(bytes % slot_bytes != 0 ||
-               !std::in_range<int16_t>(bytes / slot_bytes))
+               !std::in_range<int16_t>(bytes / slot_bytes + fp_delta_slots))
                 fatal("invalid JIT transition stack displacement");
             return TransitionLocation::stack(
-                static_cast<int16_t>(bytes / slot_bytes));
+                static_cast<int16_t>(bytes / slot_bytes + fp_delta_slots));
         }
 
         PhysicalRegister reg = location.reg();
@@ -46,7 +47,8 @@ namespace cl::jit
 
     SideExitBindings
     build_aarch64_side_exit_bindings(const ControlFlowGraph &graph,
-                                     const EffectiveAssignments &assignments)
+                                     const EffectiveAssignments &assignments,
+                                     int32_t delta)
     {
         assert(graph.is_published());
         SideExitBindings result;
@@ -69,7 +71,7 @@ namespace cl::jit
                 for(size_t i = first; i < end; ++i)
                 {
                     binding.arguments.push_back(aarch64_transition_location(
-                        assignments.input(owner, i)));
+                        assignments.input(owner, i), delta));
                 }
 
                 // IDs follow first occurrence, independent of hash iteration

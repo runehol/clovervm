@@ -40,6 +40,22 @@ Non-goals:
 - Support arbitrary CPython C API compatibility.
 - Provide a full packaging story for external native extensions.
 
+## Frame pointers and native callbacks
+
+On AArch64 and x86-64, native code must preserve a walkable frame-pointer
+chain whenever it can remain on the stack during collection or re-entry
+into Python. This applies to module initializers, extension functions and
+any intervening library that calls back into CloverVM. Build those C and
+C++ translation units with `-fno-omit-frame-pointer` when using Clang.
+The in-tree build already applies this flag.
+
+Re-entry can be indirect. For example, `clover_dict_set_item` with an
+integer key can invoke Python while the module initializer is still active.
+A library that returns before any re-entry or collection needs no special
+build flags. If a prebuilt library cannot guarantee a walkable chain,
+defer VM work until it returns. The [stack walker](native-managed-boundaries.md#frame-links-across-native-re-entry)
+cannot currently skip such a library during a callback.
+
 ## VM startup configuration
 
 The embedder API in `clovervm/clovervm.h` creates a VM from an explicit

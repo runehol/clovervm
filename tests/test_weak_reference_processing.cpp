@@ -187,7 +187,8 @@ namespace
             auto &call = caches.function_call_caches[0];
             call.guard = CallTargetGuard::exact(old_function, old_cell);
             call.function = old_function;
-            call.code_object = old_code;
+            call.adaptation_entry =
+                positional_adaptation_entry(FunctionCallAdaptation::FixedArity);
             call.n_args = 3;
             caches.keyword_call_caches.resize(1);
             auto &keyword = caches.keyword_call_caches[0];
@@ -195,17 +196,18 @@ namespace
                 CallTargetGuard::receiver_shape(old_shape, old_cell);
             keyword.receiver_binding = ReceiverBinding::PrependCallable;
             keyword.function = old_function;
-            keyword.code_object = old_code;
+            keyword.adaptation_entry =
+                keyword_adaptation_entry(FunctionCallAdaptation::Full);
             keyword.n_pos_args = 3;
             keyword.n_kw_args = 2;
-            keyword.keyword_dest_regs = std::make_unique<int32_t[]>(2);
-            keyword.keyword_dest_regs[0] = -2;
-            keyword.keyword_dest_regs[1] = -3;
+            keyword.keyword_destinations = std::make_unique<int32_t[]>(2);
+            keyword.keyword_destinations[0] = 0;
+            keyword.keyword_destinations[1] = 1;
             caches.expanded_call_caches.resize(1);
             auto &expanded = caches.expanded_call_caches[0];
             expanded.guard = call.guard;
             expanded.function = old_function;
-            expanded.mode = ExpandedCallMode::PureCollector;
+            expanded.has_method_receiver = true;
             expanded.binding_plan = std::make_unique<ExpandedCallCachedPlan>();
             expanded.binding_plan->positional_count = 3;
             caches.operator_caches.resize(1);
@@ -289,7 +291,7 @@ TEST_F(WeakReferenceProcessing, RepairsAllCacheFamiliesWithoutOwnershipChanges)
     property.plan.kind = AttributeReadPlanKind::ExactPropertyGet;
     caches.attribute_read_caches.push_back(property);
     auto *keyword_storage =
-        caches.keyword_call_caches[0].keyword_dest_regs.get();
+        caches.keyword_call_caches[0].keyword_destinations.get();
     auto *plan = caches.expanded_call_caches[0].binding_plan.get();
     rewrite_cache_targets();
     for(size_t idx = 0; idx < caches.attribute_read_caches.size(); ++idx)
@@ -335,7 +337,8 @@ TEST_F(WeakReferenceProcessing, RepairsAllCacheFamiliesWithoutOwnershipChanges)
     const auto &call = caches.function_call_caches[0];
     EXPECT_EQ(new_function, call.guard.identity);
     EXPECT_EQ(new_function, call.function);
-    EXPECT_EQ(new_code, call.code_object);
+    EXPECT_EQ(positional_adaptation_entry(FunctionCallAdaptation::FixedArity),
+              call.adaptation_entry);
     EXPECT_EQ(new_cell, call.guard.validity_cell);
     EXPECT_EQ(3u, call.n_args);
     const auto &keyword = caches.keyword_call_caches[0];
@@ -343,10 +346,11 @@ TEST_F(WeakReferenceProcessing, RepairsAllCacheFamiliesWithoutOwnershipChanges)
     EXPECT_EQ(ReceiverBinding::PrependCallable, keyword.receiver_binding);
     EXPECT_EQ(CallTargetGuardKind::ReceiverShape, keyword.guard.kind);
     EXPECT_EQ(new_function, keyword.function);
-    EXPECT_EQ(new_code, keyword.code_object);
+    EXPECT_EQ(keyword_adaptation_entry(FunctionCallAdaptation::Full),
+              keyword.adaptation_entry);
     EXPECT_EQ(new_cell, keyword.guard.validity_cell);
-    EXPECT_EQ(keyword_storage, keyword.keyword_dest_regs.get());
-    EXPECT_EQ(-3, keyword.keyword_dest_regs[1]);
+    EXPECT_EQ(keyword_storage, keyword.keyword_destinations.get());
+    EXPECT_EQ(1, keyword.keyword_destinations[1]);
     EXPECT_EQ(2, keyword.n_kw_args);
     const auto &expanded = caches.expanded_call_caches[0];
     EXPECT_EQ(call.guard.identity, expanded.guard.identity);
@@ -354,7 +358,7 @@ TEST_F(WeakReferenceProcessing, RepairsAllCacheFamiliesWithoutOwnershipChanges)
     EXPECT_EQ(new_function, expanded.function);
     EXPECT_EQ(new_cell, expanded.guard.validity_cell);
     EXPECT_EQ(plan, expanded.binding_plan.get());
-    EXPECT_EQ(ExpandedCallMode::PureCollector, expanded.mode);
+    EXPECT_TRUE(expanded.has_method_receiver);
     const auto &op = caches.operator_caches[0];
     EXPECT_EQ(ShapeKey::from_shape(new_shape), op.operand_shape_keys[0]);
     EXPECT_EQ(ShapeKey::from_shape(new_next), op.operand_shape_keys[1]);
@@ -453,9 +457,9 @@ TEST_F(WeakReferenceProcessing, FullCacheClearIncludesKeywordAndExpandedEntries)
     const auto &keyword = caches.keyword_call_caches[0];
     EXPECT_EQ(nullptr, keyword.guard.identity);
     EXPECT_EQ(nullptr, keyword.function);
-    EXPECT_EQ(nullptr, keyword.code_object);
+    EXPECT_EQ(nullptr, keyword.adaptation_entry);
     EXPECT_EQ(nullptr, keyword.guard.validity_cell);
-    EXPECT_EQ(nullptr, keyword.keyword_dest_regs);
+    EXPECT_EQ(nullptr, keyword.keyword_destinations);
     EXPECT_EQ(UINT16_MAX, keyword.n_pos_args);
     EXPECT_EQ(ReceiverBinding::None, keyword.receiver_binding);
     EXPECT_EQ(CallTargetGuardKind::Empty, keyword.guard.kind);

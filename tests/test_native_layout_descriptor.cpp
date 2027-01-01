@@ -741,8 +741,7 @@ TEST(NativeLayoutDescriptor, FunctionsTraceTheirOwnClosureTuples)
     ThreadState::ActivationScope activation_scope(thread);
     auto code = make_one_freevar_code(context);
     ASSERT_EQ(1u, code.extract()->n_freevars);
-    uint32_t first_local_slot =
-        code.extract()->get_padded_n_parameters() + FrameHeaderSize;
+    uint32_t first_local_slot = code.extract()->function_signature.n_parameters;
     EXPECT_EQ(context.vm().get_or_create_interned_string_value(L"captured"),
               code.extract()->get_local_scope_ptr()->get_name_by_slot_index(
                   first_local_slot));
@@ -991,9 +990,7 @@ TEST(NativeHandle, PublishedFrameAndOverflowHandlesSurviveReclamation)
             (void)allocate_handle(&handle_context,
                                   Value::from_smi(int64_t(idx)));
         }
-        Value chunk_value =
-            *(thread->clover_frame_frontier() +
-              native_handle_detail::frame_handle_cell_count - 1);
+        Value chunk_value = *root_region.make_context().end;
         ASSERT_TRUE(chunk_value.is_collectible_ptr());
 
         auto overflow_code = test::make_stable_test_code(*thread);

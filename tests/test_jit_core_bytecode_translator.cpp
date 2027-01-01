@@ -201,7 +201,8 @@ namespace cl::jit
                           .instruction_id());
             EXPECT_EQ(
                 constants[1].id(),
-                captured[order.position_for_frame_offset(-1)].instruction_id());
+                captured[order.position_for_frame_offset(local_register(0))]
+                    .instruction_id());
         }
     }
 
@@ -224,8 +225,8 @@ namespace cl::jit
         ControlFlowGraph *graph = fixture.translate();
         Block *entry = graph->normal_entry_block();
         const BytecodeStateOrder &order = *graph->bytecode_state_order();
-        size_t first = order.position_for_frame_offset(-1);
-        size_t second = order.position_for_frame_offset(-2);
+        size_t first = order.position_for_frame_offset(local_register(0));
+        size_t second = order.position_for_frame_offset(local_register(1));
         std::vector<Instruction> snapshots =
             instructions_of_kind(entry, InstructionKind::Snapshot);
         ASSERT_EQ(2u, snapshots.size());
@@ -288,8 +289,9 @@ namespace cl::jit
             scope,
             context.vm().get_or_create_interned_string_value(L"<snapshot>"));
         code.configure_positional_function(0);
-        RegisterIndex local = scope->register_slot_index_for_write(
-            context.thread(), interned_string(context.thread(), L"local"));
+        RegisterIndex local =
+            local_register(scope->register_slot_index_for_write(
+                context.thread(), interned_string(context.thread(), L"local")));
         JumpTarget handler(&code);
         {
             CodeObjectBuilder::TemporaryReg t(code, 2);
@@ -318,15 +320,15 @@ namespace cl::jit
         const BytecodeStateOrder &order = *graph->bytecode_state_order();
         InstructionId value =
             captured[BytecodeStateOrder::AccumulatorPosition].instruction_id();
-        EXPECT_EQ(
-            value,
-            captured[order.position_for_frame_offset(-1)].instruction_id());
-        EXPECT_EQ(
-            value,
-            captured[order.position_for_frame_offset(-2)].instruction_id());
-        EXPECT_NE(
-            value,
-            captured[order.position_for_frame_offset(-3)].instruction_id());
+        EXPECT_EQ(value,
+                  captured[order.position_for_frame_offset(local_register(0))]
+                      .instruction_id());
+        EXPECT_EQ(value,
+                  captured[order.position_for_frame_offset(local_register(1))]
+                      .instruction_id());
+        EXPECT_NE(value,
+                  captured[order.position_for_frame_offset(local_register(2))]
+                      .instruction_id());
     }
 
     TEST(JitCoreBytecodeTranslator, RegistersExceptionEntryBlocks)
@@ -1196,10 +1198,8 @@ namespace cl::jit
                                            temporaries[0], temporaries[1])
                     .value();
             fixture.code_builder.emit_return(0).value();
-            first_offset =
-                fixture.code_builder.frame_offset_for_register(temporaries[0]);
-            second_offset =
-                fixture.code_builder.frame_offset_for_register(temporaries[1]);
+            first_offset = temporaries[0];
+            second_offset = temporaries[1];
         }
         ControlFlowGraph *graph = fixture.translate();
         Block *entry = graph->normal_entry_block();
@@ -1399,8 +1399,10 @@ namespace cl::jit
         TranslatorFixture fixture;
         fixture.code_builder.n_parameters() = 1;
         fixture.code_builder.n_positional_parameters() = 1;
-        fixture.code_builder.emit_ldar(0, 0).value();
-        fixture.code_builder.emit_operator_reg(0, Bytecode::Add, 0).value();
+        fixture.code_builder.emit_ldar(0, parameter_register(0)).value();
+        fixture.code_builder
+            .emit_operator_reg(0, Bytecode::Add, parameter_register(0))
+            .value();
         fixture.code_builder.emit_return(0).value();
 
         ControlFlowGraph *graph = fixture.translate();
@@ -1685,32 +1687,12 @@ namespace cl::jit
                           ->parameter_at(state_order.position_for_frame_offset(
                               FrameHeaderCompiledReturnPcOffset))
                           .kind());
-            EXPECT_EQ(InstructionKind::Parameter,
-                      successor
-                          ->parameter_at(state_order.position_for_frame_offset(
-                              FrameHeaderReturnCodeObjectOffset))
-                          .kind());
-            EXPECT_EQ(InstructionKind::ParameterPointer,
-                      successor
-                          ->parameter_at(state_order.position_for_frame_offset(
-                              FrameHeaderReturnPcOffset))
-                          .kind());
             EXPECT_EQ(
                 successor
                     ->parameter_at(state_order.position_for_frame_offset(
                         FrameHeaderPreviousFpOffset))
                     .id(),
                 return_instruction.previous_frame_pointer().instruction_id());
-            EXPECT_EQ(successor
-                          ->parameter_at(state_order.position_for_frame_offset(
-                              FrameHeaderReturnCodeObjectOffset))
-                          .id(),
-                      return_instruction.return_code_object().instruction_id());
-            EXPECT_EQ(successor
-                          ->parameter_at(state_order.position_for_frame_offset(
-                              FrameHeaderReturnPcOffset))
-                          .id(),
-                      return_instruction.return_pc().instruction_id());
         }
     }
 
@@ -1874,9 +1856,17 @@ namespace cl::jit
             CompilationSession session(*context.thread());
             auto graph_builder = GraphBuilder::core(session);
             code.configure_positional_function(method_call ? 4 : 3);
-            uint32_t call_pc =
-                method_call ? code.emit_call_method_expanded(0, 0, 2).value()
-                            : code.emit_call_expanded(0, 0, 1).value();
+            uint32_t call_pc;
+            {
+                CodeObjectBuilder::TemporaryReg args(code, code.n_parameters());
+                for(uint32_t i = 0; i < args.size(); ++i)
+                    code.emit_mov(0, args[i], parameter_register(i)).value();
+                call_pc =
+                    method_call
+                        ? code.emit_call_method_expanded(0, args[0], args[2])
+                              .value()
+                        : code.emit_call_expanded(0, args[0], args[1]).value();
+            }
             code.emit_return(0).value();
             CoreBytecodeTranslator translator(
                 context.vm(), *code.finalize().value(), graph_builder);
@@ -1946,24 +1936,21 @@ namespace cl::jit
         TranslatorFixture fixture;
         fixture.code_builder.n_parameters() = 1;
         fixture.code_builder.n_positional_parameters() = 1;
-        fixture.code_builder.emit_ldar(0, 0).value();
+        fixture.code_builder.emit_ldar(0, parameter_register(0)).value();
         fixture.code_builder.emit_to_bool(0).value();
         fixture.code_builder.emit_return(0).value();
 
         ControlFlowGraph *graph = fixture.translate();
         Block *entry = graph->normal_entry_block();
-        ASSERT_EQ(2u + FrameHeaderSize, entry->parameters().size());
+        ASSERT_EQ(2u + FrameAboveFpSlots, entry->parameters().size());
         Instruction parameter = entry->parameter_at(0);
         EXPECT_EQ(InstructionKind::Parameter, parameter.kind());
         EXPECT_EQ(InstructionKind::ParameterPointer,
                   entry->parameter_at(1).kind());
         EXPECT_EQ(InstructionKind::ParameterPointer,
                   entry->parameter_at(2).kind());
-        EXPECT_EQ(InstructionKind::Parameter, entry->parameter_at(3).kind());
-        EXPECT_EQ(InstructionKind::ParameterPointer,
-                  entry->parameter_at(4).kind());
         EXPECT_EQ(InstructionKind::Parameter,
-                  entry->parameter_at(1 + FrameHeaderSize).kind());
+                  entry->parameter_at(1 + FrameAboveFpSlots).kind());
         std::vector<Instruction> snapshots =
             instructions_of_kind(entry, InstructionKind::Snapshot);
         ASSERT_EQ(1u, snapshots.size());
@@ -1975,7 +1962,7 @@ namespace cl::jit
         const BytecodeStateOrder &state_order =
             graph->bytecode_state_order().value();
         for(int32_t frame_offset = FrameHeaderPreviousFpOffset;
-            frame_offset <= FrameHeaderReturnPcOffset; ++frame_offset)
+            frame_offset <= FrameHeaderCompiledReturnPcOffset; ++frame_offset)
         {
             EXPECT_EQ(
                 entry

@@ -14,13 +14,6 @@
 
 namespace cl::jit
 {
-    inline bool frame_header_value_is_pointer(int32_t frame_offset)
-    {
-        assert(frame_offset >= FrameHeaderPreviousFpOffset);
-        assert(frame_offset <= FrameHeaderReturnPcOffset);
-        return frame_offset != FrameHeaderReturnCodeObjectOffset;
-    }
-
     class BytecodeStateOrder
     {
     public:
@@ -32,11 +25,12 @@ namespace cl::jit
               n_parameters_(code_object.function_signature.n_parameters),
               n_locals_(code_object.n_locals),
               n_temporaries_(code_object.n_temporaries),
-              highest_frame_offset_(
-                  n_parameters_ == 0
-                      ? FrameHeaderReturnPcOffset
-                      : code_object.frame_offset_for_register(0)),
-              lowest_frame_offset_(-int32_t(n_locals_ + n_temporaries_))
+              highest_frame_offset_(FrameHeaderCompiledReturnPcOffset +
+                                    int32_t(n_parameters_)),
+              lowest_frame_offset_(
+                  (n_locals_ + n_temporaries_) == 0
+                      ? 0
+                      : local_register(n_locals_ + n_temporaries_ - 1))
         {
         }
 
@@ -49,7 +43,8 @@ namespace cl::jit
 
         size_t frame_slot_count() const
         {
-            return size_t(highest_frame_offset_ - lowest_frame_offset_) + 1;
+            return size_t(n_parameters_) + FrameAboveFpSlots + n_locals_ +
+                   n_temporaries_;
         }
 
         int32_t highest_frame_offset() const { return highest_frame_offset_; }
@@ -62,19 +57,24 @@ namespace cl::jit
             {
                 fatal("JIT bytecode state position is not a stack slot");
             }
-            return highest_frame_offset_ -
-                   int32_t(position - FirstFramePosition);
+            // Only the machine record survives in compiled code. Side exits
+            // reconstruct the four interpreter-only words after moving spills.
+            int32_t offset =
+                highest_frame_offset_ - int32_t(position - FirstFramePosition);
+            return offset < 0 ? offset - FrameBelowFpSlots : offset;
         }
 
         size_t position_for_frame_offset(int32_t frame_offset) const
         {
             if(frame_offset > highest_frame_offset_ ||
-               frame_offset < lowest_frame_offset_)
+               frame_offset < lowest_frame_offset_ ||
+               (frame_offset < 0 && frame_offset > local_register(0)))
             {
                 fatal("JIT bytecode frame offset is outside the state order");
             }
             return FirstFramePosition +
-                   size_t(highest_frame_offset_ - frame_offset);
+                   size_t(highest_frame_offset_ - frame_offset -
+                          (frame_offset < 0 ? FrameBelowFpSlots : 0));
         }
 
         size_t position_for(BytecodeValueLocation location) const
@@ -99,13 +99,14 @@ namespace cl::jit
         {
             return location.is_stack_slot() &&
                    location.frame_offset >= lowest_frame_offset_ &&
-                   location.frame_offset < -int32_t(n_locals_);
+                   location.frame_offset <= local_register(n_locals_);
         }
 
         uint32_t temporary_index(BytecodeValueLocation location) const
         {
             assert(is_temporary(location));
-            return uint32_t(-1 - location.frame_offset) - n_locals_;
+            return uint32_t(local_register(0) - location.frame_offset) -
+                   n_locals_;
         }
 
         size_t first_temporary_position() const
@@ -171,7 +172,7 @@ namespace cl::jit
                 fatal("JIT bytecode entry state has the wrong parameter "
                       "count");
             }
-            if(frame_header.size() != FrameHeaderSize)
+            if(frame_header.size() != FrameAboveFpSlots)
             {
                 fatal("JIT bytecode entry state has the wrong frame-header "
                       "size");
@@ -182,11 +183,12 @@ namespace cl::jit
                 incoming_accumulator;
             for(uint32_t index = 0; index < order_.n_parameters(); ++index)
             {
-                values[BytecodeStateOrder::FirstFramePosition + index] =
-                    parameters[index];
+                values[order_.position_for_frame_offset(
+                    parameter_register(index))] = parameters[index];
             }
             for(int32_t frame_offset = FrameHeaderPreviousFpOffset;
-                frame_offset <= FrameHeaderReturnPcOffset; ++frame_offset)
+                frame_offset <= FrameHeaderCompiledReturnPcOffset;
+                ++frame_offset)
             {
                 values[order_.position_for_frame_offset(frame_offset)] =
                     frame_header[size_t(frame_offset -
@@ -194,8 +196,8 @@ namespace cl::jit
             }
             for(uint32_t index = 0; index < order_.n_locals(); ++index)
             {
-                values[order_.position_for_frame_offset(-int32_t(index) - 1)] =
-                    uninitialized_local;
+                values[order_.position_for_frame_offset(
+                    local_register(index))] = uninitialized_local;
             }
             return BytecodeState<Ref>(std::move(values));
         }

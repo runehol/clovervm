@@ -141,8 +141,7 @@ def fail(source):
         EXPECT_TRUE(thread->call_clovervm_function(fail, source.raw_value())
                         .is_exception_marker());
         thread->clear_pending_exception();
-        ASSERT_EQ(thread->clover_frame_sentinel(),
-                  thread->clover_frame_frontier());
+        ASSERT_EQ(0u, thread->managed_entry_depth());
         ASSERT_TRUE(context.collect_at_safepoint());
         EXPECT_EQ(child.raw_value(), source.extract()->item_unchecked(0));
     }

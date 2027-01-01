@@ -121,19 +121,23 @@ namespace cl::jit
         ASSERT_FALSE(program.empty());
         ASSERT_EQ(3u, fixture.code_object->n_locals +
                           fixture.code_object->n_temporaries);
-        ASSERT_EQ(4u, fixture.code_object->get_interpreter_below_fp_slots());
-        execution.frame_pointer[-4] = Value::from_smi(99);
+        ASSERT_EQ(8u, fixture.code_object->get_interpreter_below_fp_slots());
+        execution.frame_pointer[-8] = Value::from_smi(99);
         EXPECT_EQ(1u, program.front().scratch_slot_count());
         TransitionExecutionContext &context =
             fixture.context.thread()->transition_execution_context();
         std::ranges::copy(register_file, context.register_file().begin());
-        const InterpreterResumeState *resume = cl_execute_transition_program(
+        Value result = cl_execute_transition_program(
             fixture.context.thread(), program.data(), execution.frame_pointer);
 
-        EXPECT_EQ(accumulator, resume->accumulator);
-        EXPECT_EQ(fixture.code_object, resume->code_object);
-        EXPECT_EQ(fixture.code_object->code.data(), resume->pc);
-        EXPECT_EQ(Value::not_present(), execution.frame_pointer[-4]);
+        EXPECT_EQ(accumulator, result);
+        EXPECT_EQ(fixture.code_object,
+                  execution.frame_pointer[FrameHeaderCodeObjectOffset]
+                      .get_ptr<CodeObject>());
+        EXPECT_EQ(fixture.code_object->code.data(),
+                  decode_frame_payload_ptr<const uint8_t *>(
+                      execution.frame_pointer[FrameHeaderSavedPcOffset]));
+        EXPECT_EQ(Value::not_present(), execution.frame_pointer[-8]);
         for(size_t position = BytecodeStateOrder::FirstFramePosition;
             position < fixture.state_order->size(); ++position)
         {
@@ -173,9 +177,9 @@ namespace cl::jit
         ExecutionStorage execution;
         execution.frame_pointer[spill] = Value::from_smi(42);
         execution.frame_pointer[spill + 1] = Value::from_smi(43);
-        const InterpreterResumeState *resume = cl_execute_transition_program(
+        Value result = cl_execute_transition_program(
             fixture.context.thread(), program.data(), execution.frame_pointer);
-        EXPECT_EQ(word_for(resume->accumulator), word_for(Value::from_smi(42)));
+        EXPECT_EQ(word_for(result), word_for(Value::from_smi(42)));
         EXPECT_TRUE(execution.frame_pointer[spill].is_not_present());
         EXPECT_TRUE(execution.frame_pointer[spill + 1].is_not_present());
     }
@@ -220,11 +224,11 @@ namespace cl::jit
         TransitionExecutionContext &execution_context =
             context.thread()->transition_execution_context();
         execution_context.register_file()[32] = Bits;
-        const InterpreterResumeState *resume = cl_execute_transition_program(
+        Value result = cl_execute_transition_program(
             context.thread(), program.data(), execution.frame_pointer);
 
-        ASSERT_TRUE(resume->accumulator.is_ptr());
-        double value = native_cast<Float>(resume->accumulator)->value();
+        ASSERT_TRUE(result.is_ptr());
+        double value = native_cast<Float>(result)->value();
         EXPECT_EQ(Bits, std::bit_cast<uint64_t>(value));
     }
 
@@ -296,11 +300,13 @@ namespace cl::jit
         TransitionExecutionContext &context =
             fixture.context.thread()->transition_execution_context();
         std::ranges::copy(register_file, context.register_file().begin());
-        const InterpreterResumeState *resume = cl_execute_transition_program(
+        Value result = cl_execute_transition_program(
             fixture.context.thread(), program.data(), execution.frame_pointer);
 
-        EXPECT_EQ(Value::from_smi(71), resume->accumulator);
-        EXPECT_EQ(fixture.code_object, resume->code_object);
+        EXPECT_EQ(Value::from_smi(71), result);
+        EXPECT_EQ(fixture.code_object,
+                  execution.frame_pointer[FrameHeaderCodeObjectOffset]
+                      .get_ptr<CodeObject>());
         for(size_t position = BytecodeStateOrder::FirstFramePosition;
             position < fixture.state_order->size(); ++position)
         {
@@ -317,8 +323,6 @@ namespace cl::jit
         const BytecodeStateOrder &order = *fixture.state_order;
         ASSERT_EQ(2u, order.n_locals());
         ASSERT_EQ(1u, order.n_temporaries());
-        // Model a frame with two continuation slots below the padding.
-        fixture.code_object->interpreter_below_fp_slots += 2;
         ExecutionStorage execution;
         Value *fp = execution.frame_pointer;
         std::fill(fixture.code_object->interpreter_frame_low(fp), fp,
@@ -327,9 +331,10 @@ namespace cl::jit
         fp[-2] = Value::from_smi(22);
 
         // The first spill feeds both the accumulator and the second local.
-        // Swapping the locals must preserve both original spill values.
+        // Both spills overlap the bytecode state restored after the moves.
         std::vector<TransitionLocation> sources{TransitionLocation::stack(-1)};
-        for(int16_t offset = FrameHeaderReturnPcOffset; offset >= 0; --offset)
+        for(int16_t offset = FrameHeaderCompiledReturnPcOffset; offset >= 0;
+            --offset)
         {
             fp[offset] = Value::from_smi(100 + offset);
             sources.push_back(TransitionLocation::stack(offset));
@@ -344,20 +349,21 @@ namespace cl::jit
         const auto program = emit_side_exit_transition_program(
             *fixture.session.storage(), order,
             {fixture.region->id(), std::move(sources)});
-        const auto *resume = cl_execute_transition_program(
-            fixture.context.thread(), program.data(), fp);
+        Value result = cl_execute_transition_program(fixture.context.thread(),
+                                                     program.data(), fp);
 
-        EXPECT_EQ(Value::from_smi(11), resume->accumulator);
-        EXPECT_EQ(fixture.code_object, resume->code_object);
-        EXPECT_EQ(fixture.code_object->code.data(), resume->pc);
-        for(int32_t offset = 0; offset < FrameHeaderSize; ++offset)
+        EXPECT_EQ(Value::from_smi(11), result);
+        for(int32_t offset = 0; offset < FrameAboveFpSlots; ++offset)
             EXPECT_EQ(Value::from_smi(100 + offset), fp[offset]);
-        EXPECT_EQ(Value::from_smi(22), fp[-1]);
-        EXPECT_EQ(Value::from_smi(11), fp[-2]);
-        EXPECT_EQ(Value::from_smi(33), fp[-3]);
+        EXPECT_EQ(Value::from_smi(22), fp[-5]);
+        EXPECT_EQ(Value::from_smi(11), fp[-6]);
+        EXPECT_EQ(Value::from_smi(33), fp[-7]);
+        EXPECT_EQ(Value::not_present(), fp[-8]);
         EXPECT_EQ(Value::not_present(), fp[-4]);
-        EXPECT_EQ(Value::not_present(), fp[-5]);
-        EXPECT_EQ(Value::not_present(), fp[-6]);
+        EXPECT_EQ(Value::not_present(), fp[-3]);
+        EXPECT_EQ(Value::from_oop(fixture.code_object), fp[-2]);
+        EXPECT_EQ(encode_frame_payload_ptr(fixture.code_object->code.data()),
+                  fp[-1]);
     }
 
     TEST(TransitionProgramEmitter, PreservesRepeatedLocationsInParameterOrder)
@@ -377,9 +383,9 @@ namespace cl::jit
             fixture.context.thread()->transition_execution_context();
         context.register_file()[0] = word_for(Value::from_smi(41));
         context.register_file()[1] = word_for(Value::from_smi(73));
-        const auto *resume = cl_execute_transition_program(
+        Value result = cl_execute_transition_program(
             fixture.context.thread(), program.data(), execution.frame_pointer);
-        EXPECT_EQ(Value::from_smi(41), resume->accumulator);
+        EXPECT_EQ(Value::from_smi(41), result);
         for(size_t i = BytecodeStateOrder::FirstFramePosition;
             i < fixture.state_order->size(); ++i)
         {

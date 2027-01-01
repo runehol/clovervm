@@ -578,8 +578,8 @@ namespace cl
             CodeObjectBuilder::TemporaryReg temps(code, 10);
             RegisterIndex index = temps[0];
             RegisterIndex entry = temps[1];  // key, value, stored hash
-            RegisterIndex value = entry + 1;
-            RegisterIndex hash = entry + 2;
+            RegisterIndex value = temps[2];
+            RegisterIndex hash = temps[3];
             RegisterIndex generation = temps[4];
             RegisterIndex hash_idx = temps[5];
             RegisterIndex probe_result = temps[6];
@@ -589,12 +589,12 @@ namespace cl
             JumpTarget receiver_ok(&code), unsupported(&code), loop(&code),
                 restart(&code), probe(&code), advance(&code), hit(&code),
                 false_result(&code), true_result(&code);
-            CL_TRY(code.emit_ldar(0, 0));
+            CL_TRY(code.emit_ldar(0, parameter_register(0)));
             CL_TRY(code.emit_is_instance_of_known_class(0, dict_class));
             CL_TRY(code.emit_jump_if_true(0, receiver_ok));
             CL_TRY(emit_native_error(code, receiver_error_idx));
             CL_TRY(receiver_ok.resolve());
-            CL_TRY(code.emit_ldar(0, 1));
+            CL_TRY(code.emit_ldar(0, parameter_register(1)));
             CL_TRY(code.emit_is_instance_of_known_class(0, dict_class));
             CL_TRY(code.emit_jump_if_false(0, unsupported));
             CL_TRY(code.emit_call_intrinsic(0, Bytecode::CallIntrinsic2,
@@ -605,20 +605,23 @@ namespace cl
             CL_TRY(loop.resolve());
             // Each step re-reads storage after callbacks. Frame slots keep the
             // current key and both values alive through key/value comparisons.
-            CL_TRY(code.emit_dict_next_entry(0, 0, index, entry));
+            CL_TRY(code.emit_dict_next_entry(0, parameter_register(0), index,
+                                             entry));
             CL_TRY(code.emit_jump_if_false(0, true_result));
             CL_TRY(restart.resolve());
             CL_TRY(code.emit_ldar(0, hash));
-            CL_TRY(code.emit_dict_probe_start(0, 1, generation, hash_idx));
+            CL_TRY(code.emit_dict_probe_start(0, parameter_register(1),
+                                              generation, hash_idx));
             CL_TRY(probe.resolve());
             CL_TRY(code.emit_ldar(0, hash));
-            CL_TRY(code.emit_dict_probe_for_lookup(0, 1, hash_idx));
+            CL_TRY(code.emit_dict_probe_for_lookup(0, parameter_register(1),
+                                                   hash_idx));
             CL_TRY(code.emit_jump_if_equal_smi(
                 0, TrustedDictBytecodeAccess::ProbeMiss, false_result));
             CL_TRY(code.emit_jump_if_equal_smi(
                 0, TrustedDictBytecodeAccess::ProbeContinue, advance));
             CL_TRY(code.emit_star(0, probe_result));
-            CL_TRY(code.emit_dict_entry_key(0, 1));
+            CL_TRY(code.emit_dict_entry_key(0, parameter_register(1)));
             CL_TRY(code.emit_star(0, candidate_key));
             CL_TRY(code.emit_ldar(0, entry));
             CL_TRY(code.emit_operator_reg(0, Bytecode::TestIs, candidate_key));
@@ -629,20 +632,21 @@ namespace cl
             CL_TRY(code.emit_to_bool(0));
             CL_TRY(code.emit_star(0, equal));
             CL_TRY(code.emit_dict_entry_still_matches(
-                0, 1, generation, hash_idx, probe_result, candidate_key));
+                0, parameter_register(1), generation, hash_idx, probe_result,
+                candidate_key));
             CL_TRY(code.emit_loop_jump_if_false(0, restart));
             CL_TRY(code.emit_ldar(0, equal));
             CL_TRY(code.emit_jump_if_true(0, hit));
             CL_TRY(advance.resolve());
             CL_TRY(code.emit_ldar(0, hash_idx));
-            CL_TRY(code.emit_dict_probe_advance(0, 1));
+            CL_TRY(code.emit_dict_probe_advance(0, parameter_register(1)));
             CL_TRY(code.emit_star(0, hash_idx));
             // Bounded probe steps use ordinary jumps. Poll on mutation
             // restarts and when advancing to the next dictionary entry.
             CL_TRY(code.emit_jump(0, probe));
             CL_TRY(hit.resolve());
             CL_TRY(code.emit_ldar(0, probe_result));
-            CL_TRY(code.emit_dict_entry_value(0, 1));
+            CL_TRY(code.emit_dict_entry_value(0, parameter_register(1)));
             CL_TRY(code.emit_star(0, right_value));
             CL_TRY(code.emit_operator_reg(0, Bytecode::TestIs, value));
             CL_TRY(code.emit_loop_jump_if_true(0, loop));
@@ -679,8 +683,8 @@ namespace cl
         code.function_signature().n_pos_or_kw_parameters = 0;
         uint32_t dict_class =
             CL_TRY(code.allocate_constant(Value::from_oop(vm->dict_class())));
-        uint32_t equal_code = CL_TRY(
-            code.allocate_constant(equal.extract()->code_object.raw_value()));
+        uint32_t equal_function =
+            CL_TRY(code.allocate_constant(equal.raw_value()));
         uint32_t not_implemented =
             CL_TRY(code.allocate_constant(Value::NotImplemented()));
         NativeFunctionTarget receiver_error;
@@ -688,16 +692,16 @@ namespace cl
         uint32_t receiver_error_idx =
             CL_TRY(code.add_native_function_target(receiver_error));
         JumpTarget receiver_ok(&code);
-        CL_TRY(code.emit_ldar(0, 0));
+        CL_TRY(code.emit_ldar(0, parameter_register(0)));
         CL_TRY(code.emit_is_instance_of_known_class(0, dict_class));
         CL_TRY(code.emit_jump_if_true(0, receiver_ok));
         CL_TRY(emit_native_error(code, receiver_error_idx));
         CL_TRY(receiver_ok.resolve());
         {
             CodeObjectBuilder::TemporaryReg args(code, 2);
-            CL_TRY(code.emit_mov(0, args[0], 0));
-            CL_TRY(code.emit_mov(0, args[1], 1));
-            CL_TRY(code.emit_call_code_object(0, equal_code, args[0], 2));
+            CL_TRY(code.emit_mov(0, args[0], parameter_register(0)));
+            CL_TRY(code.emit_mov(0, args[1], parameter_register(1)));
+            CL_TRY(code.emit_call_prepared(0, equal_function, args[0], 2));
         }
         // The equality result is a bool or NotImplemented. Check the singleton
         // with a separate temporary, then invert only the bool result.
@@ -788,16 +792,17 @@ namespace cl
             JumpTarget general_hit(&code);
             JumpTarget miss(&code);
 
-            CL_TRY(code.emit_ldar(0, 0));
+            CL_TRY(code.emit_ldar(0, parameter_register(0)));
             CL_TRY(code.emit_is_instance_of_known_class(0, dict_class_idx));
             CL_TRY(code.emit_jump_if_true(0, receiver_ok));
             CL_TRY(emit_native_error(code, receiver_error_target_idx));
             CL_TRY(receiver_ok.resolve());
 
-            CL_TRY(code.emit_dict_promote_string_keyed(0, 0));
+            CL_TRY(
+                code.emit_dict_promote_string_keyed(0, parameter_register(0)));
             {
                 CodeObjectBuilder::TemporaryReg call_args(code);
-                CL_TRY(code.emit_mov(0, call_args[0], 1));
+                CL_TRY(code.emit_mov(0, call_args[0], parameter_register(1)));
                 CL_TRY(code.emit_call_special_method(
                     0, call_args[0], hash_name_idx, 0, type_error_idx,
                     unhashable_idx));
@@ -807,40 +812,41 @@ namespace cl
 
             CL_TRY(restart_probe.resolve());
             CL_TRY(code.emit_ldar(0, hash_reg));
-            CL_TRY(
-                code.emit_dict_probe_start(0, 0, generation_reg, hash_idx_reg));
+            CL_TRY(code.emit_dict_probe_start(0, parameter_register(0),
+                                              generation_reg, hash_idx_reg));
 
             CL_TRY(probe_loop.resolve());
             CL_TRY(code.emit_ldar(0, hash_reg));
-            CL_TRY(code.emit_dict_probe_for_lookup(0, 0, hash_idx_reg));
+            CL_TRY(code.emit_dict_probe_for_lookup(0, parameter_register(0),
+                                                   hash_idx_reg));
             CL_TRY(code.emit_jump_if_equal_smi(
                 0, TrustedDictBytecodeAccess::ProbeMiss, miss));
             CL_TRY(code.emit_jump_if_equal_smi(
                 0, TrustedDictBytecodeAccess::ProbeContinue, advance_probe));
 
             CL_TRY(code.emit_star(0, probe_result_reg));
-            CL_TRY(code.emit_dict_entry_key(0, 0));
+            CL_TRY(code.emit_dict_entry_key(0, parameter_register(0)));
             CL_TRY(code.emit_star(0, candidate_key_reg));
-            CL_TRY(code.emit_ldar(0, 1));
+            CL_TRY(code.emit_ldar(0, parameter_register(1)));
             CL_TRY(
                 code.emit_operator_reg(0, Bytecode::TestIs, candidate_key_reg));
             CL_TRY(code.emit_jump_if_true(0, general_hit));
 
-            CL_TRY(code.emit_ldar(0, 1));
+            CL_TRY(code.emit_ldar(0, parameter_register(1)));
             CL_TRY(code.emit_operator_reg(0, Bytecode::TestEqual,
                                           candidate_key_reg));
             CL_TRY(code.emit_to_bool(0));
             CL_TRY(code.emit_star(0, equality_reg));
             CL_TRY(code.emit_dict_entry_still_matches(
-                0, 0, generation_reg, hash_idx_reg, probe_result_reg,
-                candidate_key_reg));
+                0, parameter_register(0), generation_reg, hash_idx_reg,
+                probe_result_reg, candidate_key_reg));
             CL_TRY(code.emit_loop_jump_if_false(0, restart_probe));
             CL_TRY(code.emit_ldar(0, equality_reg));
             CL_TRY(code.emit_jump_if_true(0, general_hit));
 
             CL_TRY(advance_probe.resolve());
             CL_TRY(code.emit_ldar(0, hash_idx_reg));
-            CL_TRY(code.emit_dict_probe_advance(0, 0));
+            CL_TRY(code.emit_dict_probe_advance(0, parameter_register(0)));
             CL_TRY(code.emit_star(0, hash_idx_reg));
             CL_TRY(code.emit_jump(0, probe_loop));
 
@@ -852,7 +858,7 @@ namespace cl
             else
             {
                 CL_TRY(code.emit_ldar(0, probe_result_reg));
-                CL_TRY(code.emit_dict_entry_value(0, 0));
+                CL_TRY(code.emit_dict_entry_value(0, parameter_register(0)));
             }
             CL_TRY(code.emit_return(0));
 
@@ -864,7 +870,7 @@ namespace cl
             }
             else if(kind == DictReadKind::Get)
             {
-                CL_TRY(code.emit_ldar(0, 2));
+                CL_TRY(code.emit_ldar(0, parameter_register(2)));
                 CL_TRY(code.emit_return(0));
             }
             else
@@ -895,11 +901,11 @@ namespace cl
                            JumpTarget &hit)
     {
         RegisterIndex generation_reg = scratch_reg;
-        RegisterIndex hash_idx_reg = scratch_reg + 1;
-        RegisterIndex probe_result_reg = scratch_reg + 2;
-        RegisterIndex candidate_key_reg = scratch_reg + 3;
-        RegisterIndex equality_reg = scratch_reg + 4;
-        RegisterIndex first_tombstone_idx_reg = scratch_reg + 5;
+        RegisterIndex hash_idx_reg = scratch_reg - 1;
+        RegisterIndex probe_result_reg = scratch_reg - 2;
+        RegisterIndex candidate_key_reg = scratch_reg - 3;
+        RegisterIndex equality_reg = scratch_reg - 4;
+        RegisterIndex first_tombstone_idx_reg = scratch_reg - 5;
         JumpTarget restart_probe(&code), probe_loop(&code), tombstone(&code),
             record_tombstone(&code), advance_probe(&code), missing(&code),
             find_empty(&code), rehashed(&code);
@@ -1047,7 +1053,7 @@ namespace cl
             JumpTarget insert_new(&code);
             JumpTarget hit(&code);
 
-            CL_TRY(code.emit_ldar(0, 0));
+            CL_TRY(code.emit_ldar(0, parameter_register(0)));
             CL_TRY(code.emit_is_instance_of_known_class(0, dict_class_idx));
             CL_TRY(code.emit_jump_if_true(0, receiver_ok));
             CL_TRY(emit_native_error(code, receiver_error_target_idx));
@@ -1057,7 +1063,8 @@ namespace cl
             {
                 JumpTarget general_path(&code);
                 CL_TRY(code.emit_dict_try_string_keyed_setdefault(
-                    0, 0, 1, 2, string_result_reg));
+                    0, parameter_register(0), parameter_register(1),
+                    parameter_register(2), string_result_reg));
                 CL_TRY(code.emit_jump_if_false(0, general_path));
                 CL_TRY(code.emit_ldar(0, string_result_reg));
                 CL_TRY(code.emit_return(0));
@@ -1065,12 +1072,13 @@ namespace cl
             }
             else
             {
-                CL_TRY(code.emit_dict_promote_string_keyed(0, 0));
+                CL_TRY(code.emit_dict_promote_string_keyed(
+                    0, parameter_register(0)));
             }
 
             {
                 CodeObjectBuilder::TemporaryReg call_args(code);
-                CL_TRY(code.emit_mov(0, call_args[0], 1));
+                CL_TRY(code.emit_mov(0, call_args[0], parameter_register(1)));
                 CL_TRY(code.emit_call_special_method(
                     0, call_args[0], hash_name_idx, 0, type_error_idx,
                     unhashable_idx));
@@ -1078,28 +1086,31 @@ namespace cl
             CL_TRY(code.emit_unary_op(0, Bytecode::CanonicalizeHash));
             CL_TRY(code.emit_star(0, hash_reg));
 
-            CL_TRY(emit_dict_insert_probe(code, 0, 1, hash_reg, temporaries[1],
-                                          insert_new, hit));
+            CL_TRY(emit_dict_insert_probe(code, parameter_register(0),
+                                          parameter_register(1), hash_reg,
+                                          temporaries[1], insert_new, hit));
 
             CL_TRY(insert_new.resolve());
             CL_TRY(code.emit_dict_insert_new(
-                0, 0, hash_idx_reg, first_tombstone_idx_reg, hash_reg, 1, 2));
+                0, parameter_register(0), hash_idx_reg, first_tombstone_idx_reg,
+                hash_reg, parameter_register(1), parameter_register(2)));
             if(kind == DictInsertKind::SetDefault)
             {
-                CL_TRY(code.emit_ldar(0, 2));
+                CL_TRY(code.emit_ldar(0, parameter_register(2)));
             }
             CL_TRY(code.emit_return(0));
 
             CL_TRY(hit.resolve());
             if(kind == DictInsertKind::SetItem)
             {
-                CL_TRY(
-                    code.emit_dict_overwrite_entry(0, 0, probe_result_reg, 2));
+                CL_TRY(code.emit_dict_overwrite_entry(0, parameter_register(0),
+                                                      probe_result_reg,
+                                                      parameter_register(2)));
             }
             else
             {
                 CL_TRY(code.emit_ldar(0, probe_result_reg));
-                CL_TRY(code.emit_dict_entry_value(0, 0));
+                CL_TRY(code.emit_dict_entry_value(0, parameter_register(0)));
             }
             CL_TRY(code.emit_return(0));
         }
@@ -1183,7 +1194,7 @@ namespace cl
             JumpTarget miss(&code);
             JumpTarget string_hit(&code);
 
-            CL_TRY(code.emit_ldar(0, 0));
+            CL_TRY(code.emit_ldar(0, parameter_register(0)));
             CL_TRY(code.emit_is_instance_of_known_class(0, dict_class_idx));
             CL_TRY(code.emit_jump_if_true(0, receiver_ok));
             CL_TRY(emit_native_error(code, receiver_error_target_idx));
@@ -1191,8 +1202,9 @@ namespace cl
 
             if(kind == DictDeleteKind::Pop)
             {
-                CL_TRY(code.emit_dict_try_string_keyed_pop(0, 0, 1,
-                                                           pop_result_reg));
+                CL_TRY(code.emit_dict_try_string_keyed_pop(
+                    0, parameter_register(0), parameter_register(1),
+                    pop_result_reg));
                 CL_TRY(code.emit_jump_if_equal_smi(
                     0, TrustedDictBytecodeAccess::PopStringHit, string_hit));
                 CL_TRY(code.emit_jump_if_equal_smi(
@@ -1200,12 +1212,13 @@ namespace cl
             }
             else
             {
-                CL_TRY(code.emit_dict_promote_string_keyed(0, 0));
+                CL_TRY(code.emit_dict_promote_string_keyed(
+                    0, parameter_register(0)));
             }
 
             {
                 CodeObjectBuilder::TemporaryReg call_args(code);
-                CL_TRY(code.emit_mov(0, call_args[0], 1));
+                CL_TRY(code.emit_mov(0, call_args[0], parameter_register(1)));
                 CL_TRY(code.emit_call_special_method(
                     0, call_args[0], hash_name_idx, 0, type_error_idx,
                     unhashable_idx));
@@ -1215,40 +1228,41 @@ namespace cl
 
             CL_TRY(restart_probe.resolve());
             CL_TRY(code.emit_ldar(0, hash_reg));
-            CL_TRY(
-                code.emit_dict_probe_start(0, 0, generation_reg, hash_idx_reg));
+            CL_TRY(code.emit_dict_probe_start(0, parameter_register(0),
+                                              generation_reg, hash_idx_reg));
 
             CL_TRY(probe_loop.resolve());
             CL_TRY(code.emit_ldar(0, hash_reg));
-            CL_TRY(code.emit_dict_probe_for_lookup(0, 0, hash_idx_reg));
+            CL_TRY(code.emit_dict_probe_for_lookup(0, parameter_register(0),
+                                                   hash_idx_reg));
             CL_TRY(code.emit_jump_if_equal_smi(
                 0, TrustedDictBytecodeAccess::ProbeMiss, miss));
             CL_TRY(code.emit_jump_if_equal_smi(
                 0, TrustedDictBytecodeAccess::ProbeContinue, advance_probe));
 
             CL_TRY(code.emit_star(0, probe_result_reg));
-            CL_TRY(code.emit_dict_entry_key(0, 0));
+            CL_TRY(code.emit_dict_entry_key(0, parameter_register(0)));
             CL_TRY(code.emit_star(0, candidate_key_reg));
-            CL_TRY(code.emit_ldar(0, 1));
+            CL_TRY(code.emit_ldar(0, parameter_register(1)));
             CL_TRY(
                 code.emit_operator_reg(0, Bytecode::TestIs, candidate_key_reg));
             CL_TRY(code.emit_jump_if_true(0, hit));
 
-            CL_TRY(code.emit_ldar(0, 1));
+            CL_TRY(code.emit_ldar(0, parameter_register(1)));
             CL_TRY(code.emit_operator_reg(0, Bytecode::TestEqual,
                                           candidate_key_reg));
             CL_TRY(code.emit_to_bool(0));
             CL_TRY(code.emit_star(0, equality_reg));
             CL_TRY(code.emit_dict_entry_still_matches(
-                0, 0, generation_reg, hash_idx_reg, probe_result_reg,
-                candidate_key_reg));
+                0, parameter_register(0), generation_reg, hash_idx_reg,
+                probe_result_reg, candidate_key_reg));
             CL_TRY(code.emit_loop_jump_if_false(0, restart_probe));
             CL_TRY(code.emit_ldar(0, equality_reg));
             CL_TRY(code.emit_jump_if_true(0, hit));
 
             CL_TRY(advance_probe.resolve());
             CL_TRY(code.emit_ldar(0, hash_idx_reg));
-            CL_TRY(code.emit_dict_probe_advance(0, 0));
+            CL_TRY(code.emit_dict_probe_advance(0, parameter_register(0)));
             CL_TRY(code.emit_star(0, hash_idx_reg));
             CL_TRY(code.emit_jump(0, probe_loop));
 
@@ -1256,10 +1270,11 @@ namespace cl
             if(kind == DictDeleteKind::Pop)
             {
                 CL_TRY(code.emit_ldar(0, probe_result_reg));
-                CL_TRY(code.emit_dict_entry_value(0, 0));
+                CL_TRY(code.emit_dict_entry_value(0, parameter_register(0)));
                 CL_TRY(code.emit_star(0, pop_result_reg));
             }
-            CL_TRY(code.emit_dict_delete_entry(0, 0, hash_idx_reg));
+            CL_TRY(code.emit_dict_delete_entry(0, parameter_register(0),
+                                               hash_idx_reg));
             if(kind == DictDeleteKind::Pop)
             {
                 CL_TRY(code.emit_ldar(0, pop_result_reg));
@@ -1279,11 +1294,11 @@ namespace cl
                 JumpTarget key_error(&code);
                 CL_TRY(code.emit_lda_constant(0, pop_missing_idx));
                 CL_TRY(code.emit_star(0, pop_missing_reg));
-                CL_TRY(code.emit_ldar(0, 2));
+                CL_TRY(code.emit_ldar(0, parameter_register(2)));
                 CL_TRY(code.emit_operator_reg(0, Bytecode::TestIs,
                                               pop_missing_reg));
                 CL_TRY(code.emit_jump_if_true(0, key_error));
-                CL_TRY(code.emit_ldar(0, 2));
+                CL_TRY(code.emit_ldar(0, parameter_register(2)));
                 CL_TRY(code.emit_return(0));
                 CL_TRY(key_error.resolve());
             }
@@ -1353,24 +1368,29 @@ namespace cl
             CL_TRY(code.emit_call_intrinsic(0, Bytecode::CallIntrinsic2,
                                             normalize_idx));
             CL_TRY(code.emit_star(0, string_result));
-            CL_TRY(code.emit_operator_reg(0, Bytecode::TestIs, 1));
+            CL_TRY(code.emit_operator_reg(0, Bytecode::TestIs,
+                                          parameter_register(1)));
             CL_TRY(code.emit_jump_if_true(0, insert));
-            CL_TRY(code.emit_mov(0, 1, string_result));
+            CL_TRY(code.emit_mov(0, parameter_register(1), string_result));
             CL_TRY(code.emit_call_intrinsic(0, Bytecode::CallIntrinsic2,
                                             hash_idx_target));
-            CL_TRY(code.emit_star(0, 3));
+            CL_TRY(code.emit_star(0, parameter_register(3)));
             CL_TRY(insert.resolve());
             CL_TRY(code.emit_dict_try_string_keyed_insert_if_absent(
-                0, 0, 1, 2, string_result));
+                0, parameter_register(0), parameter_register(1),
+                parameter_register(2), string_result));
             CL_TRY(code.emit_jump_if_false(0, general));
             CL_TRY(code.emit_ldar(0, string_result));
             CL_TRY(code.emit_return(0));
             CL_TRY(general.resolve());
-            CL_TRY(emit_dict_insert_probe(code, 0, 1, 3, scratch[0], missing,
-                                          found));
+            CL_TRY(emit_dict_insert_probe(
+                code, parameter_register(0), parameter_register(1),
+                parameter_register(3), scratch[0], missing, found));
             CL_TRY(missing.resolve());
-            CL_TRY(code.emit_dict_insert_new(0, 0, hash_idx, first_tombstone, 3,
-                                             1, 2));
+            CL_TRY(code.emit_dict_insert_new(
+                0, parameter_register(0), hash_idx, first_tombstone,
+                parameter_register(3), parameter_register(1),
+                parameter_register(2)));
             CL_TRY(code.emit_lda_true(0));
             CL_TRY(code.emit_return(0));
             CL_TRY(found.resolve());
@@ -1480,15 +1500,15 @@ namespace cl
         uint32_t missing_str = CL_TRY(code.allocate_constant(
             vm->get_or_create_interned_string_value(L"object has no __str__")));
         JumpTarget format(&code);
-        CL_TRY(code.emit_ldar(0, 1));
+        CL_TRY(code.emit_ldar(0, parameter_register(1)));
         CL_TRY(code.emit_is_instance_of_known_class(0, str_class));
         CL_TRY(code.emit_jump_if_true(0, format));
         {
             CodeObjectBuilder::TemporaryReg args(code);
-            CL_TRY(code.emit_mov(0, args[0], 1));
+            CL_TRY(code.emit_mov(0, args[0], parameter_register(1)));
             CL_TRY(code.emit_call_special_method(0, args[0], str_name, 0,
                                                  type_error, missing_str));
-            CL_TRY(code.emit_star(0, 1));
+            CL_TRY(code.emit_star(0, parameter_register(1)));
         }
         CL_TRY(format.resolve());
         CL_TRY(code.emit_call_intrinsic(0, Bytecode::CallIntrinsic2,
@@ -1528,6 +1548,8 @@ namespace cl
             RegisterIndex initial_size = temps[0];
             RegisterIndex index = temps[1];
             RegisterIndex entry = temps[2];
+            RegisterIndex value = temps[3];
+            RegisterIndex hash = temps[4];
             RegisterIndex insert_function = temps[5];
             RegisterIndex error_function = temps[6];
             CL_TRY(code.emit_lda_constant(0, insert));
@@ -1542,14 +1564,15 @@ namespace cl
             JumpTarget loop(&code), done(&code), duplicate(&code),
                 mutated(&code);
             CL_TRY(loop.resolve());
-            CL_TRY(code.emit_dict_next_entry(0, 2, index, entry));
+            CL_TRY(code.emit_dict_next_entry(0, parameter_register(2), index,
+                                             entry));
             CL_TRY(code.emit_jump_if_false(0, done));
             {
                 CodeObjectBuilder::TemporaryReg args(code, 4);
-                CL_TRY(code.emit_mov(0, args[0], 1));
+                CL_TRY(code.emit_mov(0, args[0], parameter_register(1)));
                 CL_TRY(code.emit_mov(0, args[1], entry));
-                CL_TRY(code.emit_mov(0, args[2], entry + 1));
-                CL_TRY(code.emit_mov(0, args[3], entry + 2));
+                CL_TRY(code.emit_mov(0, args[2], value));
+                CL_TRY(code.emit_mov(0, args[3], hash));
                 CL_TRY(
                     code.emit_call_positional(0, insert_function, args[0], 4));
             }
@@ -1562,7 +1585,7 @@ namespace cl
             CL_TRY(duplicate.resolve());
             {
                 CodeObjectBuilder::TemporaryReg args(code, 2);
-                CL_TRY(code.emit_mov(0, args[0], 0));
+                CL_TRY(code.emit_mov(0, args[0], parameter_register(0)));
                 CL_TRY(code.emit_mov(0, args[1], entry));
                 CL_TRY(
                     code.emit_call_positional(0, error_function, args[0], 2));
@@ -1614,9 +1637,9 @@ namespace cl
             CL_TRY(code.emit_star(0, hash));
             {
                 CodeObjectBuilder::TemporaryReg args(code, 4);
-                CL_TRY(code.emit_mov(0, args[0], 1));
-                CL_TRY(code.emit_mov(0, args[1], 2));
-                CL_TRY(code.emit_mov(0, args[2], 3));
+                CL_TRY(code.emit_mov(0, args[0], parameter_register(1)));
+                CL_TRY(code.emit_mov(0, args[1], parameter_register(2)));
+                CL_TRY(code.emit_mov(0, args[2], parameter_register(3)));
                 CL_TRY(code.emit_mov(0, args[3], hash));
                 CL_TRY(
                     code.emit_call_positional(0, insert_function, args[0], 4));
@@ -1628,8 +1651,8 @@ namespace cl
             CL_TRY(duplicate.resolve());
             {
                 CodeObjectBuilder::TemporaryReg args(code, 2);
-                CL_TRY(code.emit_mov(0, args[0], 0));
-                CL_TRY(code.emit_mov(0, args[1], 2));
+                CL_TRY(code.emit_mov(0, args[0], parameter_register(0)));
+                CL_TRY(code.emit_mov(0, args[1], parameter_register(2)));
                 CL_TRY(
                     code.emit_call_positional(0, error_function, args[0], 2));
             }

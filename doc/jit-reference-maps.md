@@ -643,7 +643,7 @@ Debug and Release.
 
 The check runs after transfer composition and parallel move resolution.
 An identity transfer that disappears needs no check. Explicit frame setup
-and [link-register preservation](../src/jit/aarch64_link_register_preservation.cpp)
+and [link-register preservation](../src/jit/aarch64_cfg_emitter.cpp)
 use separate operations outside this copy path.
 
 ## Shared AArch64 lowering entry point
@@ -658,7 +658,7 @@ lower_to_aarch64_machine_ir(CompilationSession &session,
 ```
 
 The [backend](../src/jit/aarch64_backend.cpp) lowers the optimized Core
-graph in place, inserts link-register preservation and notifies
+graph in place and notifies
 `on_machine_ssa_ir`. It builds constraints and calls
 `regalloc::allocate_and_materialize`. The [allocation driver](../src/jit/regalloc/allocator.cpp)
 combines the incoming and outgoing stack counts from the constraints with
@@ -887,8 +887,8 @@ with a relocated object.
    [translator](../src/jit/core_bytecode_translator.cpp) at `LoopJump`,
    `LoopJumpIfTrue` and `LoopJumpIfFalse`, before guard or branch lowering.
    Loop depth alone cannot identify these sites. Cover both outcomes of
-   conditional jumps. [Link-register preservation](../src/jit/aarch64_link_register_preservation.cpp)
-   already treats `PollWithRefMap` as a potential call. Emit the slow call
+   conditional jumps. Extend the [frame decision](../src/jit/aarch64_cfg_emitter.cpp)
+   to treat `PollWithRefMap` as a potential call. Emit the slow call
    and bind its continuation before branching back to the fast path.
    Preserve allocatable registers and outgoing slots. Keep executable
    polling disabled until the runtime can scan and resume the frame.
@@ -972,7 +972,7 @@ The interpreter continuation at +24 is the [encoded bytecode pointer](../src/run
 computed from the offset. The compiled continuation at +8 must match
 the label used for A's reference map. The call also produces that
 address in `x30`. Coordinate
-the header store with [link-register preservation](../src/jit/aarch64_link_register_preservation.cpp)
+the header store with [link-register preservation](../src/jit/aarch64_cfg_emitter.cpp)
 when implementing emission. The walker must see a complete header before
 B can safepoint.
 

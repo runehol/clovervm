@@ -408,29 +408,6 @@ CL_JIT_INSTRUCTION(PollWithRefMap, CL_JIT_IR_LEVELS(MachineSSAMachine),
 #undef CL_JIT_PollWithRefMap_ATTRIBUTES
 #undef CL_JIT_PollWithRefMap_OPERANDS
 
-#define CL_JIT_SaveLinkRegisterToFrame_OPERANDS(fixed, variadic,             \
-                                                snapshot_values)
-#define CL_JIT_SaveLinkRegisterToFrame_ATTRIBUTES(attribute)
-CL_JIT_INSTRUCTION(SaveLinkRegisterToFrame, CL_JIT_IR_LEVELS(MachineSSAMachine),
-                   CL_JIT_RESULT(None, None, NoDef),
-                   CL_JIT_EFFECT_BOUNDS(MachineState, MachineState),
-                   CL_JIT_SaveLinkRegisterToFrame_OPERANDS,
-                   CL_JIT_SaveLinkRegisterToFrame_ATTRIBUTES)
-#undef CL_JIT_SaveLinkRegisterToFrame_ATTRIBUTES
-#undef CL_JIT_SaveLinkRegisterToFrame_OPERANDS
-
-#define CL_JIT_RestoreLinkRegisterFromFrame_OPERANDS(fixed, variadic,        \
-                                                     snapshot_values)
-#define CL_JIT_RestoreLinkRegisterFromFrame_ATTRIBUTES(attribute)
-CL_JIT_INSTRUCTION(RestoreLinkRegisterFromFrame,
-                   CL_JIT_IR_LEVELS(MachineSSAMachine),
-                   CL_JIT_RESULT(None, None, NoDef),
-                   CL_JIT_EFFECT_BOUNDS(MachineState, MachineState),
-                   CL_JIT_RestoreLinkRegisterFromFrame_OPERANDS,
-                   CL_JIT_RestoreLinkRegisterFromFrame_ATTRIBUTES)
-#undef CL_JIT_RestoreLinkRegisterFromFrame_ATTRIBUTES
-#undef CL_JIT_RestoreLinkRegisterFromFrame_OPERANDS
-
 #define CL_JIT_NativeCall_OPERANDS(fixed, variadic, program_values)           \
     variadic(arguments, ProgramValue, TaggedValue)
 #define CL_JIT_NativeCall_ATTRIBUTES(attribute)                               \
@@ -598,9 +575,7 @@ CL_JIT_INSTRUCTION(BareReturn, CL_JIT_IR_LEVELS(CoreMachineSSAMachine),
 
 #define CL_JIT_Return_OPERANDS(fixed, variadic, snapshot_values)              \
     fixed(return_value, ProgramValue, TaggedValue)                            \
-    fixed(previous_frame_pointer, ProgramValue, Pointer)                      \
-    fixed(return_code_object, ProgramValue, TaggedValue)                      \
-    fixed(return_pc, ProgramValue, Pointer)
+    fixed(previous_frame_pointer, ProgramValue, Pointer)
 #define CL_JIT_Return_ATTRIBUTES(attribute)
 CL_JIT_INSTRUCTION(Return, CL_JIT_IR_LEVELS(CoreMachineSSAMachine),
                    CL_JIT_RESULT(None, None, NoDef),

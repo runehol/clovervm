@@ -86,7 +86,7 @@ namespace cl::jit
         }
     }  // namespace
 
-    extern "C" const InterpreterResumeState *
+    extern "C" Value
     cl_execute_transition_program(ThreadState *thread,
                                   const TransitionInstruction *program,
                                   Value *frame_pointer)
@@ -142,21 +142,25 @@ namespace cl::jit
                     {
                         CodeObject *code_object =
                             instruction->interpreter_code_object();
-                        // Snapshots cover logical slots, while the root scan
-                        // also covers below-FP padding and continuation slots.
+                        // The assignment program has consumed all overlapping
+                        // spills.
                         std::fill(
-                            frame_pointer -
-                                code_object->get_interpreter_below_fp_slots(),
-                            frame_pointer - code_object->n_locals -
+                            code_object->interpreter_frame_low(frame_pointer),
+                            frame_pointer - FrameBelowFpSlots -
+                                code_object->n_locals -
                                 code_object->n_temporaries,
                             Value::not_present());
-                        context.interpreter_resume_state_ = {
-                            value_from_word(scratch[0]),
-                            code_object->interpreted_pc_for_offset(
-                                instruction->resume_pc_offset()),
-                            code_object,
-                        };
-                        return &context.interpreter_resume_state_;
+                        frame_pointer[FrameHeaderSavedOperandOffset] =
+                            Value::not_present();
+                        frame_pointer[FrameHeaderContinuationOffset] =
+                            Value::not_present();
+                        frame_pointer[FrameHeaderCodeObjectOffset] =
+                            Value::from_oop(code_object);
+                        frame_pointer[FrameHeaderSavedPcOffset] =
+                            encode_frame_payload_ptr(
+                                code_object->interpreted_pc_for_offset(
+                                    instruction->resume_pc_offset()));
+                        return value_from_word(scratch[0]);
                     }
                 default:
                     fatal("unsupported transition instruction");

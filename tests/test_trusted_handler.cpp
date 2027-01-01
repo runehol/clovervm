@@ -1,6 +1,7 @@
 #include "memory/root.h"
 #include "object_model/class_object.h"
 #include "object_model/function.h"
+#include "runtime/native_stack.h"
 #include "runtime/trusted_handler.h"
 #include "runtime/virtual_machine.h"
 #include "test_helpers.h"
@@ -196,8 +197,12 @@ namespace
 {
     Value check_published_caller(ThreadState *thread, Value)
     {
-        const auto &frame = thread->published_frame();
-        Value code = frame.active_code_object_or_not_present;
+        Value code = Value::not_present();
+        NativeStackWalk::from_native_safepoint().visit_interpreted_frames(
+            [&](Value *fp, const Value *, const Value *) {
+                if(code.is_not_present())
+                    code = fp[FrameHeaderCodeObjectOffset];
+            });
         if(!has_native_layout<CodeObject>(code))
         {
             ADD_FAILURE() << "Missing caller frame";
@@ -206,7 +211,6 @@ namespace
         EXPECT_STREQ(
             L"exercise",
             string_as_wchar_t(code.get_ptr<CodeObject>()->name.value()));
-        EXPECT_EQ(nullptr, frame.resume_pc);
         return Value::True();
     }
 

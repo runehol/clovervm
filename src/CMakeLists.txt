@@ -32,7 +32,23 @@ configure_file(
     "${CMAKE_CURRENT_BINARY_DIR}/build_config.h"
     @ONLY)
 
+add_library(interpreter_layout OBJECT runtime/interpreter_offsets.cpp)
+set_target_properties(interpreter_layout PROPERTIES INTERPROCEDURAL_OPTIMIZATION OFF)
+target_include_directories(interpreter_layout PRIVATE
+    "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}" "${PROJECT_SOURCE_DIR}/include")
+target_link_libraries(interpreter_layout PRIVATE project_options project_warnings
+    absl::function_ref absl::inlined_vector absl::flat_hash_map)
+set(offset_header "${CMAKE_CURRENT_BINARY_DIR}/interpreter_offsets.h")
+add_custom_command(OUTPUT "${offset_header}"
+    COMMAND "${CMAKE_COMMAND}" "-DOBJECT=$<TARGET_OBJECTS:interpreter_layout>"
+            "-DOUTPUT=${offset_header}" -P "${PROJECT_SOURCE_DIR}/cmake/InterpreterOffsets.cmake"
+    DEPENDS interpreter_layout $<TARGET_OBJECTS:interpreter_layout>
+            "${PROJECT_SOURCE_DIR}/cmake/InterpreterOffsets.cmake"
+    VERBATIM)
+add_custom_target(interpreter_offsets DEPENDS "${offset_header}")
+
 add_library(libclovervm_objects OBJECT
+    "${offset_header}"
     gc/graph_marker.h
     gc/remembered_set.cpp
     gc/remembered_set.h
@@ -184,8 +200,6 @@ add_library(libclovervm_objects OBJECT
     jit/aarch64_backend.h
     jit/aarch64_jit_entry.cpp
     jit/aarch64_jit_entry.h
-    jit/aarch64_link_register_preservation.cpp
-    jit/aarch64_link_register_preservation.h
     jit/aarch64_jit_registers.h
     jit/aarch64_transition.cpp
     jit/aarch64_transition.h
@@ -331,6 +345,7 @@ add_library(libclovervm_objects OBJECT
     jit/use_lists.h
     runtime/interpreter.cpp
     runtime/interpreter.h
+    runtime/native_stack.h
     builtin_types/bool.cpp
     builtin_types/bool.h
     bootstrap/builtins.cpp
@@ -459,7 +474,17 @@ if(CLOVERVM_VERIFY_REMEMBERED_SETS)
         gc/remembered_set_verifier.h)
 endif()
 
-if(APPLE AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(arm64|aarch64|ARM64)$")
+if(CL_ARCH)
+    target_sources(libclovervm_objects PRIVATE runtime/${CL_ARCH}_interpreter.S)
+    set_property(SOURCE bytecode/code_object_builder.cpp APPEND PROPERTY
+        COMPILE_DEFINITIONS CL_HAS_INTERPRETER_STUBS)
+endif()
+
+if(CL_AARCH64)
+    target_sources(libclovervm_objects PRIVATE runtime/aarch64_strip_return_pc.S)
+endif()
+
+if(APPLE AND CL_AARCH64)
     target_sources(libclovervm_objects PRIVATE
         jit/map_jit_code_memory.cpp
         jit/map_jit_code_memory.h)
@@ -476,7 +501,7 @@ if(APPLE AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(arm64|aarch64|ARM64)$")
     endif()
 endif()
 
-if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(arm64|aarch64|ARM64)$")
+if(CL_AARCH64)
     target_sources(libclovervm_objects PRIVATE jit/aarch64_jit_entry.S)
 endif()
 

@@ -13,6 +13,13 @@
 
 namespace cl
 {
+#ifdef CL_HAS_INTERPRETER_STUBS
+    extern "C" PRESERVE_NONE Value cl_interpreter_enter(Value, Value *,
+                                                        const uint8_t *, void *,
+                                                        CodeObject *,
+                                                        ThreadState *);
+#endif
+
     JumpTarget::~JumpTarget()
     {
         if(std::uncaught_exceptions() > 0 ||
@@ -227,7 +234,7 @@ namespace cl
     RegisterIndex CodeObjectBuilder::TemporaryReg::append()
     {
         assert(builder != nullptr);
-        assert(builder->temporary_reg == first_reg + int32_t(n_regs));
+        assert(builder->temporary_reg == first_reg - int32_t(n_regs));
         RegisterIndex reg = builder->reserve_registers(1);
         ++n_regs;
         return reg;
@@ -239,7 +246,7 @@ namespace cl
         {
             return;
         }
-        assert(builder->temporary_reg == first_reg + int32_t(n_regs));
+        assert(builder->temporary_reg == first_reg - int32_t(n_regs));
         builder->temporary_reg = first_reg;
     }
 
@@ -275,22 +282,19 @@ namespace cl
     RegisterIndex CodeObjectBuilder::first_temporary_reg() const
     {
         assert(code_obj != nullptr);
-        if(code_obj->local_scope == nullptr)
-        {
-            return FrameHeaderSize;
-        }
-        return get_local_scope_ptr()->size();
+        return local_register(code_obj->local_scope == nullptr
+                                  ? 0
+                                  : get_local_scope_ptr()->size() -
+                                        n_parameters());
     }
 
-    void CodeObjectBuilder::assert_call_args_in_bounds(
-        RegisterIndex first_arg_reg, uint32_t n_call_arg_regs) const
+    void
+    CodeObjectBuilder::assert_temporary_range(RegisterIndex first_arg_reg,
+                                              uint32_t n_call_arg_regs) const
     {
-        // Callees copy arguments into their own frames. The source span
-        // can sit anywhere within the caller's allocated registers.
-        assert(first_arg_reg >= 0);
-        // Parameter-only callers may never reserve a temporary.
-        assert(int64_t(first_arg_reg) + n_call_arg_regs <=
-               std::max(first_temporary_reg(), temporary_reg));
+        assert(n_call_arg_regs == 0 ||
+               (first_arg_reg <= first_temporary_reg() &&
+                int64_t(first_arg_reg) - n_call_arg_regs >= temporary_reg));
     }
 
     void CodeObjectBuilder::assert_keyword_args(
@@ -300,20 +304,16 @@ namespace cl
         if(n_kw_args == 0)
             return;
 
-        assert_call_args_in_bounds(first_kw_value_reg, n_kw_args);
+        assert_temporary_range(first_kw_value_reg, n_kw_args);
         assert(n_arg_regs == 0 ||
-               int64_t(first_kw_value_reg) + n_kw_args <= first_arg_reg ||
-               int64_t(first_arg_reg) + n_arg_regs <= first_kw_value_reg);
+               int64_t(first_kw_value_reg) - n_kw_args >= first_arg_reg ||
+               int64_t(first_arg_reg) - n_arg_regs >= first_kw_value_reg);
     }
 
-    void CodeObjectBuilder::reserve_parameter_slots_and_frame_header()
+    void CodeObjectBuilder::reserve_parameter_slots()
     {
         Scope *local_scope = get_local_scope_ptr();
         local_scope->reserve_empty_slots(thread, n_parameters());
-        uint32_t n_parameter_padding =
-            get_padded_n_parameters() - n_parameters();
-        local_scope->reserve_empty_slots(thread, n_parameter_padding);
-        local_scope->reserve_empty_slots(thread, FrameHeaderSize);
     }
 
     void
@@ -322,7 +322,7 @@ namespace cl
         n_parameters() = n_parameters_;
         n_positional_parameters() = n_parameters_;
         function_signature().n_pos_or_kw_parameters = n_parameters_;
-        reserve_parameter_slots_and_frame_header();
+        reserve_parameter_slots();
     }
 
     Expected<uint32_t> CodeObjectBuilder::emit_ldar(uint32_t source_offset,
@@ -657,6 +657,7 @@ namespace cl
     Expected<uint32_t> CodeObjectBuilder::emit_create_tuple(
         uint32_t source_offset, RegisterIndex first_reg, uint32_t n_items)
     {
+        assert_temporary_range(first_reg, n_items);
         return emit_instruction(source_offset, Bytecode::CreateTuple,
                                 {first_reg, n_items});
     }
@@ -664,6 +665,7 @@ namespace cl
     Expected<uint32_t> CodeObjectBuilder::emit_create_list(
         uint32_t source_offset, RegisterIndex first_reg, uint32_t n_items)
     {
+        assert_temporary_range(first_reg, n_items);
         return emit_instruction(source_offset, Bytecode::CreateList,
                                 {first_reg, n_items});
     }
@@ -706,6 +708,7 @@ namespace cl
         uint32_t source_offset, RegisterIndex source_reg,
         RegisterIndex index_reg, RegisterIndex entry_reg)
     {
+        assert_temporary_range(entry_reg, 3);
         return emit_instruction(source_offset, Bytecode::DictNextEntry,
                                 {source_reg, index_reg, entry_reg});
     }
@@ -754,6 +757,7 @@ namespace cl
     Expected<uint32_t> CodeObjectBuilder::emit_create_dict(
         uint32_t source_offset, RegisterIndex first_reg, uint32_t n_entries)
     {
+        assert_temporary_range(first_reg, 2 * n_entries);
         return emit_instruction(source_offset, Bytecode::CreateDict,
                                 {first_reg, n_entries});
     }
@@ -773,22 +777,13 @@ namespace cl
                                 {start_reg, stop_reg});
     }
 
-    Expected<uint32_t>
-    CodeObjectBuilder::emit_create_class(uint32_t source_offset,
-                                         uint32_t body_constant_idx,
-                                         RegisterIndex first_arg_reg)
-    {
-        assert_call_args_in_bounds(first_arg_reg, ClassBodyParameterCount);
-        return emit_instruction(source_offset, Bytecode::CreateClass,
-                                {body_constant_idx, first_arg_reg});
-    }
-
     Expected<uint32_t> CodeObjectBuilder::emit_load_method(
         uint32_t source_offset, RegisterIndex base_reg, uint32_t name_idx,
         RegisterIndex pair_reg)
     {
         uint32_t cache_idx = CL_TRY(
             allocate_cache(code_obj->inline_caches.attribute_read_caches));
+        assert_temporary_range(pair_reg, 2);
         return emit_instruction(source_offset, Bytecode::LoadMethod,
                                 {base_reg, name_idx, cache_idx, pair_reg});
     }
@@ -845,7 +840,7 @@ namespace cl
                     thread, L"OverflowError",
                     L"special method calls support at most 3 arguments");
         }
-        assert_call_args_in_bounds(first_arg_reg, argc + 1);
+        assert_temporary_range(first_arg_reg, argc + 1);
         uint32_t cache_idx =
             CL_TRY(allocate_cache(code_obj->inline_caches.operator_caches));
         return emit_instruction(source_offset, opcode,
@@ -1003,6 +998,9 @@ namespace cl
     {
         assert(op == Bytecode::ForPrepRange1 || op == Bytecode::ForPrepRange2 ||
                op == Bytecode::ForPrepRange3);
+        assert_temporary_range(range_regs, op == Bytecode::ForPrepRange1   ? 2
+                                           : op == Bytecode::ForPrepRange2 ? 3
+                                                                           : 4);
         return emit_branch(source_offset, op, target, range_regs);
     }
 
@@ -1013,6 +1011,8 @@ namespace cl
     {
         assert(op == Bytecode::ForIterRange1 ||
                op == Bytecode::ForIterRangeStep);
+        assert_temporary_range(range_regs,
+                               op == Bytecode::ForIterRange1 ? 2 : 3);
         return emit_branch(source_offset, op, target, range_regs);
     }
 
@@ -1176,13 +1176,16 @@ namespace cl
         return emit_operator(source_offset, Bytecode::ToBoolNot);
     }
 
-    Expected<uint32_t> CodeObjectBuilder::emit_call_code_object(
-        uint32_t source_offset, uint32_t code_object_idx,
+    Expected<uint32_t> CodeObjectBuilder::emit_call_prepared(
+        uint32_t source_offset, uint32_t function_idx,
         RegisterIndex first_arg_reg, uint32_t argc)
     {
-        assert_call_args_in_bounds(first_arg_reg, std::max<uint32_t>(argc, 1));
-        return emit_instruction(source_offset, Bytecode::CallCodeObject,
-                                {code_object_idx, first_arg_reg, argc});
+        assert_temporary_range(first_arg_reg, argc);
+        assert(native_cast<Function>(
+                   code_obj->constant_table[function_idx].value())
+                   ->call_signature.function.n_parameters == argc);
+        return emit_instruction(source_offset, Bytecode::CallPrepared,
+                                {function_idx, first_arg_reg, argc});
     }
 
     Expected<uint32_t>
@@ -1238,7 +1241,6 @@ namespace cl
                                           RegisterIndex callable_reg,
                                           RegisterIndex containers_reg)
     {
-        assert_call_args_in_bounds(callable_reg, 1);
         return emit_expanded_call(Bytecode::CallExpanded, source_offset,
                                   callable_reg, containers_reg);
     }
@@ -1248,7 +1250,7 @@ namespace cl
                                                  RegisterIndex pair_reg,
                                                  RegisterIndex containers_reg)
     {
-        assert_call_args_in_bounds(pair_reg, 2);
+        assert_temporary_range(pair_reg, 2);
         assert(pair_reg + 1 < containers_reg || containers_reg + 1 < pair_reg);
         return emit_expanded_call(Bytecode::CallMethodExpanded, source_offset,
                                   pair_reg, containers_reg);
@@ -1258,7 +1260,7 @@ namespace cl
         Bytecode opcode, uint32_t source_offset, RegisterIndex target_reg,
         RegisterIndex containers_reg)
     {
-        assert_call_args_in_bounds(containers_reg, 2);
+        assert_temporary_range(containers_reg, 2);
         uint32_t cache_idx = CL_TRY(
             allocate_cache(code_obj->inline_caches.expanded_call_caches));
         return emit_instruction(source_offset, opcode,
@@ -1269,7 +1271,7 @@ namespace cl
         uint32_t source_offset, RegisterIndex callable_reg,
         RegisterIndex first_arg_reg, uint32_t argc)
     {
-        assert_call_args_in_bounds(first_arg_reg, std::max<uint32_t>(argc, 1));
+        assert_temporary_range(first_arg_reg, argc);
         uint32_t cache_idx = CL_TRY(
             allocate_cache(code_obj->inline_caches.function_call_caches));
         return emit_instruction(source_offset, Bytecode::CallPositional,
@@ -1282,8 +1284,7 @@ namespace cl
         RegisterIndex first_kw_value_reg, uint32_t n_kw_args,
         uint32_t keyword_names_idx)
     {
-        assert_call_args_in_bounds(first_arg_reg,
-                                   std::max<uint32_t>(n_pos_args, 1));
+        assert_temporary_range(first_arg_reg, n_pos_args);
         assert_keyword_args(first_arg_reg, n_pos_args, first_kw_value_reg,
                             n_kw_args);
         uint32_t cache_idx =
@@ -1297,7 +1298,7 @@ namespace cl
     Expected<uint32_t> CodeObjectBuilder::emit_call_method_positional(
         uint32_t source_offset, RegisterIndex pair_reg, uint32_t n_pos_args)
     {
-        assert_call_args_in_bounds(pair_reg + 1, n_pos_args + 1);
+        assert_temporary_range(pair_reg, n_pos_args + 2);
         uint32_t cache_idx = CL_TRY(
             allocate_cache(code_obj->inline_caches.function_call_caches));
         return emit_instruction(source_offset, Bytecode::CallMethodPositional,
@@ -1310,7 +1311,7 @@ namespace cl
         uint32_t keyword_names_idx)
     {
         assert(n_pos_args <= UINT32_MAX - 2);
-        assert_call_args_in_bounds(pair_reg, n_pos_args + 2);
+        assert_temporary_range(pair_reg, n_pos_args + 2);
         assert_keyword_args(pair_reg, n_pos_args + 2, first_kw_value_reg,
                             n_kw_args);
         uint32_t cache_idx =
@@ -1379,22 +1380,16 @@ namespace cl
     Expected<CodeObject *> CodeObjectBuilder::finalize()
     {
         assert_not_finalized();
-        int32_t local_scope_size = FrameHeaderSize;
-        if(code_obj->local_scope != nullptr)
-        {
-            local_scope_size = get_local_scope_ptr()->size();
-            uint32_t named_local_and_header_slots =
-                local_scope_size - get_padded_n_parameters();
-            assert(named_local_and_header_slots >= FrameHeaderSize);
-            code_obj->n_locals = named_local_and_header_slots - FrameHeaderSize;
-        }
+        code_obj->n_locals =
+            code_obj->local_scope == nullptr
+                ? 0
+                : get_local_scope_ptr()->size() - n_parameters();
         assert(code_obj->n_freevars <= code_obj->n_locals);
         sync_temporary_reg_base();
-        assert(temporary_reg == local_scope_size);
-        assert(max_temporary_reg >= local_scope_size);
-        code_obj->n_temporaries = max_temporary_reg - local_scope_size;
-        uint32_t n_slots = code_obj->get_padded_n_ordinary_below_frame_slots() +
-                           (has_continuation_slots ? 2 : 0);
+        assert(temporary_reg == first_temporary_reg());
+        assert(lowest_temporary_reg <= temporary_reg);
+        code_obj->n_temporaries = temporary_reg - lowest_temporary_reg;
+        uint32_t n_slots = code_obj->get_padded_n_ordinary_below_frame_slots();
         if(n_slots > UINT16_MAX)
         {
             return Expected<CodeObject *>::raise_exception(
@@ -1402,14 +1397,29 @@ namespace cl
         }
         assert((n_slots & 1) == 0);
         assert(Bytecode(code_obj->code[0]) == Bytecode::Enter);
+        uint32_t parameter_slots = code_obj->get_padded_n_parameters();
+        code_obj->function_signature.argument_bytes =
+            parameter_slots * sizeof(Value);
         code_obj->interpreter_above_fp_slots =
-            code_obj->get_padded_n_parameters() + FrameHeaderSize;
-        code_obj->interpreter_below_fp_slots = uint16_t(n_slots);
+            parameter_slots + FrameAboveFpSlots;
+        code_obj->interpreter_below_fp_slots = n_slots + FrameBelowFpSlots;
         write_operand(code_obj->code.data(),
                       bytecode_info(Bytecode::Enter).format_info().operand(0),
                       n_slots);
+#ifdef CL_HAS_INTERPRETER_STUBS
+        code_obj->interpreter_call_entry = cl_interpreter_enter;
+#endif
         finalized = true;
         return Expected<CodeObject *>::ok(code_obj);
+    }
+
+    Expected<TValue<Function>> CodeObjectBuilder::finalize_function()
+    {
+        TValue<CodeObject> code =
+            TValue<CodeObject>::from_oop(CL_TRY(finalize()));
+        return Expected<TValue<Function>>::ok(
+            thread->make_object_value<Function>(
+                code, Optional<TValue<String>>::none()));
     }
 
     Expected<TValue<Function>> CodeObjectBuilder::finalize_immortal_function(
@@ -1440,21 +1450,6 @@ namespace cl
         return Expected<uint32_t>::ok(idx);
     }
 
-    void CodeObjectBuilder::record_continuation_slots(Bytecode opcode)
-    {
-        switch(bytecode_info(opcode).compound_role)
-        {
-            case BytecodeCompoundRole::BinaryOperatorContinuation:
-            case BytecodeCompoundRole::TernaryOperatorContinuation:
-            case BytecodeCompoundRole::TruthinessContinuation:
-            case BytecodeCompoundRole::ConditionalTruthinessContinuation:
-                has_continuation_slots = true;
-                break;
-            default:
-                break;
-        }
-    }
-
     Expected<uint32_t>
     CodeObjectBuilder::emit_instruction(uint32_t source_offset, Bytecode opcode,
                                         std::initializer_list<int64_t> operands)
@@ -1473,8 +1468,10 @@ namespace cl
             BytecodeOperandKind kind = info.format_info().operand(index).kind;
             if(kind == BytecodeOperandKind::Register)
             {
-                assert(value >= 0 && std::in_range<RegisterIndex>(value));
-                value = frame_offset_for_register(RegisterIndex(value));
+                assert(std::in_range<RegisterIndex>(value) &&
+                       (value <= local_register(0) ||
+                        (value >= parameter_register(0) &&
+                         value < parameter_register(n_parameters()))));
             }
             while(!info.format_info(width).operand(index).fits(value))
             {
@@ -1501,7 +1498,6 @@ namespace cl
         {
             Bytecode tail = continuation_opcode(opcode);
             write_bytecode_header(pc + layout.continuation_offset, tail, width);
-            record_continuation_slots(tail);
         }
         for(size_t i = 0; i < layout.operand_count; ++i)
             write_operand(pc, layout.operand(i), values[i]);
@@ -1513,7 +1509,7 @@ namespace cl
                                               Bytecode op, RegisterIndex reg)
     {
         assert(op == Bytecode::Ldar || op == Bytecode::Star);
-        int32_t index = -frame_offset_for_register(reg) - 1;
+        int32_t index = local_register(0) - reg;
         if(index >= 0 && index < n_fastpath_ldar_star)
         {
             Bytecode first =
@@ -1554,19 +1550,19 @@ namespace cl
     void CodeObjectBuilder::sync_temporary_reg_base()
     {
         RegisterIndex base = first_temporary_reg();
-        if(temporary_reg < base)
+        if(temporary_reg > base)
         {
             temporary_reg = base;
         }
-        max_temporary_reg = std::max(max_temporary_reg, temporary_reg);
+        lowest_temporary_reg = std::min(lowest_temporary_reg, temporary_reg);
     }
 
     RegisterIndex CodeObjectBuilder::reserve_registers(uint32_t n_regs)
     {
         assert_not_finalized();
         RegisterIndex first = temporary_reg;
-        temporary_reg += int32_t(n_regs);
-        max_temporary_reg = std::max(max_temporary_reg, temporary_reg);
+        temporary_reg -= int32_t(n_regs);
+        lowest_temporary_reg = std::min(lowest_temporary_reg, temporary_reg);
         return first;
     }
 }  // namespace cl

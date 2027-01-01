@@ -27,14 +27,14 @@ namespace cl::jit::differential
                 switch(location.kind())
                 {
                     case StackLocationKind::IncomingParameter:
-                        if(slot < FrameHeaderSize)
+                        if(slot < FrameAboveFpSlots)
                             throw FormatError(
                                 "incoming parameter below frame header");
                         incoming =
-                            std::max(incoming, slot - FrameHeaderSize + 1);
+                            std::max(incoming, slot - FrameAboveFpSlots + 1);
                         break;
                     case StackLocationKind::FrameHeader:
-                        if(slot < 0 || slot >= FrameHeaderSize)
+                        if(slot < 0 || slot >= FrameAboveFpSlots)
                             throw FormatError("invalid frame header offset");
                         break;
                     case StackLocationKind::SpillSlot:

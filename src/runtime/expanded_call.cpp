@@ -80,7 +80,7 @@ namespace cl
         for(Dict::EntryView entry: *keywords.extract())
         {
             auto key = TValue<String>::from_value_unchecked(entry.key);
-            uint32_t destination = ExpandedCallBindingPlan::UnmatchedKeyword;
+            int32_t destination = UnmatchedKeyword;
             for(size_t idx = 0; idx < remap.size(); ++idx)
             {
                 TValue<String> name =
@@ -92,7 +92,7 @@ namespace cl
                 }
             }
 
-            if(destination == ExpandedCallBindingPlan::UnmatchedKeyword)
+            if(destination < 0)
             {
                 if(!signature.has_kwargs())
                 {
@@ -102,7 +102,7 @@ namespace cl
             }
             else
             {
-                assert(destination < signature.n_parameters);
+                assert(uint32_t(destination) < signature.n_parameters);
                 if(filled[destination])
                 {
                     return Expected<ExpandedCallBindingPlan>::raise_exception(
@@ -149,7 +149,7 @@ namespace cl
     void apply_expanded_call_binding_plan(
         ThreadState *thread, TValue<Function> function,
         ExpandedCallPositionalArguments positional, TValue<Dict> keywords,
-        const ExpandedCallBindingPlan &plan, Value *destination_fp)
+        const ExpandedCallBindingPlan &plan, Value *destination)
     {
         assert(keywords.extract()->get_shape() ==
                thread->get_exact_dict_string_key_shape());
@@ -197,8 +197,7 @@ namespace cl
             for(Dict::EntryView entry: *keywords.extract())
             {
                 assert(keyword_idx < plan.keyword_destinations.size());
-                if(plan.keyword_destinations[keyword_idx++] ==
-                   ExpandedCallBindingPlan::UnmatchedKeyword)
+                if(plan.keyword_destinations[keyword_idx++] < 0)
                 {
                     collector.value().value().extract()->string_keyed_insert(
                         thread, TValue<String>::from_value_unchecked(entry.key),
@@ -209,27 +208,24 @@ namespace cl
         }
 
         // Finish allocating collectors before populating the outgoing window.
-        CodeObject *code = function.extract()->code_object.extract();
         for(uint32_t idx = 0; idx < positional_fills; ++idx)
         {
-            destination_fp[code->frame_offset_for_register(idx)] =
-                positional.item_unchecked(idx);
+            destination[idx] = positional.item_unchecked(idx);
         }
         size_t keyword_idx = 0;
         for(Dict::EntryView entry: *keywords.extract())
         {
             assert(keyword_idx < plan.keyword_destinations.size());
-            uint32_t destination = plan.keyword_destinations[keyword_idx++];
-            if(destination != ExpandedCallBindingPlan::UnmatchedKeyword)
+            int32_t slot = plan.keyword_destinations[keyword_idx++];
+            if(slot >= 0)
             {
-                destination_fp[code->frame_offset_for_register(destination)] =
-                    entry.value;
+                destination[slot] = entry.value;
             }
         }
         assert(keyword_idx == plan.keyword_destinations.size());
         for(uint32_t slot: plan.default_slots)
         {
-            destination_fp[code->frame_offset_for_register(slot)] =
+            destination[slot] =
                 function.extract()
                     ->default_parameters.value()
                     .value()
@@ -238,14 +234,12 @@ namespace cl
         }
         if(signature.has_varargs())
         {
-            destination_fp[code->frame_offset_for_register(
-                signature.n_positional_parameters)] =
+            destination[signature.n_positional_parameters] =
                 varargs.value().value().raw_value();
         }
         if(signature.has_kwargs())
         {
-            destination_fp[code->frame_offset_for_register(
-                signature.n_parameters - 1)] =
+            destination[signature.n_parameters - 1] =
                 collector.value().value().raw_value();
         }
     }

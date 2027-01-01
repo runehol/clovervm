@@ -221,7 +221,7 @@ namespace cl
         uint32_t receiver_error_idx =
             CL_TRY(code.add_native_function_target(receiver_error));
         JumpTarget receiver_ok(&code);
-        CL_TRY(code.emit_ldar(0, 0));
+        CL_TRY(code.emit_ldar(0, parameter_register(0)));
         CL_TRY(code.emit_is_instance_of_known_class(0, object_class));
         CL_TRY(code.emit_jump_if_true(0, receiver_ok));
         CL_TRY(code.emit_call_intrinsic(0, Bytecode::CallIntrinsic0,
@@ -232,8 +232,8 @@ namespace cl
             // Special lookup ignores instance shadows. Call just the receiver's
             // __eq__; the outer inequality walk owns reflected continuation.
             CodeObjectBuilder::TemporaryReg args(code, 2);
-            CL_TRY(code.emit_mov(0, args[0], 0));
-            CL_TRY(code.emit_mov(0, args[1], 1));
+            CL_TRY(code.emit_mov(0, args[0], parameter_register(0)));
+            CL_TRY(code.emit_mov(0, args[1], parameter_register(1)));
             CL_TRY(code.emit_call_special_method(0, args[0], eq_name, 1,
                                                  type_error, missing_eq));
         }

@@ -77,10 +77,9 @@ at entry zero. Eligible Core results use `Scratch[entry_index]`. Because
 has an explicit destination and may write any scratch slot selected by the
 planner. Other resultless instructions use no scratch.
 
-`TransitionExecutionContext` owns the fixed register image, a reusable
-`std::vector<uint64_t>` transition scratch buffer, and the final interpreter
-resume state. A thread embeds one context for production execution, while tests
-and other consumers may construct a context independently.
+`TransitionExecutionContext` owns the fixed register image and a reusable
+`std::vector<uint64_t>` transition scratch buffer. Each thread embeds one
+context. Tests can also construct a context independently.
 `BeginTransition.scratch_slot_count` records the actual capacity required by
 the lowered program. The context grows the buffer to at least that many elements
 and does not clear it: verification ensures that every scratch source was
@@ -103,15 +102,8 @@ safepoint.
 Initial execution is a direct switch interpreter:
 
 ```cpp
-struct InterpreterResumeState
-{
-    Value accumulator;
-    const uint8_t *pc;
-    CodeObject *code_object;
-};
-
-extern "C" const InterpreterResumeState *cl_execute_transition_program(
-    TransitionExecutionContext *context,
+extern "C" Value cl_execute_transition_program(
+    ThreadState *thread,
     const TransitionInstruction *program,
     Value *frame_pointer);
 ```
@@ -119,12 +111,11 @@ extern "C" const InterpreterResumeState *cl_execute_transition_program(
 `Transfer` copies one raw 64-bit word so tagged and unboxed representations use
 the same path. Register-file locations are read-only; stack locations are
 relative to the supplied frame pointer; scratch locations address the context.
-`ResumeInterpreter` reads the tagged accumulator from the fixed `Scratch[0]`
-handoff slot, resolves its bytecode offset through the program-provided
-`CodeObject *`, and publishes all three values in the context-owned resume
-state. Execution returns a stable pointer to that state for the target thunk.
-The active
-`ThreadState *` is fixed machine context held in the target's JIT thread
+`ResumeInterpreter` resolves the bytecode offset against its embedded
+`CodeObject *` and writes both the PC and tagged code object into the frame
+after the last transfer. The executor returns the tagged accumulator from
+`Scratch[0]`. C++ re-entry reloads the frame just as it does on a compiled return.
+The active `ThreadState *` is fixed machine context held in the target's JIT thread
 register, not transition data. This initial executor does not itself enter the
 bytecode interpreter. Runtime execution begins at the `BeginTransition` header
 and advances until the self-terminating `ResumeInterpreter`; compiler-side
@@ -289,8 +280,8 @@ canonical interpreter state has been published and identifies both the owning
 bytecode `CodeObject` and continuation. The code-object pointer is borrowed: the
 source `CodeObject` owns the published `JitCodeObject`, resides in a non-moving
 pool, and therefore outlives every executable transition program embedded in
-that JIT code. `resume_pc_offset` is relative to `code_object->code.data()`; only the
-interpreter-reentry boundary resolves it to a `const uint8_t *`. The active
+that JIT code. `resume_pc_offset` is relative to `code_object->code.data()`; the
+terminal resolves it to a `const uint8_t *` in the frame. The active
 `ThreadState *` remains fixed target machine state.
 Representing the active code object for an inlined frame is deferred with
 inlining. Future transition consumers may define different terminal handoff
@@ -560,8 +551,8 @@ The representation and standalone execution slices are complete:
 The second slice builds and executes standalone programs:
 
 - build, verify, and format self-delimiting transition sequences;
-- add a reusable thread-owned execution context with a fixed register image,
-  context-owned resume state, and scratch storage sized by `BeginTransition`;
+- add a reusable thread-owned execution context with a fixed register image
+  and scratch storage sized by `BeginTransition`;
 - interpret the three transition-only kinds without safepointing.
 
 The publication and AArch64 runtime slice is complete:

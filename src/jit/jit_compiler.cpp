@@ -24,6 +24,13 @@ namespace cl::jit
             return Result<JitCodeObject *, JitCompilationError>::error(
                 RegisterAllocationError::UnsupportedEntryArity);
         }
+        // A side exit must be able to address every ordinary interpreter slot.
+        if(code_object.n_locals + code_object.n_temporaries >
+           uint32_t(-INT16_MIN - FrameBelowFpSlots))
+        {
+            return Result<JitCodeObject *, JitCompilationError>::error(
+                RegisterAllocationError::UnsupportedRecoveryFrame);
+        }
         if(options.observer != nullptr)
         {
             options.observer->on_bytecode(code_object);

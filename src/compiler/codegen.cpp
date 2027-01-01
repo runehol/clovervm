@@ -8,6 +8,7 @@
 #include "compiler/scope.h"
 #include "compiler/tokenizer.h"
 #include "object_model/attr.h"
+#include "object_model/function.h"
 #include "object_model/typed_value.h"
 #include "runtime/runtime_helpers.h"
 #include <algorithm>
@@ -91,13 +92,13 @@ namespace cl
         for(uint32_t index: analysis.named_bindings_in_slot_order)
         {
             const BindingInfo &binding = analysis.bindings[index];
-            assert(int32_t(scope.size()) <= binding.local_slot_idx);
+            assert(scope.size() <= binding.local_slot_idx);
             scope.reserve_empty_slots(thread, uint32_t(binding.local_slot_idx) -
                                                   scope.size());
             [[maybe_unused]] RegisterIndex slot =
                 scope.register_slot_index_for_write(
                     thread, TValue<String>::from_value_assumed(binding.name));
-            assert(slot == binding.local_slot_idx);
+            assert(uint32_t(slot) == binding.local_slot_idx);
         }
         assert(scope.size() <= analysis.n_slots);
         scope.reserve_empty_slots(thread, analysis.n_slots - scope.size());
@@ -165,12 +166,12 @@ namespace cl
 
         Expected<CodeObject *> run_module();
         Expected<CodeObject *> run_function_body(int32_t function_idx);
-        Expected<CodeObject *> run_class_body(uint32_t source_offset,
-                                              int32_t body_idx);
+        Expected<TValue<Function>> run_class_body(uint32_t source_offset,
+                                                  int32_t body_idx);
 
     private:
         Expected<CodeObject *> codegen_function(int32_t node_idx);
-        Expected<CodeObject *> codegen_class(int32_t node_idx);
+        Expected<TValue<Function>> codegen_class(int32_t node_idx);
 
         struct LoopTargetSet
         {
@@ -373,19 +374,18 @@ namespace cl
                 case BindingScope::Local:
                     if(access.presence == Presence::Present)
                     {
-                        CL_TRY(code_obj->emit_ldar(source_offset,
-                                                   access.slot_idx));
+                        CL_TRY(code_obj->emit_ldar(source_offset, access.reg));
                     }
                     else
                     {
-                        CL_TRY(code_obj->emit_load_local_checked(
-                            source_offset, access.slot_idx));
+                        CL_TRY(code_obj->emit_load_local_checked(source_offset,
+                                                                 access.reg));
                     }
                     break;
                 case BindingScope::Cell:
                 case BindingScope::Free:
                     CL_TRY(code_obj->emit_load_cell_checked(source_offset,
-                                                            access.slot_idx));
+                                                            access.reg));
                     break;
                 case BindingScope::Global:
                     {
@@ -406,12 +406,12 @@ namespace cl
             switch(access.scope)
             {
                 case BindingScope::Local:
-                    CL_TRY(code_obj->emit_star(source_offset, access.slot_idx));
+                    CL_TRY(code_obj->emit_star(source_offset, access.reg));
                     break;
                 case BindingScope::Cell:
                 case BindingScope::Free:
-                    CL_TRY(code_obj->emit_store_cell(source_offset,
-                                                     access.slot_idx));
+                    CL_TRY(
+                        code_obj->emit_store_cell(source_offset, access.reg));
                     break;
                 case BindingScope::Global:
                     {
@@ -432,13 +432,11 @@ namespace cl
             switch(access.scope)
             {
                 case BindingScope::Local:
-                    CL_TRY(code_obj->emit_del_local(source_offset,
-                                                    access.slot_idx));
+                    CL_TRY(code_obj->emit_del_local(source_offset, access.reg));
                     break;
                 case BindingScope::Cell:
                 case BindingScope::Free:
-                    CL_TRY(code_obj->emit_del_cell(source_offset,
-                                                   access.slot_idx));
+                    CL_TRY(code_obj->emit_del_cell(source_offset, access.reg));
                     break;
                 case BindingScope::Global:
                     {
@@ -546,7 +544,7 @@ namespace cl
                 return std::nullopt;
             }
 
-            return access.slot_idx;
+            return access.reg;
         }
 
         Expected<ScopedRegister> codegen_node_into_a_register(int32_t node_idx)
@@ -570,7 +568,7 @@ namespace cl
             ValueLocation location =
                 CL_TRY(codegen_node_into_value_location(node_idx));
             if(location.is_register() &&
-               !analysis.expression_assigned_locals[location.register_index])
+               !load_access(node_idx).expression_assigned)
             {
                 return Expected<ScopedRegister>::ok(
                     {location.register_index, std::nullopt});
@@ -670,9 +668,9 @@ namespace cl
             return Expected<void>::ok();
         }
 
-        Expected<void> codegen_comparison_fragment(int32_t node_idx,
-                                                   RegisterIndex recv,
-                                                   RegisterIndex prod)
+        Expected<void>
+        codegen_comparison_fragment(int32_t node_idx, RegisterIndex recv,
+                                    std::optional<RegisterIndex> prod)
         {
             AstKind kind = av.kinds[node_idx];
             assert(kind.node_kind ==
@@ -682,9 +680,9 @@ namespace cl
             OpTableEntry entry = get_operator_entry(kind.operator_kind);
 
             CL_TRY(codegen_node(children[0]));
-            if(prod >= 0)
+            if(prod.has_value())
             {
-                CL_TRY(code_obj->emit_star(source_offset, prod));
+                CL_TRY(code_obj->emit_star(source_offset, *prod));
             }
             CL_TRY(code_obj->emit_operator_reg(source_offset, entry.standard,
                                                recv));
@@ -731,7 +729,7 @@ namespace cl
                 assert(source.scope == BindingScope::Cell ||
                        source.scope == BindingScope::Free);
                 CL_TRY(code_obj->emit_mov(source_offset, cells[index],
-                                          source.local_slot_idx));
+                                          source.reg));
             }
             CL_TRY(code_obj->emit_create_tuple(source_offset, cells[0],
                                                free_bindings.size()));
@@ -900,10 +898,10 @@ namespace cl
             AstChildren children = av.children[node_idx];
             uint32_t source_offset = av.source_offsets[node_idx];
             int32_t bases_idx = children[0];
-            CodeObject *class_obj = CL_TRY(codegen_class(node_idx));
+            TValue<Function> body_function = CL_TRY(codegen_class(node_idx));
 
             uint32_t body_constant_idx =
-                CL_TRY(code_obj->allocate_constant(Value::from_oop(class_obj)));
+                CL_TRY(code_obj->allocate_constant(body_function.raw_value()));
             AstChildren bases = av.children[bases_idx];
             uint32_t name_constant_idx =
                 CL_TRY(code_obj->allocate_constant(av.constants[node_idx]));
@@ -947,8 +945,9 @@ namespace cl
             CL_TRY(code_obj->emit_star(source_offset, call_args[0]));
             CL_TRY(code_obj->emit_mov(source_offset, call_args[1],
                                       bases_tuple[0]));
-            CL_TRY(code_obj->emit_create_class(source_offset, body_constant_idx,
-                                               call_args[0]));
+            CL_TRY(code_obj->emit_call_prepared(source_offset,
+                                                body_constant_idx, call_args[0],
+                                                ClassBodyParameterCount));
             return Expected<void>::ok();
         }
 
@@ -2233,13 +2232,11 @@ namespace cl
             switch(access.scope)
             {
                 case BindingScope::Local:
-                    CL_TRY(code_obj->emit_del_local(source_offset,
-                                                    access.slot_idx));
+                    CL_TRY(code_obj->emit_del_local(source_offset, access.reg));
                     break;
                 case BindingScope::Cell:
                 case BindingScope::Free:
-                    CL_TRY(code_obj->emit_del_cell(source_offset,
-                                                   access.slot_idx));
+                    CL_TRY(code_obj->emit_del_cell(source_offset, access.reg));
                     break;
                 case BindingScope::Global:
                     {
@@ -2339,8 +2336,8 @@ namespace cl
             const NameAccessAnalysis &access = store_access(name_idx);
             if(access.scope == BindingScope::Local)
             {
-                CL_TRY(code_obj->emit_drain_active_exception_into(
-                    source_offset, access.slot_idx));
+                CL_TRY(code_obj->emit_drain_active_exception_into(source_offset,
+                                                                  access.reg));
                 return Expected<void>::ok();
             }
 
@@ -2941,7 +2938,9 @@ namespace cl
                 bool last = i == children.size() - 1;
                 // Only the temporaries are destinations. The
                 // initial receiver may be a borrowed local.
-                RegisterIndex prod = last ? -1 : intermediate_regs[(i - 1) % 2];
+                std::optional<RegisterIndex> prod;
+                if(!last)
+                    prod = intermediate_regs[(i - 1) % 2];
 
                 CL_TRY(codegen_comparison_fragment(children[i], recv, prod));
 
@@ -2949,7 +2948,7 @@ namespace cl
                 {
                     CL_TRY(code_obj->emit_conditional_jump(
                         source_offset, skip_target, JumpOn::False, jump_kind));
-                    recv = prod;
+                    recv = *prod;
                 }
             }
             return Expected<void>::ok();
@@ -3085,7 +3084,7 @@ namespace cl
                                access.scope == BindingScope::Local)
                             {
                                 CL_TRY(codegen_node_into_specific_register(
-                                    children[1], access.slot_idx));
+                                    children[1], access.reg));
                                 break;
                             }
 
@@ -3963,7 +3962,7 @@ namespace cl
         return fun_builder.run_function_body(node_idx);
     }
 
-    Expected<CodeObject *> AstCodegen::codegen_class(int32_t node_idx)
+    Expected<TValue<Function>> AstCodegen::codegen_class(int32_t node_idx)
     {
         AstChildren children = av.children[node_idx];
         uint32_t source_offset = av.source_offsets[node_idx];
@@ -3979,6 +3978,9 @@ namespace cl
             materialize_qualname(scope, ast_string_constant(av, node_idx)));
 
         class_obj.n_parameters() = ClassBodyParameterCount;
+        class_obj.n_positional_parameters() = ClassBodyParameterCount;
+        class_obj.function_signature().n_posonly_parameters =
+            ClassBodyParameterCount;
         AstCodegen class_builder(thread, av, &class_obj, scopes, body_idx,
                                  language_mode);
         return class_builder.run_class_body(source_offset, body_idx);
@@ -3997,8 +3999,7 @@ namespace cl
         {
             if(binding.scope == BindingScope::Cell)
             {
-                CL_TRY(code_obj->emit_make_cell(source_offset,
-                                                binding.local_slot_idx));
+                CL_TRY(code_obj->emit_make_cell(source_offset, binding.reg));
             }
         }
         CL_TRY(codegen_node(body_idx));
@@ -4015,12 +4016,12 @@ namespace cl
         return code_obj->finalize();
     }
 
-    Expected<CodeObject *> AstCodegen::run_class_body(uint32_t source_offset,
-                                                      int32_t body_idx)
+    Expected<TValue<Function>>
+    AstCodegen::run_class_body(uint32_t source_offset, int32_t body_idx)
     {
         CL_TRY(codegen_node(body_idx));
         CL_TRY(code_obj->emit_build_class(source_offset));
-        return code_obj->finalize();
+        return code_obj->finalize_function();
     }
 
     Expected<CodeObject *>

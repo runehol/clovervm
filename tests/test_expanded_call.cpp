@@ -9,6 +9,7 @@
 #include "import_system/module_global.h"
 #include "object_model/class_object.h"
 #include "object_model/function.h"
+#include "runtime/call_adaptation.h"
 #include "runtime/exception_object.h"
 #include "runtime/thread_state.h"
 #include "test_helpers.h"
@@ -79,12 +80,32 @@ def f(a, b=2, *args, c, d=4, **rest): pass
 )");
     auto result = build(1);
     ASSERT_FALSE(result.has_exception());
-    EXPECT_EQ((std::vector<uint32_t>{
-                  3, ExpandedCallBindingPlan::UnmatchedKeyword, 1}),
+    EXPECT_EQ((std::vector<int32_t>{3, UnmatchedKeyword, 1}),
               result.value().keyword_destinations);
     EXPECT_EQ((std::vector<uint32_t>{4}), result.value().default_slots);
     EXPECT_EQ(KwargsAction::BuildLeftovers, result.value().kwargs_action);
     EXPECT_EQ(3u, keywords().extract()->size());
+}
+
+TEST_F(ExpandedCallBinding, AppliesPlanToVectorWithoutFrameHeader)
+{
+    load(LR"(
+def f(a, b=2, *, c): pass
+(f, {'c': 3}, (1,))
+)");
+    auto plan = build(1);
+    ASSERT_FALSE(plan.has_exception());
+    Value output[] = {Value::None(), Value::None(), Value::None(),
+                      Value::None(), Value::None()};
+    apply_expanded_call_binding_plan(
+        context.thread(), function(),
+        {TValue<Tuple>::from_value_assumed(input(2))}, keywords(), plan.value(),
+        output);
+    EXPECT_EQ(Value::from_smi(1), output[0]);
+    EXPECT_EQ(Value::from_smi(2), output[1]);
+    EXPECT_EQ(Value::from_smi(3), output[2]);
+    EXPECT_EQ(Value::None(), output[3]);
+    EXPECT_EQ(Value::None(), output[4]);
 }
 
 TEST_F(ExpandedCallBinding, LargeSignaturesTrackDefaultsAndDuplicateKeywords)
@@ -95,7 +116,7 @@ def f(a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q=17, r=18): pass
 )");
     auto result = build(16);
     ASSERT_FALSE(result.has_exception());
-    EXPECT_EQ((std::vector<uint32_t>{17}), result.value().keyword_destinations);
+    EXPECT_EQ((std::vector<int32_t>{17}), result.value().keyword_destinations);
     EXPECT_EQ((std::vector<uint32_t>{16}), result.value().default_slots);
 
     expect_type_error(build(18), L"invalid keyword argument");
@@ -146,9 +167,8 @@ def f(a=1, **rest): pass
 )");
     auto result = build(0);
     ASSERT_FALSE(result.has_exception());
-    EXPECT_EQ(
-        (std::vector<uint32_t>{ExpandedCallBindingPlan::UnmatchedKeyword}),
-        result.value().keyword_destinations);
+    EXPECT_EQ((std::vector<int32_t>{UnmatchedKeyword}),
+              result.value().keyword_destinations);
     EXPECT_EQ((std::vector<uint32_t>{0}), result.value().default_slots);
     EXPECT_EQ(KwargsAction::ReuseTransport, result.value().kwargs_action);
     result = build(1);
@@ -178,7 +198,7 @@ def f(a, **rest): pass
 )");
     auto result = build(0);
     ASSERT_FALSE(result.has_exception());
-    EXPECT_EQ((std::vector<uint32_t>{0}), result.value().keyword_destinations);
+    EXPECT_EQ((std::vector<int32_t>{0}), result.value().keyword_destinations);
     EXPECT_EQ(KwargsAction::BuildLeftovers, result.value().kwargs_action);
 }
 
@@ -190,9 +210,8 @@ def f(a, /, **rest): pass
 )");
     auto result = build(1);
     ASSERT_FALSE(result.has_exception());
-    EXPECT_EQ(
-        (std::vector<uint32_t>{ExpandedCallBindingPlan::UnmatchedKeyword}),
-        result.value().keyword_destinations);
+    EXPECT_EQ((std::vector<int32_t>{UnmatchedKeyword}),
+              result.value().keyword_destinations);
     EXPECT_EQ(KwargsAction::ReuseTransport, result.value().kwargs_action);
 }
 
@@ -213,7 +232,7 @@ def f(a=1, *, b, c=3): pass
 )");
     auto result = build(0);
     ASSERT_FALSE(result.has_exception());
-    EXPECT_EQ((std::vector<uint32_t>{1}), result.value().keyword_destinations);
+    EXPECT_EQ((std::vector<int32_t>{1}), result.value().keyword_destinations);
     EXPECT_EQ((std::vector<uint32_t>{0, 2}), result.value().default_slots);
     EXPECT_EQ(KwargsAction::None, result.value().kwargs_action);
 }
@@ -230,7 +249,7 @@ del d['removed']
               keywords().extract()->get_shape());
     auto result = build(0);
     ASSERT_FALSE(result.has_exception());
-    EXPECT_EQ((std::vector<uint32_t>{1, 0}),
+    EXPECT_EQ((std::vector<int32_t>{1, 0}),
               result.value().keyword_destinations);
 }
 
@@ -247,7 +266,7 @@ def f(a): pass
                                               Value::from_smi(5));
     auto success = build(0);
     ASSERT_FALSE(success.has_exception());
-    EXPECT_EQ((std::vector<uint32_t>{0}), success.value().keyword_destinations);
+    EXPECT_EQ((std::vector<int32_t>{0}), success.value().keyword_destinations);
     expect_type_error(build(1), L"invalid keyword argument");
     context.thread()->clear_pending_exception();
     EXPECT_EQ(1u, keywords().extract()->size());
@@ -290,7 +309,13 @@ namespace
                                    context.vm().global_builtins_module(), scope,
                                    name);
             code.configure_positional_function(3);
-            ASSERT_TRUE(code.emit_call_expanded(0, 0, 1));
+            {
+                CodeObjectBuilder::TemporaryReg containers(code, 2);
+                code.emit_mov(0, containers[0], parameter_register(1)).value();
+                code.emit_mov(0, containers[1], parameter_register(2)).value();
+                ASSERT_TRUE(code.emit_call_expanded(0, parameter_register(0),
+                                                    containers[0]));
+            }
             ASSERT_TRUE(code.emit_return(0));
             auto function = code.finalize_immortal_function(&context.vm());
             ASSERT_FALSE(function.has_exception());
@@ -373,8 +398,13 @@ namespace
             {
                 CodeObjectBuilder::TemporaryReg pair(code, 2);
                 pair_reg = pair[0];
-                ASSERT_TRUE(code.emit_load_method(0, 0, method, pair[0]));
-                auto emitted = code.emit_call_method_expanded(0, pair[0], 1);
+                ASSERT_TRUE(code.emit_load_method(0, parameter_register(0),
+                                                  method, pair[0]));
+                CodeObjectBuilder::TemporaryReg containers(code, 2);
+                code.emit_mov(0, containers[0], parameter_register(1)).value();
+                code.emit_mov(0, containers[1], parameter_register(2)).value();
+                auto emitted =
+                    code.emit_call_method_expanded(0, pair[0], containers[0]);
                 ASSERT_FALSE(emitted.has_exception());
                 call_pc = emitted.value();
             }
@@ -404,17 +434,13 @@ TEST_F(ExpandedMethodCallExecution, BytecodeDescribesPairAndTransportInputs)
     EXPECT_EQ(call_pc + 4, call.next_pc_offset());
     ASSERT_EQ(3u, call.operands().size());
     EXPECT_EQ(pair_reg, call.operands()[0].value);
-    EXPECT_EQ(1, call.operands()[1].value);
+    EXPECT_EQ(pair_reg - 2, call.operands()[1].value);
     EXPECT_EQ(BytecodeOperandKind::ExpandedCallCache, call.operands()[2].kind);
     ASSERT_EQ(4u, call.sources().size());
-    EXPECT_EQ(code->frame_offset_for_register(pair_reg),
-              call.sources()[0].frame_offset);
-    EXPECT_EQ(code->frame_offset_for_register(pair_reg + 1),
-              call.sources()[1].frame_offset);
-    EXPECT_EQ(code->frame_offset_for_register(1),
-              call.sources()[2].frame_offset);
-    EXPECT_EQ(code->frame_offset_for_register(2),
-              call.sources()[3].frame_offset);
+    EXPECT_EQ(pair_reg, call.sources()[0].frame_offset);
+    EXPECT_EQ(pair_reg - 1, call.sources()[1].frame_offset);
+    EXPECT_EQ(pair_reg - 2, call.sources()[2].frame_offset);
+    EXPECT_EQ(pair_reg - 3, call.sources()[3].frame_offset);
     ASSERT_EQ(1u, call.destinations().size());
     EXPECT_TRUE(call.destinations()[0].is_accumulator());
     EXPECT_NE(nullptr, call.expanded_call_cache());
@@ -566,7 +592,12 @@ def check(result): return result[0] is args and result[1] is keys
                             .extract()
                             ->code_object.extract()
                             ->inline_caches.expanded_call_caches[0];
-    EXPECT_EQ(ExpandedCallMode::PureCollector, cache.mode);
+    ASSERT_NE(nullptr, cache.adaptation_entry);
+    const ExpandedCallAdaptation kind =
+        expanded_adaptation_kind(cache.adaptation_entry);
+    EXPECT_EQ(ExpandedCallAdaptation::Direct, kind);
+    EXPECT_EQ(cache.adaptation_entry, expanded_adaptation_entry(kind));
+    EXPECT_EQ(nullptr, cache.binding_plan);
 }
 
 TEST_F(ExpandedCallExecution,
@@ -719,7 +750,7 @@ def check(result): return result == 30
 TEST_F(ExpandedCallExecution, BytecodeMetadataDescribesAdjacentInputsAndCache)
 {
     CodeObject *code = caller().extract()->code_object.extract();
-    EXPECT_EQ(0u, code->n_temporaries);
+    EXPECT_EQ(2u, code->n_temporaries);
     BytecodeDecoder decoder(*code);
     bool found = false;
     for(const auto &block: decoder.blocks())
@@ -732,8 +763,8 @@ TEST_F(ExpandedCallExecution, BytecodeMetadataDescribesAdjacentInputsAndCache)
             EXPECT_EQ(4u,
                       instruction.next_pc_offset() - instruction.pc_offset());
             ASSERT_EQ(3u, instruction.operands().size());
-            EXPECT_EQ(0, instruction.operands()[0].value);
-            EXPECT_EQ(1, instruction.operands()[1].value);
+            EXPECT_EQ(parameter_register(0), instruction.operands()[0].value);
+            EXPECT_EQ(local_register(0), instruction.operands()[1].value);
             EXPECT_EQ(BytecodeOperandKind::ExpandedCallCache,
                       instruction.operands()[2].kind);
             EXPECT_EQ(3u, instruction.sources().size());
@@ -809,6 +840,8 @@ def f(a): return a
     InlineCacheTables copied = code->inline_caches;
     auto &clone = copied.expanded_call_caches[0];
     ASSERT_NE(nullptr, clone.binding_plan);
+    ASSERT_NE(nullptr, cache().adaptation_entry);
+    EXPECT_EQ(cache().adaptation_entry, clone.adaptation_entry);
     EXPECT_NE(cache().binding_plan.get(), clone.binding_plan.get());
     EXPECT_EQ(cache().binding_plan->keyword_names[0].value(),
               clone.binding_plan->keyword_names[0].value());
@@ -816,9 +849,11 @@ def f(a): return a
               clone.binding_plan->plan.keyword_destinations);
     ExpandedCallInlineCache assigned;
     assigned = clone;
+    EXPECT_EQ(clone.adaptation_entry, assigned.adaptation_entry);
     EXPECT_NE(assigned.binding_plan.get(), clone.binding_plan.get());
     BytecodeDecoder decoder(*code);
     code->inline_caches.clear();
+    EXPECT_EQ(nullptr, cache().adaptation_entry);
     EXPECT_EQ(nullptr, cache().binding_plan);
     EXPECT_TRUE(expanded_call_cached_plan_matches(
         context.thread(), *clone.binding_plan, 0,
@@ -875,12 +910,76 @@ def collect(*args, **kwargs): return kwargs['a'] + 10
 (f, (), {'a': 3}, collect)
 )");
     EXPECT_EQ(Value::from_smi(3), call());
+    ASSERT_NE(nullptr, cache().adaptation_entry);
+    const ExpandedCallAdaptation kind =
+        expanded_adaptation_kind(cache().adaptation_entry);
+    EXPECT_EQ(ExpandedCallAdaptation::General, kind);
+    EXPECT_EQ(cache().adaptation_entry, expanded_adaptation_entry(kind));
     ASSERT_NE(nullptr, cache().binding_plan);
     EXPECT_EQ(Value::from_smi(13), context.thread()->call_clovervm_function(
                                        caller(), input(3), input(1), input(2)));
     EXPECT_EQ(nullptr, cache().binding_plan);
     EXPECT_EQ(Value::from_smi(3), call());
     EXPECT_NE(nullptr, cache().binding_plan);
+}
+
+TEST_F(ExpandedCallExecution, SameFunctionReselectsEntryWhenReceiverChanges)
+{
+    load(LR"(
+def collect(*args, **kw): return args
+class Bound: m = collect
+class Unbound: pass
+bound = Bound()
+unbound = Unbound()
+unbound.m = collect
+values = (1, 2)
+def invoke(obj): return obj.m(*values)
+(invoke, bound, unbound, values, collect)
+)");
+    auto invoke = [&](size_t index) {
+        return context.thread()->call_clovervm_function(
+            TValue<Function>::from_value_assumed(input(0)), input(index));
+    };
+    auto &site = input(0)
+                     .get_ptr<Function>()
+                     ->code_object.extract()
+                     ->inline_caches.expanded_call_caches.at(0);
+    EXPECT_EQ(input(3), invoke(2));
+    AdaptationEntry direct = site.adaptation_entry;
+    ASSERT_NE(nullptr, direct);
+    EXPECT_EQ(nullptr, site.binding_plan);
+    EXPECT_EQ(input(4).get_ptr<Function>(), site.function);
+
+    for(int i = 0; i < 2; ++i)
+    {
+        Value result = invoke(1);
+        ASSERT_TRUE(has_native_layout<Tuple>(result));
+        Tuple *args = result.get_ptr<Tuple>();
+        ASSERT_EQ(3, args->size());
+        EXPECT_EQ(input(1), args->item_unchecked(0));
+        EXPECT_EQ(Value::from_smi(1), args->item_unchecked(1));
+        EXPECT_EQ(Value::from_smi(2), args->item_unchecked(2));
+        EXPECT_EQ(input(4).get_ptr<Function>(), site.function);
+        EXPECT_NE(direct, site.adaptation_entry);
+        EXPECT_NE(nullptr, site.binding_plan);
+    }
+    EXPECT_EQ(input(3), invoke(2));
+    EXPECT_EQ(direct, site.adaptation_entry);
+    EXPECT_EQ(nullptr, site.binding_plan);
+}
+
+TEST_F(ExpandedCallExecution, CallableInstancePrependsItselfBeforePackingArgs)
+{
+    load(LR"(
+class C:
+    def __call__(*args, **kw): return args[0]
+(C(), (), {})
+)");
+    for(int i = 0; i < 2; ++i)
+    {
+        EXPECT_EQ(input(0), call());
+        EXPECT_NE(nullptr, cache().binding_plan);
+    }
 }
 
 TEST_F(ExpandedCallExecution, CachedCallableStillBindsChangingCountsAndNames)
@@ -1307,26 +1406,6 @@ source = {'x': 3}
 result = obj.m(*values, **source)
 assert result[0] is values
 assert result[1] is not source and result[1]['x'] == 3
-True
-)");
-}
-
-TEST_F(ExpandedCallSyntax,
-       MethodPureCollectorsIncludeSelfAndHandleUnboundTargets)
-{
-    run(LR"(
-def collect(*args, **kw): return args, kw
-class Bound: m = collect
-class Unbound: pass
-bound = Bound()
-unbound = Unbound()
-unbound.m = collect
-values = (1, 2)
-def call(obj): return obj.m(*values)
-result = call(bound)
-assert result[0][0] is bound and result[0][1:] == values
-assert call(unbound)[0] is values
-assert call(bound)[0][0] is bound
 True
 )");
 }

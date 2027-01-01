@@ -14,6 +14,7 @@
 #include "runtime/exception_object.h"
 #include "runtime/fatal.h"
 #include "runtime/interpreter.h"
+#include "runtime/native_stack.h"
 #include "runtime/runtime_helpers.h"
 #include "runtime/virtual_machine.h"
 #include <algorithm>
@@ -22,28 +23,15 @@
 #include <iterator>
 #include <limits>
 #include <string>
-#include <vector>
 
 namespace cl
 {
     static_assert(sizeof(Value) == 8);
-    static_assert(FrameHeaderSize * sizeof(Value) == 32);
+    static_assert(FrameHeaderSize * sizeof(Value) == 48);
     static_assert((FrameHeaderSize * sizeof(Value)) % FrameAlignmentBytes == 0);
     static_assert(std::has_single_bit(FrameAlignmentBytes));
 
     constinit thread_local ThreadState *ThreadState::current_thread = nullptr;
-
-    PublishedFrameState
-    PublishedFrameState::interpreter(Value *frame_pointer,
-                                     const uint8_t *resume_pc, CodeObject &code,
-                                     Value accumulator_or_not_present)
-    {
-        PublishedFrameState record =
-            native_frame(frame_pointer, Value::from_oop(&code));
-        record.resume_pc = resume_pc;
-        record.accumulator_or_not_present = accumulator_or_not_present;
-        return record;
-    }
 
     Value *PublishedFrameState::frame_low() const
     {
@@ -58,44 +46,16 @@ namespace cl
     {
     }
 
-    static Value *align_clover_frame_pointer_down(Value *fp)
-    {
-        uintptr_t address = reinterpret_cast<uintptr_t>(fp);
-        address &= ~(FrameAlignmentBytes - 1);
-        return reinterpret_cast<Value *>(address);
-    }
-
-    static Value *compute_clover_frame_sentinel(std::vector<Value> &stack)
-    {
-        Value *highest_fp_with_header =
-            stack.data() + stack.size() - FrameHeaderSize;
-        return align_clover_frame_pointer_down(highest_fp_with_header);
-    }
-
-    static void initialize_clover_frame_sentinel(Value *sentinel_fp)
-    {
-        sentinel_fp[FrameHeaderPreviousFpOffset] =
-            encode_frame_payload_ptr(static_cast<Value *>(nullptr));
-        sentinel_fp[FrameHeaderCompiledReturnPcOffset] =
-            encode_frame_payload_ptr(static_cast<const uint8_t *>(nullptr));
-        sentinel_fp[FrameHeaderReturnCodeObjectOffset].as.ptr = nullptr;
-        sentinel_fp[FrameHeaderReturnPcOffset] =
-            encode_frame_payload_ptr(static_cast<const uint8_t *>(nullptr));
-    }
-
     ThreadState::ThreadState(VirtualMachine *_machine,
                              jit::CodeCache *_code_cache)
         : young_allocator_(_machine->make_young_space()), machine(_machine),
           code_cache_(_code_cache),
           safepoint_requests_(&machine->safepoint_requests()),
           stable_heap_(machine->make_stable_heap()),
-          remembered_set_(machine->make_remembered_set()), stack(1024 * 1024)
+          remembered_set_(machine->make_remembered_set())
     {
         assert(code_cache_ != nullptr);
-        Value *sentinel_fp = compute_clover_frame_sentinel(stack);
-        clover_frame_sentinel_ptr = sentinel_fp;
-        initialize_clover_frame_sentinel(sentinel_fp);
-        published_frame_ = PublishedFrameState::idle(sentinel_fp);
+        set_trace_interpreter_instructions(false);
         refresh_class_for_native_layout_cache();
     }
 
@@ -153,40 +113,49 @@ namespace cl
         }
     }
 
-    void ThreadState::publish_safepoint(const PublishedFrameState &record)
-    {
-        assert(record.frame_pointer != nullptr);
-        assert(record.frame_pointer <= clover_frame_sentinel_ptr);
-        assert(record.frame_pointer != clover_frame_sentinel_ptr ||
-               record.resume_pc == nullptr);
-        if(record.frame_pointer != clover_frame_sentinel_ptr)
-        {
-            assert(record.frame_pointer >= stack.data());
-            assert(record.active_code_object_or_not_present.is_ptr());
-            CodeObject *code =
-                record.active_code_object_or_not_present.get_ptr<CodeObject>();
-            assert(record.frame_low() >= stack.data());
-            assert(record.resume_pc == nullptr ||
-                   (record.resume_pc >= code->code.data() &&
-                    record.resume_pc < code->code.data() + code->code.size()));
-            (void)code;
-        }
-        published_frame_ = record;
-    }
-
     Value ThreadState::handle_safepoint(Value accumulator, Value *fp,
                                         const uint8_t *pc,
                                         CodeObject *code_object)
     {
+        StackRoot<> live(this, accumulator);
+        const PublishedFrameState record{fp, pc, accumulator,
+                                         Value::from_oop(code_object)};
         machine->run_safepoint_callback_for_testing(
             this, accumulator, fp, code_object,
-            code_object->offset_for_interpreted_pc(pc), published_frame_);
+            code_object->offset_for_interpreted_pc(pc), record);
         service_safepoint();
-        return published_frame_.accumulator_or_not_present;
+        return live.value();
     }
+
+    class ThreadState::StackWalkScope
+    {
+    public:
+        // Capture service_safepoint's live frame, never a constructor frame
+        // that would disappear before collection starts.
+        ALWAYSINLINE explicit StackWalkScope(ThreadState *thread)
+            : thread_(thread)
+        {
+            assert(thread_->published_walk_ == nullptr);
+            if(thread_->managed_entry_depth_ != 0)
+            {
+                walk_ = NativeStackWalk::from_native_safepoint();
+                thread_->published_walk_ = &walk_;
+            }
+        }
+
+        StackWalkScope(const StackWalkScope &) = delete;
+        StackWalkScope &operator=(const StackWalkScope &) = delete;
+
+        ~StackWalkScope() { thread_->published_walk_ = nullptr; }
+
+    private:
+        ThreadState *thread_;
+        NativeStackWalk walk_;
+    };
 
     void ThreadState::service_safepoint()
     {
+        StackWalkScope publication(this);
         NoActiveThreadScope no_active_thread;
         machine->complete_safepoint();
     }
@@ -201,14 +170,6 @@ namespace cl
         return call_clovervm_function_with_args(function.value(), nullptr, 0);
     }
 
-    static void set_clover_entry_adapter_parameter(CodeObject *adapter,
-                                                   Value *adapter_fp,
-                                                   uint32_t parameter_idx,
-                                                   Value value)
-    {
-        adapter_fp[adapter->frame_offset_for_register(parameter_idx)] = value;
-    }
-
     Value ThreadState::call_clovervm_function_with_args(
         TValue<Function> function, const Value *args, uint32_t n_args)
     {
@@ -218,63 +179,18 @@ namespace cl
     Value ThreadState::call_value_positional(Value callable, const Value *args,
                                              uint32_t n_args)
     {
-        return call_value_with_positional_arguments(
-            callable, n_args, [args](uint32_t index) { return args[index]; });
+        ActivationScope activation_scope(this);
+        CodeObject *adapter =
+            CL_TRY(machine->clover_function_entry_adapter(this, n_args));
+        return run_interpreter(callable, args, n_args, adapter, this);
     }
 
     Value ThreadState::call_value_positional(Value callable, uint32_t n_args,
                                              Value arg0, Value arg1)
     {
         assert(n_args <= 2);
-        return call_value_with_positional_arguments(
-            callable, n_args,
-            [arg0, arg1](uint32_t index) { return index == 0 ? arg0 : arg1; });
-    }
-
-    void ThreadState::link_native_entry_frame(Value *fp) const
-    {
-        fp[FrameHeaderPreviousFpOffset] =
-            encode_frame_payload_ptr(published_frame_.frame_pointer);
-        fp[FrameHeaderCompiledReturnPcOffset] = Value::not_present();
-        fp[FrameHeaderReturnCodeObjectOffset] =
-            published_frame_.active_code_object_or_not_present;
-        fp[FrameHeaderReturnPcOffset] = Value::not_present();
-    }
-
-    void ThreadState::restore_native_caller(Value *fp)
-    {
-        publish_native_frame(
-            decode_frame_payload_ptr<Value *>(fp[FrameHeaderPreviousFpOffset]),
-            fp[FrameHeaderReturnCodeObjectOffset]);
-    }
-
-    Value *ThreadState::clover_frame_frontier() const
-    {
-        Value *fp = published_frame_.frame_pointer;
-        return fp == clover_frame_sentinel() ? fp
-                                             : published_frame_.frame_low();
-    }
-
-    template <typename ArgumentAt>
-    Value ThreadState::call_value_with_positional_arguments(
-        Value callable, uint32_t n_args, ArgumentAt argument_at)
-    {
-        ActivationScope activation_scope(this);
-        CodeObject *adapter =
-            CL_TRY(machine->clover_function_entry_adapter(this, n_args));
-        Value *caller_low = clover_frame_frontier();
-        Value *adapter_fp = adapter->interpreter_frame_pointer(caller_low);
-        link_native_entry_frame(adapter_fp);
-        adapter->clear_interpreter_parameter_padding(adapter_fp);
-
-        set_clover_entry_adapter_parameter(adapter, adapter_fp, 0, callable);
-        for(uint32_t arg_idx = 0; arg_idx < n_args; ++arg_idx)
-        {
-            set_clover_entry_adapter_parameter(adapter, adapter_fp, arg_idx + 1,
-                                               argument_at(arg_idx));
-        }
-
-        return run_interpreter(adapter_fp, adapter, 0, this);
+        Value args[] = {arg0, arg1};
+        return call_value_positional(callable, args, n_args);
     }
 
     Value ThreadState::call_clovervm_function(TValue<Function> function)

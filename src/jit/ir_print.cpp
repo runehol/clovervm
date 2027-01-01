@@ -622,9 +622,13 @@ namespace cl::jit
         if(graph.bytecode_state_order().has_value())
         {
             const BytecodeStateOrder &order = *graph.bytecode_state_order();
-            fmt::format_to(
-                std::back_inserter(out), " state(acc, thread, fp[{}..{}])",
-                order.highest_frame_offset(), order.lowest_frame_offset());
+            fmt::format_to(std::back_inserter(out),
+                           " state(acc, thread, fp[{}..0]",
+                           order.highest_frame_offset());
+            if(order.lowest_frame_offset() < 0)
+                fmt::format_to(std::back_inserter(out), ", fp[{}..{}]",
+                               local_register(0), order.lowest_frame_offset());
+            fmt::format_to(std::back_inserter(out), ")");
         }
         fmt::format_to(std::back_inserter(out), " {{\n");
 

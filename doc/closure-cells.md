@@ -428,26 +428,16 @@ selected `Function` in the accumulator after argument adaptation and before
 dispatching to the callee. The operator continuation keeps its existing
 return and safepoint behavior.
 
-### Direct Code-Object Calls From Constructor Thunks
+### Prepared Calls From Constructor Thunks
 
-`CallCodeObject` enters the target with already-bound arguments and preserves
-the accumulator. The `__init__`-only and `__new__`-only thunk builders keep
-the exact target `Function` in the thunk's constant table when the target
-has free variables. After preparing the arguments, the builders emit
-`LdaConstant target_function` immediately before `CallCodeObject`. The target
-function owns its closure tuple, and the callee's `CopyFreeVars` reads it
-through the accumulator after `Enter`.
+The thunk keeps the exact resolved `__init__` or `__new__` function in its
+constant table. Two functions sharing the same code may close over different
+cells. `CallPrepared` passes that function through the fixed positional binder
+to ordinary function entry, which makes it available in the accumulator for
+`CopyFreeVars` after `Enter`.
 
-The thunk builder decides whether to emit the load using
-`target_code.n_freevars > 0`. Targets without free variables retain their
-existing bytecode sequence. `CallCodeObject` uses the existing operand format
-and handler for both cases. Every direct call to code with free variables must
-supply the matching function instance through this entry contract.
-
-The bytecode effects model declares the accumulator as an unconditional
-input to `CallCodeObject` and as the destination for its result.
-This conservatively models the incoming value for JIT analysis. The callee
-uses it as a function only when it has free variables.
+The caller's accumulator is only a destination for the result. The thunk
+emits the same instructions whether or not the target has free variables.
 
 ## JIT Entry Accumulator And Side Exits
 
@@ -489,7 +479,7 @@ entry x20 contains Function
   -> tagged entry SSA parameter
   -> state.accumulator
   -> Snapshot captures the current accumulator value
-  -> transition program materializes InterpreterResumeState.accumulator
+  -> transition executor returns the recovered accumulator in x0
   -> side-exit thunk restores the recovered value into x20
   -> interpreter resumes at the snapshot's bytecode PC
 ```

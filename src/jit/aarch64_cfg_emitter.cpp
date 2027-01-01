@@ -469,12 +469,47 @@ namespace cl::jit
         }
     }  // namespace
 
+    // Vector entry releases the padded arguments. The machine record sits
+    // that many words above the recovered interpreter FP.
+    static int32_t recovery_delta(const ControlFlowGraph &graph)
+    {
+        const auto &order = graph.bytecode_state_order();
+        return order ? order->code_object()->get_padded_n_parameters() : 0;
+    }
+
+    enum class FrameKind
+    {
+        Frameless,
+        Framed
+    };
+
+    static void reserve_stack_slots(AArch64MacroAssembler &assembler,
+                                    uint32_t slots)
+    {
+        uint32_t bytes = slots * sizeof(Value);
+        if(bytes >> 12)
+            assembler.emit_arithmetic_imm12(ArithmeticOp::Sub, xsp, xsp,
+                                            bytes >> 12,
+                                            AddImmediateShift::Twelve);
+        if(bytes & 4095)
+            assembler.emit_arithmetic_imm12(ArithmeticOp::Sub, xsp, xsp,
+                                            bytes & 4095);
+    }
+
     static ReferenceMapBindings generate_assembly(
         const ControlFlowGraph &graph, const EffectiveAssignments &assignments,
         const SideExitBindings &bindings, AArch64MacroAssembler &assembler,
-        AArch64RuntimeTargets targets)
+        AArch64RuntimeTargets targets, FrameKind frame)
     {
         ReferenceMapBindings reference_maps;
+        const auto &order = graph.bytecode_state_order();
+        uint32_t spill_slots = assignments.frame_layout().frame_size_in_slots();
+        if(frame == FrameKind::Framed)
+        {
+            assembler.push_frame_record();
+            assembler.mov(AArch64ManagedFramePointerRegister, XRegister(29));
+            reserve_stack_slots(assembler, spill_slots);
+        }
         const std::vector<const Block *> layout =
             ordered_blocks(graph, BlockOrder::Forward);
         const Block *entry = graph.normal_entry_block();
@@ -724,23 +759,6 @@ namespace cl::jit
                     break;
                 }
 
-                CL_JIT_MACHINE_INSTRUCTION_KIND_CASE(SaveLinkRegisterToFrame)
-                {
-                    assembler.str(
-                        XRegister(30), AArch64ManagedFramePointerRegister,
-                        FrameHeaderCompiledReturnPcOffset * sizeof(Value));
-                    break;
-                }
-
-                CL_JIT_MACHINE_INSTRUCTION_KIND_CASE(
-                    RestoreLinkRegisterFromFrame)
-                {
-                    assembler.ldr(
-                        XRegister(30), AArch64ManagedFramePointerRegister,
-                        FrameHeaderCompiledReturnPcOffset * sizeof(Value));
-                    break;
-                }
-
                 CL_JIT_MACHINE_INSTRUCTION_CASE(NoSafepointCall,
                                                 call_instruction)
                 {
@@ -938,55 +956,19 @@ namespace cl::jit
                     break;
                 }
 
-                CL_JIT_MACHINE_INSTRUCTION_CASE(Return, return_instruction)
+                CL_JIT_MACHINE_INSTRUCTION_KIND_CASE(Return)
+                CL_JIT_MACHINE_INSTRUCTION_KIND_CASE(BareReturn)
                 {
+                    static_assert(
+                        ReturnInstruction::return_value_operand_index ==
+                        BareReturnInstruction::return_value_operand_index);
                     assert(
                         gpr(assignments.input(
-                                return_instruction,
-                                return_instruction.return_value_operand_index))
+                                instruction,
+                                ReturnInstruction::return_value_operand_index))
                             .encoding() == 0);
-                    assert(gpr(assignments.input(
-                                   return_instruction,
-                                   return_instruction
-                                       .return_code_object_operand_index))
-                               .encoding() ==
-                           AArch64CodeObjectRegister.encoding());
-                    assert(gpr(assignments.input(
-                                   return_instruction,
-                                   return_instruction.return_pc_operand_index))
-                               .encoding() ==
-                           AArch64InterpreterPcRegister.encoding());
-
-                    ResolvedLocation previous_frame_pointer = assignments.input(
-                        return_instruction,
-                        return_instruction
-                            .previous_frame_pointer_operand_index);
-                    if(previous_frame_pointer.is_register())
-                    {
-                        XRegister source = gpr(previous_frame_pointer);
-                        if(source.encoding() !=
-                           AArch64ManagedFramePointerRegister.encoding())
-                        {
-                            assembler.mov(AArch64ManagedFramePointerRegister,
-                                          source);
-                        }
-                    }
-                    else
-                    {
-                        assembler.ldr(
-                            AArch64ManagedFramePointerRegister,
-                            AArch64ManagedFramePointerRegister,
-                            previous_frame_pointer.stack().byte_offset());
-                    }
-                    assembler.emit_ret();
-                    break;
-                }
-
-                CL_JIT_MACHINE_INSTRUCTION_CASE(BareReturn, return_instruction)
-                {
-                    (void)gpr(assignments.input(
-                        return_instruction,
-                        return_instruction.return_value_operand_index));
+                    if(frame == FrameKind::Framed)
+                        assembler.pop_frame_record();
                     assembler.emit_ret();
                     break;
                 }
@@ -1124,22 +1106,22 @@ namespace cl::jit
                 emit_side_exit_transition_program(
                     *graph.storage(), *graph.bytecode_state_order(), binding);
             ConstantPoolEntry entry = assembler.add_transition_program(program);
+            // Keep all spill sources above SP until the executor consumes
+            // the parallel assignment, including the incoming FP and LR.
+            CodeObject *code = order->code_object();
+            uint32_t delta = recovery_delta(graph);
+            uint32_t recovery_slots =
+                delta + code->get_interpreter_below_fp_slots();
+            if(recovery_slots > spill_slots)
+                reserve_stack_slots(assembler, recovery_slots - spill_slots);
+            if(delta)
+                assembler.emit_arithmetic_imm12(
+                    ArithmeticOp::Sub, AArch64ManagedFramePointerRegister,
+                    XRegister(29), delta * sizeof(Value));
             assembler.adr(XRegister(16), entry);
             assembler.b(targets.side_exit_thunk, XRegister(17));
         }
         return reference_maps;
-    }
-
-    ReferenceMapBindings generate_aarch64_assembly(
-        const ControlFlowGraph &graph, const EffectiveAssignments &assignments,
-        AArch64MacroAssembler &assembler, AArch64RuntimeTargets targets)
-    {
-        assert(graph.is_published());
-        assert(graph.ir_level() == IRLevel::Machine);
-        const SideExitBindings bindings =
-            build_aarch64_side_exit_bindings(graph, assignments);
-        return generate_assembly(graph, assignments, bindings, assembler,
-                                 targets);
     }
 
     namespace
@@ -1149,11 +1131,11 @@ namespace cl::jit
                       const EffectiveAssignments &assignments,
                       const SideExitBindings &bindings,
                       AArch64ValuePoolMode pool_mode,
-                      AArch64RuntimeTargets targets)
+                      AArch64RuntimeTargets targets, FrameKind frame)
         {
             AArch64MacroAssembler assembler(pool_mode);
             const ReferenceMapBindings reference_maps = generate_assembly(
-                graph, assignments, bindings, assembler, targets);
+                graph, assignments, bindings, assembler, targets, frame);
             CodeAllocation allocation =
                 CL_TRY(assembler.emitter().finalize(cache));
             ReferenceMapTable table = CL_TRY(reference_maps.finalize(
@@ -1176,6 +1158,11 @@ namespace cl::jit
     {
         assert(graph.is_published());
         assert(graph.ir_level() == IRLevel::Machine);
+        // Decide once on the allocated machine graph, including any copies
+        // inserted during materialization. Both pool layouts use this decision.
+        FrameKind frame = assignments.frame_layout().frame_size_in_slots()
+                              ? FrameKind::Framed
+                              : FrameKind::Frameless;
         for(const Block *block: graph.blocks())
         {
             for(Instruction instruction: block->instructions())
@@ -1185,6 +1172,19 @@ namespace cl::jit
                     return Result<PublishedCode, JitCodeError>::error(
                         JitCodeError::UnsupportedInstruction);
                 }
+                // Calls with reference maps are rejected above. Both of
+                // these remaining call sites can overwrite the incoming LR.
+                switch(instruction.kind())
+                {
+                    case InstructionKind::BoxF64:
+                    case InstructionKind::NoSafepointCall:
+                    case InstructionKind::RegisterLoadStack:
+                    case InstructionKind::RegisterStoreStack:
+                        frame = FrameKind::Framed;
+                        break;
+                    default:
+                        break;
+                }
                 if(!stack_access_fits(instruction, assignments))
                 {
                     return Result<PublishedCode, JitCodeError>::error(
@@ -1192,17 +1192,20 @@ namespace cl::jit
                 }
             }
         }
-        const SideExitBindings bindings =
-            build_aarch64_side_exit_bindings(graph, assignments);
+        const SideExitBindings bindings = build_aarch64_side_exit_bindings(
+            graph, assignments, recovery_delta(graph));
+        if(!bindings.bindings().empty())
+            frame = FrameKind::Framed;
         Result<PublishedCode, JitCodeError> near =
             generate_code(graph, cache, assignments, bindings,
-                          AArch64ValuePoolMode::NearLiteral, targets);
+                          AArch64ValuePoolMode::NearLiteral, targets, frame);
         if(near || near.error() != JitCodeError::PoolOutOfRange)
         {
             return near;
         }
         return generate_code(graph, cache, assignments, bindings,
-                             AArch64ValuePoolMode::FarPageRelative, targets);
+                             AArch64ValuePoolMode::FarPageRelative, targets,
+                             frame);
     }
 
 }  // namespace cl::jit

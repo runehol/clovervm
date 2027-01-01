@@ -78,8 +78,7 @@ namespace cl
                                       CodeObject *target)
     {
         recorder->target = target;
-        recorder->record = PublishedFrameState::idle(
-            context.thread()->clover_frame_sentinel());
+        recorder->record = {};
         recorder->pc_offset = 0;
         context.vm().start_forcing_safepoints(
             cl::SafepointAction::ExplicitFullCollection);
@@ -443,18 +442,22 @@ namespace cl
         vm.clear_safepoint_request();
         struct Observations
         {
-            ThreadState *thread;
+            Value accumulator = Value::not_present();
             unsigned count = 0;
-        } observations{context.thread()};
+        } observations;
+        vm.set_safepoint_callback_for_testing(
+            [](void *opaque, ThreadState *, Value accumulator, Value *,
+               CodeObject *, uint32_t, const PublishedFrameState &) {
+                static_cast<Observations *>(opaque)->accumulator = accumulator;
+            },
+            &observations);
         vm.set_safepoint_trace_observer_for_testing(
             [](void *opaque, const gc::CloverHeapAdapter &) {
                 auto &state = *static_cast<Observations *>(opaque);
                 ++state.count;
                 // A delayed poll on the enclosing function's return would
                 // see 99.
-                EXPECT_EQ(
-                    Value::from_smi(0),
-                    state.thread->published_frame().accumulator_or_not_present);
+                EXPECT_EQ(Value::from_smi(0), state.accumulator);
             },
             &observations);
         EXPECT_EQ(Value::from_smi(99), context.run_file(LR"(
@@ -472,6 +475,7 @@ gc.collect(generation=1 << 120)
 99
 )"));
         vm.set_safepoint_trace_observer_for_testing(nullptr, nullptr);
+        vm.set_safepoint_callback_for_testing(nullptr, nullptr);
         EXPECT_EQ(3u, observations.count);
         EXPECT_FALSE(vm.safepoint_requests().pending());
     }
@@ -881,8 +885,7 @@ run()
 
         EXPECT_EQ(Value::from_smi(42), result);
         EXPECT_EQ(bytecode_length(Bytecode::Enter), recorder.pc_offset);
-        EXPECT_NE(thread->clover_frame_sentinel(),
-                  recorder.record.frame_pointer);
+        EXPECT_NE(nullptr, recorder.record.frame_pointer);
     }
 
     TEST(ThreadState, ReturnSafepointPublishesAccumulatorInCallerFrame)
@@ -899,8 +902,7 @@ run()
 
         EXPECT_EQ(Value::from_smi(42), result);
         EXPECT_EQ(11u, recorder.pc_offset);
-        EXPECT_NE(thread->clover_frame_sentinel(),
-                  recorder.record.frame_pointer);
+        EXPECT_NE(nullptr, recorder.record.frame_pointer);
         EXPECT_EQ(Value::from_smi(42),
                   recorder.record.accumulator_or_not_present);
     }

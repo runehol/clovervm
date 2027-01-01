@@ -1,0 +1,59 @@
+#if defined(__APPLE__)
+#define SYM(name) _##name
+#else
+#define SYM(name) name
+#endif
+
+// Record the six preserve_none arguments and the machine continuation at
+// each boundary inside the simulated interpreter activation.
+.text
+.macro snapshot offset
+#if defined(__APPLE__)
+    adrp x9, _cl_probe_frames@PAGE
+    add x9, x9, _cl_probe_frames@PAGEOFF
+#else
+    adrp x9, cl_probe_frames
+    add x9, x9, :lo12:cl_probe_frames
+#endif
+    add x9, x9, #\offset
+    stp x20, x21, [x9]
+    stp x22, x23, [x9, #16]
+    stp x24, x25, [x9, #32]
+    mov x10, sp
+    stp x10, x29, [x9, #48]
+    str x30, [x9, #64]
+.endm
+
+.p2align 2
+.globl SYM(cl_probe_start)
+SYM(cl_probe_start):
+    // Keep the genuine return in the interpreter record. Give the C++
+    // handler a distinct return PC without issuing another machine call.
+    stp x29, x30, [sp, #-16]!
+    mov x29, sp
+    adr x30, SYM(cl_probe_marker)
+    snapshot 0
+    b SYM(cl_probe_opcode)
+
+.globl SYM(cl_probe_reserve)
+SYM(cl_probe_reserve):
+    snapshot 72
+    b SYM(cl_probe_binder)
+
+.globl SYM(cl_probe_transfer)
+SYM(cl_probe_transfer):
+    snapshot 144
+    ldp x29, x30, [sp], #16
+    mov x0, x20
+    ret
+
+.globl SYM(cl_probe_marker)
+#if defined(__ELF__)
+.hidden cl_probe_marker
+#endif
+SYM(cl_probe_marker):
+    brk #0
+
+#if defined(__ELF__)
+.section .note.GNU-stack,"",%progbits
+#endif

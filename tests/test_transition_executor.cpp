@@ -1,4 +1,5 @@
 #include "builtin_types/float.h"
+#include "bytecode/bytecode_operands.h"
 #include "jit/transition_executor.h"
 #include "test_helpers.h"
 
@@ -32,32 +33,43 @@ namespace cl::jit
         }
     }  // namespace
 
-    TEST(TransitionExecutor, TransfersThroughScratchAndReturnsResumeState)
+    TEST(TransitionExecutor, ReturnsAccumulatorAndRestoresFrameAtResumeOffset)
     {
         test::VmTestContext vm;
-        CodeObject *code_object = vm.compile_file(L"");
+        CodeObject *code_object = vm.compile_file(L"x = 1\n");
+        code_object->n_locals = 1;
+        code_object->interpreter_below_fp_slots = FrameBelowFpSlots + 2;
         Value expected = Value::from_smi(123);
-        std::array<Value, 8> stack = {};
-        Value *frame_pointer = stack.data() + 4;
+        std::array<Value, 16> stack = {};
+        Value *frame_pointer = stack.data() + 8;
         TransitionProgramBuilder builder;
         builder.emplace_transfer(TransitionLocation::scratch(0),
                                  TransitionLocation::register_file(1));
-        builder.emplace_transfer(TransitionLocation::stack(-2),
+        builder.emplace_transfer(TransitionLocation::stack(local_register(0)),
                                  TransitionLocation::scratch(0));
-        builder.emplace_resume_interpreter(code_object, 0);
+        const auto resume_offset =
+            read_bytecode_header(code_object->code.data()).layout().length();
+        ASSERT_LT(resume_offset, code_object->code.size());
+        builder.emplace_resume_interpreter(code_object, resume_offset);
         std::vector<TransitionInstruction> instructions =
             std::move(builder).finalize();
 
         TransitionExecutionContext &context =
             vm.thread()->transition_execution_context();
         context.register_file()[1] = word_for(expected);
-        const InterpreterResumeState *result = cl_execute_transition_program(
+        Value result = cl_execute_transition_program(
             vm.thread(), instructions.data(), frame_pointer);
 
-        EXPECT_EQ(expected, result->accumulator);
-        EXPECT_EQ(code_object->code.data(), result->pc);
-        EXPECT_EQ(code_object, result->code_object);
-        EXPECT_EQ(word_for(expected), stack_word(frame_pointer - 2));
+        EXPECT_EQ(expected, result);
+        EXPECT_EQ(code_object->code.data() + resume_offset,
+                  decode_frame_payload_ptr<const uint8_t *>(
+                      frame_pointer[FrameHeaderSavedPcOffset]));
+        EXPECT_EQ(
+            code_object,
+            frame_pointer[FrameHeaderCodeObjectOffset].get_ptr<CodeObject>());
+        EXPECT_EQ(expected, frame_pointer[local_register(0)]);
+        EXPECT_EQ(Value::not_present(),
+                  frame_pointer[-6]);  // Only padding is cleared.
     }
 
     TEST(TransitionExecutor, PreservesArbitraryTransferBits)
@@ -66,8 +78,8 @@ namespace cl::jit
         CodeObject *code_object = vm.compile_file(L"");
         constexpr uint64_t Bits = 0xfedcba9876543210;
         Value accumulator = Value::from_smi(1);
-        std::array<Value, 8> stack = {};
-        Value *frame_pointer = stack.data() + 4;
+        std::array<Value, 16> stack = {};
+        Value *frame_pointer = stack.data() + 8;
         TransitionProgramBuilder builder;
         builder.emplace_transfer(TransitionLocation::stack(1),
                                  TransitionLocation::register_file(0));
@@ -81,11 +93,13 @@ namespace cl::jit
             vm.thread()->transition_execution_context();
         context.register_file()[0] = Bits;
         context.register_file()[1] = word_for(accumulator);
-        const InterpreterResumeState *result = cl_execute_transition_program(
+        Value result = cl_execute_transition_program(
             vm.thread(), instructions.data(), frame_pointer);
 
-        EXPECT_EQ(accumulator, result->accumulator);
-        EXPECT_EQ(code_object, result->code_object);
+        EXPECT_EQ(accumulator, result);
+        EXPECT_EQ(
+            code_object,
+            frame_pointer[FrameHeaderCodeObjectOffset].get_ptr<CodeObject>());
         EXPECT_EQ(Bits, stack_word(frame_pointer + 1));
     }
 
@@ -99,13 +113,13 @@ namespace cl::jit
 
         for(uint64_t bits: TestBits)
         {
-            std::array<Value, 8> stack = {};
-            Value *frame_pointer = stack.data() + 4;
+            std::array<Value, 16> stack = {};
+            Value *frame_pointer = stack.data() + 8;
             TransitionProgramBuilder builder;
             TransitionLocation boxed =
                 builder.emplace_box_f64(TransitionLocation::register_file(32));
             builder.emplace_transfer(TransitionLocation::scratch(0), boxed);
-            builder.emplace_transfer(TransitionLocation::stack(-1), boxed);
+            builder.emplace_transfer(TransitionLocation::stack(-5), boxed);
             builder.emplace_resume_interpreter(code_object, 0);
             std::vector<TransitionInstruction> instructions =
                 std::move(builder).finalize();
@@ -113,13 +127,12 @@ namespace cl::jit
             TransitionExecutionContext &context =
                 vm.thread()->transition_execution_context();
             context.register_file()[32] = bits;
-            const InterpreterResumeState *result =
-                cl_execute_transition_program(vm.thread(), instructions.data(),
-                                              frame_pointer);
+            Value result = cl_execute_transition_program(
+                vm.thread(), instructions.data(), frame_pointer);
 
-            ASSERT_TRUE(result->accumulator.is_ptr());
-            EXPECT_EQ(result->accumulator, frame_pointer[-1]);
-            double value = native_cast<Float>(result->accumulator)->value();
+            ASSERT_TRUE(result.is_ptr());
+            EXPECT_EQ(result, frame_pointer[-5]);
+            double value = native_cast<Float>(result)->value();
             EXPECT_EQ(bits, std::bit_cast<uint64_t>(value));
         }
     }

@@ -715,7 +715,6 @@ TEST(GCCloverHeapAdapter, CollectionRetainsCacheTargetsUntilCleared)
     auto &call = caches.function_call_caches.emplace_back();
     call.guard = cl::CallTargetGuard::exact(function, cells[0]);
     call.function = function;
-    call.code_object = code.extract();
     call.n_args = 0;
     caches.attribute_read_caches.emplace_back().lookup_validity_cell = cells[1];
     caches.attribute_mutation_caches.emplace_back().lookup_validity_cell =

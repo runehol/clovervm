@@ -17,11 +17,13 @@ namespace cl::jit
     constexpr int16_t AArch64TransitionSIMDBase = 32;
     constexpr size_t AArch64TransitionRegisterSlotCount = 64;
 
-    TransitionLocation aarch64_transition_location(ResolvedLocation location);
+    TransitionLocation aarch64_transition_location(ResolvedLocation location,
+                                                   int32_t fp_delta_slots = 0);
 
     SideExitBindings
     build_aarch64_side_exit_bindings(const ControlFlowGraph &graph,
-                                     const EffectiveAssignments &assignments);
+                                     const EffectiveAssignments &assignments,
+                                     int32_t delta = 0);
 
 }  // namespace cl::jit
 

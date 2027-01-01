@@ -1,3 +1,4 @@
+#include "interpreter_offsets.h"
 #if defined(__APPLE__)
 #define CL_ASM_SYMBOL(name) _##name
 #define CL_ASM_HIDDEN(name) .private_extern CL_ASM_SYMBOL(name)
@@ -11,9 +12,9 @@
  * six-argument signature has a fixed AArch64 register assignment:
  *
  *     x20  tagged accumulator
- *     x21  managed frame pointer
+ *     x21  frame pointer
  *     x22  interpreter PC
- *     x23  dispatch pointer, or compiled entry during JIT entry
+ *     x23  dispatch pointer
  *     x24  current CodeObject *
  *     x25  active ThreadState *
  *
@@ -26,149 +27,45 @@
 .text
 .p2align 2
 
-// Standalone entry thunks preserve the native return address, load the fixed
-// register-argument prefix from the managed frame, call compiled code through
-// x23, and return its x0 result directly to the native caller.
-//
-// Value PRESERVE_NONE cl_aarch64_standalone_enter_jit_N(
-//     Value accumulator, Value *frame_pointer, const uint8_t *interpreter_pc,
-//     void *compiled_entry, CodeObject *code_object, ThreadState *thread);
-.globl CL_ASM_SYMBOL(cl_aarch64_standalone_enter_jit_0)
-CL_ASM_HIDDEN(cl_aarch64_standalone_enter_jit_0)
-CL_ASM_SYMBOL(cl_aarch64_standalone_enter_jit_0):
-    str x30, [sp, #-16]!
-    mov x17, x23
-    blr x17
-    ldr x30, [sp], #16
-    ret
+// The interpreter calls the vector entry with the function in x20 and
+// its CodeObject in x24. Load the padded pairs, release the vector, and
+// preserve the original link to cl_interpreter_resume.
+.macro vector_entry name, count
+    .globl \name
+#if defined(__APPLE__)
+    .private_extern \name
+#else
+    .hidden \name
+#endif
+\name:
+    ldr x16, [x24, #CL_CODE_JIT]
+    .if \count >= 2
+    ldp x0, x1, [sp]
+    .endif
+    .if \count >= 4
+    ldp x2, x3, [sp, #16]
+    .endif
+    .if \count >= 6
+    ldp x4, x5, [sp, #32]
+    .endif
+    .if \count >= 8
+    ldp x6, x7, [sp, #48]
+    .endif
+    ldr x16, [x16, #CL_JIT_ENTRY]
+    .if \count
+    add sp, sp, #(\count * 8)
+    .endif
+    br x16
+.endm
 
-.globl CL_ASM_SYMBOL(cl_aarch64_standalone_enter_jit_2)
-CL_ASM_HIDDEN(cl_aarch64_standalone_enter_jit_2)
-CL_ASM_SYMBOL(cl_aarch64_standalone_enter_jit_2):
-    str x30, [sp, #-16]!
-    mov x17, x23
-    ldp x1, x0, [x21, #32]
-    blr x17
-    ldr x30, [sp], #16
-    ret
+vector_entry CL_ASM_SYMBOL(cl_aarch64_interpreter_tail_enter_jit_0), 0
+vector_entry CL_ASM_SYMBOL(cl_aarch64_interpreter_tail_enter_jit_2), 2
+vector_entry CL_ASM_SYMBOL(cl_aarch64_interpreter_tail_enter_jit_4), 4
+vector_entry CL_ASM_SYMBOL(cl_aarch64_interpreter_tail_enter_jit_6), 6
+vector_entry CL_ASM_SYMBOL(cl_aarch64_interpreter_tail_enter_jit_8), 8
 
-.globl CL_ASM_SYMBOL(cl_aarch64_standalone_enter_jit_4)
-CL_ASM_HIDDEN(cl_aarch64_standalone_enter_jit_4)
-CL_ASM_SYMBOL(cl_aarch64_standalone_enter_jit_4):
-    str x30, [sp, #-16]!
-    mov x17, x23
-    ldp x3, x2, [x21, #32]
-    ldp x1, x0, [x21, #48]
-    blr x17
-    ldr x30, [sp], #16
-    ret
-
-.globl CL_ASM_SYMBOL(cl_aarch64_standalone_enter_jit_6)
-CL_ASM_HIDDEN(cl_aarch64_standalone_enter_jit_6)
-CL_ASM_SYMBOL(cl_aarch64_standalone_enter_jit_6):
-    str x30, [sp, #-16]!
-    mov x17, x23
-    ldp x5, x4, [x21, #32]
-    ldp x3, x2, [x21, #48]
-    ldp x1, x0, [x21, #64]
-    blr x17
-    ldr x30, [sp], #16
-    ret
-
-.globl CL_ASM_SYMBOL(cl_aarch64_standalone_enter_jit_8)
-CL_ASM_HIDDEN(cl_aarch64_standalone_enter_jit_8)
-CL_ASM_SYMBOL(cl_aarch64_standalone_enter_jit_8):
-    str x30, [sp, #-16]!
-    mov x17, x23
-    ldp x7, x6, [x21, #32]
-    ldp x5, x4, [x21, #48]
-    ldp x3, x2, [x21, #64]
-    ldp x1, x0, [x21, #80]
-    blr x17
-    ldr x30, [sp], #16
-    ret
-
-// Interpreter-tail entry thunks preserve the native return address, load the
-// fixed register-argument prefix from the managed frame, and call compiled code
-// through x23. A normal compiled return is moved from x0 into the interpreter
-// accumulator before the thunk restores its native caller and tail-calls
-// interpreter reentry with the fixed interpreter state intact.
-//
-// Value PRESERVE_NONE cl_aarch64_interpreter_tail_enter_jit_N(
-//     Value accumulator, Value *frame_pointer, const uint8_t *interpreter_pc,
-//     void *compiled_entry, CodeObject *code_object, ThreadState *thread);
-.globl CL_ASM_SYMBOL(cl_aarch64_interpreter_tail_enter_jit_0)
-CL_ASM_HIDDEN(cl_aarch64_interpreter_tail_enter_jit_0)
-CL_ASM_SYMBOL(cl_aarch64_interpreter_tail_enter_jit_0):
-    str x30, [sp, #-16]!
-    mov x17, x23
-    blr x17
-    mov x20, x0
-    ldr x30, [sp], #16
-    b CL_ASM_SYMBOL(cl_aarch64_jit_reenter_interpreter)
-
-.globl CL_ASM_SYMBOL(cl_aarch64_interpreter_tail_enter_jit_2)
-CL_ASM_HIDDEN(cl_aarch64_interpreter_tail_enter_jit_2)
-CL_ASM_SYMBOL(cl_aarch64_interpreter_tail_enter_jit_2):
-    str x30, [sp, #-16]!
-    mov x17, x23
-    ldp x1, x0, [x21, #32]
-    blr x17
-    mov x20, x0
-    ldr x30, [sp], #16
-    b CL_ASM_SYMBOL(cl_aarch64_jit_reenter_interpreter)
-
-.globl CL_ASM_SYMBOL(cl_aarch64_interpreter_tail_enter_jit_4)
-CL_ASM_HIDDEN(cl_aarch64_interpreter_tail_enter_jit_4)
-CL_ASM_SYMBOL(cl_aarch64_interpreter_tail_enter_jit_4):
-    str x30, [sp, #-16]!
-    mov x17, x23
-    ldp x3, x2, [x21, #32]
-    ldp x1, x0, [x21, #48]
-    blr x17
-    mov x20, x0
-    ldr x30, [sp], #16
-    b CL_ASM_SYMBOL(cl_aarch64_jit_reenter_interpreter)
-
-.globl CL_ASM_SYMBOL(cl_aarch64_interpreter_tail_enter_jit_6)
-CL_ASM_HIDDEN(cl_aarch64_interpreter_tail_enter_jit_6)
-CL_ASM_SYMBOL(cl_aarch64_interpreter_tail_enter_jit_6):
-    str x30, [sp, #-16]!
-    mov x17, x23
-    ldp x5, x4, [x21, #32]
-    ldp x3, x2, [x21, #48]
-    ldp x1, x0, [x21, #64]
-    blr x17
-    mov x20, x0
-    ldr x30, [sp], #16
-    b CL_ASM_SYMBOL(cl_aarch64_jit_reenter_interpreter)
-
-.globl CL_ASM_SYMBOL(cl_aarch64_interpreter_tail_enter_jit_8)
-CL_ASM_HIDDEN(cl_aarch64_interpreter_tail_enter_jit_8)
-CL_ASM_SYMBOL(cl_aarch64_interpreter_tail_enter_jit_8):
-    str x30, [sp, #-16]!
-    mov x17, x23
-    ldp x7, x6, [x21, #32]
-    ldp x5, x4, [x21, #48]
-    ldp x3, x2, [x21, #64]
-    ldp x1, x0, [x21, #80]
-    blr x17
-    mov x20, x0
-    ldr x30, [sp], #16
-    b CL_ASM_SYMBOL(cl_aarch64_jit_reenter_interpreter)
-
-// Generated cold side-exit blocks place their TransitionInstruction program
-// address in x16 and branch here while the compiled value registers are still
-// live. The thunk captures those allocator-visible values in the active
-// ThreadState, executes the transition against the current managed frame, and
-// rebuilds the fixed interpreter state from the returned resume record. A side
-// exit remains in the current managed function: it does not pop x21's frame.
-// Finally, the thunk removes the native-stack record established by the
-// interpreter-to-JIT entry thunk and tail-calls interpreter dispatch directly.
-//
-// void cl_aarch64_jit_side_exit(
-//     const TransitionInstruction *program /* x16 */,
-//     Value *frame_pointer /* x21 */, ThreadState *thread /* x25 */);
+// The cold block has reserved both layouts and set x21 to the destination
+// FP. Preserve the register file until the parallel moves consume it.
 .globl CL_ASM_SYMBOL(cl_aarch64_jit_side_exit)
 CL_ASM_HIDDEN(cl_aarch64_jit_side_exit)
 CL_ASM_SYMBOL(cl_aarch64_jit_side_exit):
@@ -203,22 +100,17 @@ CL_ASM_SYMBOL(cl_aarch64_jit_side_exit):
     stp d26, d27, [x25, #464]
     stp d28, d29, [x25, #480]
 
-    // Execute x16's transition program against the current managed frame. The
-    // executor returns a pointer to context-owned InterpreterResumeState.
+    // Execute x16's transition program against the destination interpreter frame. The
+    // executor returns the recovered tagged accumulator in x0.
     mov x0, x25  // ThreadState *
     mov x1, x16  // const TransitionInstruction * selected by the side exit
-    mov x2, x21  // Value * for the current managed frame
+    mov x2, x21  // Value * for the destination interpreter frame
     bl CL_ASM_SYMBOL(cl_execute_transition_program)
 
-    // x0 is the returned context-owned InterpreterResumeState *.
-    ldr x20, [x0, #0]   // recovered tagged interpreter accumulator
-    ldr x22, [x0, #8]   // recovered interpreter bytecode PC
-    ldr x24, [x0, #16]  // authoritative CodeObject * named by the program
-
-    // Discard the entry thunk's outstanding compiled-call frame, restore its
-    // native caller, and resume the interpreter inside the current function.
-    ldr x30, [sp], #16
-    b CL_ASM_SYMBOL(cl_aarch64_jit_reenter_interpreter)
+    // Resume exactly as after a return: x0 is the tagged accumulator
+    // and the recovered frame supplies the caller link, code and PC.
+    mov x29, x21
+    b CL_ASM_SYMBOL(cl_interpreter_resume)
 
 #if !defined(__APPLE__)
 .section .note.GNU-stack,"",%progbits

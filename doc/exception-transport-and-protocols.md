@@ -167,21 +167,15 @@ boundaries: managed exceptions remain pending on `ThreadState` and return
 `Value::exception_marker()` to native code. See
 [Native/Managed Boundaries](native-managed-boundaries.md).
 
-The same shape adapts `stop_returning_code_object` back into ordinary calls. If
-a caller is not participating in the stop-returning convention but the
-implementation wants to reuse that body, the adapter can select
-`stop_returning_code_object` explicitly:
+An adapter could wrap `stop_returning_code_object` in a dedicated function
+when building the thunk. Once the arguments are bound, it could invoke that
+function and convert any `Value::exception_marker()` result into the ordinary
+managed exception path.
 
 ```text
-CallCodeObject c[stop_returning_code_object]
+CallPrepared c[stop_returning_function], first_arg, argc
 ReturnOrRaiseException
 ```
-
-`CallCodeObject` is an internal direct-code call. It assumes the surrounding
-thunk has already prepared the argument/frame window, and it enters exactly the
-supplied `CodeObject` without resolving the owning `Function`'s ordinary
-code-object selection or adaptation policy again. The adapter then converts any
-`Value::exception_marker()` result into the ordinary managed exception path.
 
 ## StopIteration And Stop-Returning Code
 

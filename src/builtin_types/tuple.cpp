@@ -598,13 +598,13 @@ namespace cl
             CL_TRY(code.emit_star(0, callable[0]));
             {
                 CodeObjectBuilder::TemporaryReg args(code);
-                CL_TRY(code.emit_mov(0, args[0], 0));
+                CL_TRY(code.emit_mov(0, args[0], parameter_register(0)));
                 // Ordinary call/return propagation raises validation errors
                 // before any source callbacks can run.
                 CL_TRY(code.emit_call_positional(0, callable[0], args[0], 1));
             }
-            CL_TRY(code.emit_to_exact_tuple(0, 1));
-            CL_TRY(code.emit_star(0, 1));
+            CL_TRY(code.emit_to_exact_tuple(0, parameter_register(1)));
+            CL_TRY(code.emit_star(0, parameter_register(1)));
             CL_TRY(code.emit_call_intrinsic(0, Bytecode::CallIntrinsic2,
                                             allocator_idx));
             CL_TRY(code.emit_return_or_raise_exception(0));

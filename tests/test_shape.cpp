@@ -2496,6 +2496,28 @@ TEST(ConstructorAllocatorSelection,
     }
 }
 
+static void check_reclaimable_prepared_helpers(const CodeObject &code,
+                                               uint32_t expected)
+{
+    uint32_t helpers = 0;
+    for(uint32_t pc = 0; pc < code.code.size();)
+    {
+        BytecodeInstruction instruction = decode_instruction(code, pc);
+        pc = instruction.next_pc_offset();
+        if(instruction.semantic_opcode() != Bytecode::CallPrepared)
+            continue;
+        Value constant =
+            code.constant_table[instruction.operands()[0].value].value();
+        ASSERT_TRUE(has_native_layout<Function>(constant));
+        EXPECT_TRUE(constant.is_collectible_ptr());
+        EXPECT_TRUE(native_cast<Function>(constant)
+                        ->code_object.raw_value()
+                        .is_collectible_ptr());
+        ++helpers;
+    }
+    EXPECT_EQ(expected, helpers);
+}
+
 TEST(ConstructorAllocatorSelection, OSErrorRebuildsDoNotAllocateImmortalHelpers)
 {
     test::VmTestContext context;
@@ -2519,17 +2541,7 @@ TEST(ConstructorAllocatorSelection, OSErrorRebuildsDoNotAllocateImmortalHelpers)
         ASSERT_FALSE(lookup.has_exception());
         ASSERT_TRUE(lookup.value().is_found());
         CodeObject *code = lookup.value().thunk->code_object.extract();
-        uint32_t helpers = 0;
-        for(size_t index = 0; index < code->constant_table.size(); ++index)
-        {
-            Value constant = code->constant_table[index].value();
-            if(has_native_layout<CodeObject>(constant))
-            {
-                EXPECT_TRUE(constant.is_collectible_ptr());
-                ++helpers;
-            }
-        }
-        EXPECT_EQ(2u, helpers);
+        check_reclaimable_prepared_helpers(*code, 2);
     }
     EXPECT_EQ(immortal_bytes_before,
               context.vm().immortal_bytes_reserved_for_testing());
@@ -2564,17 +2576,7 @@ TEST(ConstructorAllocatorSelection, IOBaseRebuildsUseReclaimableAllocator)
         ASSERT_FALSE(lookup.has_exception());
         ASSERT_TRUE(lookup.value().is_found());
         CodeObject *code = lookup.value().thunk->code_object.extract();
-        uint32_t helpers = 0;
-        for(size_t idx = 0; idx < code->constant_table.size(); ++idx)
-        {
-            Value constant = code->constant_table[idx].value();
-            if(has_native_layout<CodeObject>(constant))
-            {
-                EXPECT_TRUE(constant.is_collectible_ptr());
-                ++helpers;
-            }
-        }
-        EXPECT_EQ(1u, helpers);
+        check_reclaimable_prepared_helpers(*code, 1);
     }
     EXPECT_EQ(immortal_bytes_before,
               context.vm().immortal_bytes_reserved_for_testing());

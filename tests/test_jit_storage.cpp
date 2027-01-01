@@ -787,14 +787,6 @@ namespace cl::jit
             EffectProfile::ControlFlow | EffectProfile::TerminateBlock;
         EXPECT_EQ(terminating_control_flow, BareReturnInstruction::MustEffects);
         EXPECT_EQ(terminating_control_flow, BareReturnInstruction::MayEffects);
-        EXPECT_EQ(EffectProfile::MachineState,
-                  SaveLinkRegisterToFrameInstruction::MustEffects);
-        EXPECT_EQ(EffectProfile::MachineState,
-                  SaveLinkRegisterToFrameInstruction::MayEffects);
-        EXPECT_EQ(EffectProfile::MachineState,
-                  RestoreLinkRegisterFromFrameInstruction::MustEffects);
-        EXPECT_EQ(EffectProfile::MachineState,
-                  RestoreLinkRegisterFromFrameInstruction::MayEffects);
     }
 
     TEST(JitInstructionConstruction, EncodesFixedAttributes)

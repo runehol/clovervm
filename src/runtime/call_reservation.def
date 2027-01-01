@@ -1,0 +1,19 @@
+// Keep each pair on its own line for assembler macro invocations.
+CL_RESERVATION(reserve_fixed, op_adapt_fixed)
+CL_RESERVATION(reserve_defaults, op_adapt_defaults)
+CL_RESERVATION(reserve_full, op_adapt_full)
+
+CL_RESERVATION(reserve_keyword_fixed, op_adapt_keyword_fixed)
+CL_RESERVATION(reserve_keyword_defaults, op_adapt_keyword_defaults)
+CL_RESERVATION(reserve_keyword_full, op_adapt_keyword_full)
+
+CL_RESERVATION(reserve_expanded_direct, op_adapt_expanded_direct)
+CL_RESERVATION(reserve_expanded_general, op_adapt_expanded_general)
+
+CL_RESERVATION(reserve_uncached_keyword, op_bind_uncached_keyword)
+CL_RESERVATION(reserve_uncached_expanded, op_bind_uncached_expanded)
+CL_RESERVATION(reserve_add_keyword, op_bind_add_keyword)
+
+CL_IMPLICIT_RESERVATION(reserve_implicit_fixed, op_bind_implicit_fixed)
+CL_IMPLICIT_RESERVATION(reserve_implicit_defaults, op_bind_implicit_defaults)
+CL_IMPLICIT_RESERVATION(reserve_implicit_full, op_bind_implicit_full)

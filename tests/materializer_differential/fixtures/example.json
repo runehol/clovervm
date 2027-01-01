@@ -6,7 +6,7 @@
   },
   "stack_slots": [
     { "kind": "spill_slot", "byte_offset": -56 },
-    { "kind": "frame_header", "byte_offset": 16 }
+    { "kind": "frame_header", "byte_offset": 8 }
   ],
   "blocks": [
     {

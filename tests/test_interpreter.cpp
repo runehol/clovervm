@@ -66,22 +66,6 @@ using namespace cl;
 
 static constexpr int64_t kMinSmi = -288230376151711744LL;
 
-static bool clover_frame_chain_reaches_terminated_root(Value *fp, Value *root)
-{
-    for(uint32_t depth = 0; depth < 64 && fp != nullptr; ++depth)
-    {
-        if(fp == root)
-        {
-            return fp[FrameHeaderPreviousFpOffset].as.ptr == nullptr &&
-                   fp[FrameHeaderCompiledReturnPcOffset].as.ptr == nullptr &&
-                   fp[FrameHeaderReturnCodeObjectOffset].as.ptr == nullptr &&
-                   fp[FrameHeaderReturnPcOffset].as.ptr == nullptr;
-        }
-        fp = decode_frame_payload_ptr<Value *>(fp[FrameHeaderPreviousFpOffset]);
-    }
-    return false;
-}
-
 static std::wstring cl_test_string_to_wstring(TValue<String> string)
 {
     String *str = string.extract();
@@ -144,39 +128,39 @@ static Value native_sum7(ThreadState *thread, Value arg0, Value arg1,
                            arg6.get_smi());
 }
 
-static void expect_native_frame_chain_reaches_sentinel(ThreadState *thread)
+static Value *innermost_interpreted_frame()
 {
-    EXPECT_TRUE(clover_frame_chain_reaches_terminated_root(
-        thread->published_frame().frame_pointer,
-        thread->clover_frame_sentinel()));
+    Value *first = nullptr;
+    NativeStackWalk::from_native_safepoint().visit_interpreted_frames(
+        [&](Value *fp, const Value *, const Value *) {
+            if(!first)
+                first = fp;
+        });
+    return first;
 }
 
 static Value native_weave_inner(ThreadState *thread)
 {
-    expect_native_frame_chain_reaches_sentinel(thread);
+    EXPECT_EQ(2u, thread->managed_entry_depth());
+    EXPECT_NE(nullptr, innermost_interpreted_frame());
     return Value::from_smi(23);
 }
 
 static Value native_weave_outer(ThreadState *thread, Value inner_function)
 {
-    expect_native_frame_chain_reaches_sentinel(thread);
-    const PublishedFrameState caller = thread->published_frame();
-    EXPECT_TRUE(has_native_layout<CodeObject>(
-        caller.active_code_object_or_not_present));
+    EXPECT_EQ(1u, thread->managed_entry_depth());
+    EXPECT_NE(nullptr, innermost_interpreted_frame());
+    Value *caller = innermost_interpreted_frame();
+    EXPECT_TRUE(
+        has_native_layout<CodeObject>(caller[FrameHeaderCodeObjectOffset]));
     StackRoot<TValue<Function>> inner(
         thread, TValue<Function>::from_value_assumed(inner_function));
     Value result = Value::None();
     for(int call = 0; call < 2; ++call)
     {
         result = thread->call_clovervm_function(inner.value());
-        EXPECT_EQ(caller.frame_pointer,
-                  thread->published_frame().frame_pointer);
-        EXPECT_EQ(caller.active_code_object_or_not_present,
-                  thread->published_frame().active_code_object_or_not_present);
-        EXPECT_EQ(nullptr, thread->published_frame().resume_pc);
-        EXPECT_TRUE(thread->published_frame()
-                        .accumulator_or_not_present.is_not_present());
-        expect_native_frame_chain_reaches_sentinel(thread);
+        EXPECT_EQ(1u, thread->managed_entry_depth());
+        EXPECT_EQ(caller, innermost_interpreted_frame());
         if(result.is_exception_marker())
         {
             return result;
@@ -360,39 +344,6 @@ static Value run_truthiness_conversion(test::VmTestContext &test_context,
     return test_context.thread()->run_clovervm_code_object(code_object);
 }
 
-static Value *prepare_native_return_wrapper_frame(ThreadState *thread,
-                                                  const CodeObject &code)
-{
-    Value *wrapper_fp =
-        code.interpreter_frame_pointer(thread->clover_frame_frontier());
-    thread->link_native_entry_frame(wrapper_fp);
-    return wrapper_fp;
-}
-
-static Value *prepare_clover_function_entry_adapter_frame(ThreadState *thread,
-                                                          CodeObject *adapter,
-                                                          Value callable,
-                                                          const Value *args,
-                                                          uint32_t n_args)
-{
-    Value *adapter_fp = prepare_native_return_wrapper_frame(thread, *adapter);
-    adapter->clear_interpreter_parameter_padding(adapter_fp);
-
-    auto set_parameter = [adapter_fp, adapter](uint32_t parameter_idx,
-                                               Value value) {
-        int32_t fp_offset = int32_t(adapter->get_padded_n_parameters()) - 1 +
-                            FrameHeaderSize - int32_t(parameter_idx);
-        adapter_fp[fp_offset] = value;
-    };
-    set_parameter(0, callable);
-    for(uint32_t arg_idx = 0; arg_idx < n_args; ++arg_idx)
-    {
-        set_parameter(arg_idx + 1, args[arg_idx]);
-    }
-
-    return adapter_fp;
-}
-
 static CodeObject *
 make_return_exception_marker_to_native_code(test::VmTestContext &test_context)
 {
@@ -403,6 +354,9 @@ make_return_exception_marker_to_native_code(test::VmTestContext &test_context)
         TValue<ModuleObject>::from_oop(test_context.make_test_module_object(
             name, test_context.vm().global_builtins_module().raw_value())),
         nullptr, name);
+    builder.n_parameters() = 1;
+    builder.n_positional_parameters() = 1;
+    builder.function_signature().n_pos_or_kw_parameters = 1;
     builder.emit_return_exception_marker_to_native(0).value();
     return builder.finalize().value();
 }
@@ -495,7 +449,7 @@ TEST(Interpreter, mixed_width_register_transfers_preserve_accumulator)
     auto run = [&](std::optional<RegisterIndex> result = std::nullopt) {
         CodeObject *code = context.compile_file(L"pass\n");
         code->n_temporaries = 32772;
-        code->interpreter_below_fp_slots = 32772;
+        code->interpreter_below_fp_slots = 32772 + FrameBelowFpSlots;
         code->code = {uint8_t(Bytecode::Enter), 4, 0x80,
                       uint8_t(Bytecode::LdaSmi), 42};
         append_wide(code, w16, Bytecode::Star, {-129});
@@ -551,8 +505,7 @@ TEST(Interpreter, trace_wide_instructions_once_at_prefix_pcs)
     std::string trace = testing::internal::GetCapturedStderr();
 
     EXPECT_EQ(Value::from_smi(7), actual);
-    EXPECT_NE(std::string::npos, trace.find("    0 Enter #0\n"
-                                            "    3 Wide16 LdaSmi 256\n"
+    EXPECT_NE(std::string::npos, trace.find("    3 Wide16 LdaSmi 256\n"
                                             "    7 Wide32 LdaSmi 65536\n"
                                             "   13 LdaSmi 7\n"
                                             "   15 Return\n"))
@@ -871,6 +824,43 @@ TEST(Interpreter, trace_interpreter_instructions_prints_executed_bytecode)
     EXPECT_NE(std::string::npos, trace.find("CallPositional"));
     EXPECT_NE(std::string::npos, trace.find("LdaSmi 7"));
     EXPECT_NE(std::string::npos, trace.find("Return"));
+}
+
+TEST(Interpreter, tracing_switches_across_warmed_positional_and_keyword_calls)
+{
+    test::VmTestContext context;
+    ThreadState *thread = context.thread();
+    StackRoot<> caller(thread, context.run_file(LR"(
+def positional(x):
+    return x
+
+def keyword(y):
+    return y
+
+def caller():
+    return keyword(y=positional(42))
+
+caller
+)"));
+    ASSERT_TRUE(has_native_layout<Function>(caller.value()));
+    for(bool enabled: {false, true, false})
+    {
+        thread->set_trace_interpreter_instructions(enabled);
+        testing::internal::CaptureStderr();
+        Value result = thread->call_clovervm_function(
+            TValue<Function>::from_value_assumed(caller.value()));
+        std::string trace = testing::internal::GetCapturedStderr();
+        ASSERT_EQ(Value::from_smi(42), result);
+        if(enabled)
+        {
+            EXPECT_NE(std::string::npos, trace.find(">>> enter positional\n"))
+                << trace;
+            EXPECT_NE(std::string::npos, trace.find(">>> enter keyword\n"))
+                << trace;
+        }
+        else
+            EXPECT_TRUE(trace.empty()) << trace;
+    }
 }
 
 TEST(Interpreter, try_bare_except_handler_can_raise)
@@ -1394,6 +1384,31 @@ True
 )"));
 }
 
+TEST(Interpreter, descriptor_callable_binds_receiver_without_explicit_arguments)
+{
+    test::VmTestContext context;
+    EXPECT_EQ(Value::True(), context.run_file(LR"(
+class Callable:
+    def __call__(self):
+        return self
+
+c = Callable()
+class Descriptor:
+    def __get__(self, obj, owner):
+        return c
+
+class Holder:
+    m = Descriptor()
+
+def invoke(holder):
+    return holder.m()
+
+holder = Holder()
+assert invoke(holder) is c
+invoke(holder) is c
+)"));
+}
+
 TEST(Interpreter, empty_positional_spans_preserve_bound_receiver_and_defaults)
 {
     test::VmTestContext context;
@@ -1410,6 +1425,178 @@ def check(bound, receiver):
 obj = Receiver()
 assert check(obj.collect, obj)
 check(obj.collect, obj)
+)"));
+}
+
+TEST(Interpreter, fixed_positional_entries_preserve_argument_order_and_resume)
+{
+    test::VmTestContext context;
+    ThreadState *thread = context.thread();
+    StackRoot<> invoke(thread, context.run_file(LR"(
+def zero(): return 0
+def one(a): return a
+def two(a, b): return 10*a + b
+def three(a, b, c): return 100*a + 10*b + c
+def four(a, b, c, d=9): return 1000*a + 100*b + 10*c + d
+def five(a, b, c, d, e): return 10000*a + 1000*b + 100*c + 10*d + e
+
+def invoke():
+    return (zero(), one(1), two(1, 2), three(1, 2, 3),
+            four(1, 2, 3, 4), five(1, 2, 3, 4, 5), four(1, 2, 3))
+invoke
+)"));
+    ASSERT_TRUE(has_native_layout<Function>(invoke.value()));
+    for(int pass = 0; pass < 2; ++pass)
+    {
+        Value result = thread->call_clovervm_function(
+            TValue<Function>::from_value_assumed(invoke.value()));
+        ASSERT_TRUE(has_native_layout<Tuple>(result));
+        Tuple *values = native_cast<Tuple>(result);
+        constexpr int expected[] = {0, 1, 12, 123, 1234, 12345, 1239};
+        ASSERT_EQ(std::size(expected), values->size());
+        for(size_t i = 0; i < std::size(expected); ++i)
+            EXPECT_EQ(Value::from_smi(expected[i]), values->item_unchecked(i));
+    }
+
+    const auto &caches = native_cast<Function>(invoke.value())
+                             ->code_object.extract()
+                             ->inline_caches.function_call_caches;
+    ASSERT_EQ(7u, caches.size());
+    AdaptationEntry generic =
+        positional_adaptation_entry(FunctionCallAdaptation::FixedArity);
+    for(size_t i = 0; i <= 4; ++i)
+    {
+        EXPECT_NE(generic, caches[i].adaptation_entry);
+        EXPECT_EQ(FunctionCallAdaptation::FixedArity,
+                  adaptation_kind(caches[i].adaptation_entry));
+    }
+    EXPECT_EQ(generic, caches[5].adaptation_entry);
+    EXPECT_EQ(positional_adaptation_entry(FunctionCallAdaptation::Defaultable),
+              caches[6].adaptation_entry);
+}
+
+TEST(Interpreter, positional_cache_reselects_binder_after_call_invalidation)
+{
+    test::VmTestContext context;
+    ThreadState *thread = context.thread();
+    StackRoot<> invoke(thread, context.run_file(LR"(
+class Callable:
+    def __call__(self, x):
+        return self.base + x
+
+obj = Callable()
+obj.base = 40
+
+def defaults(self, x, y=1):
+    return self.base + x + y
+
+def full(self, *args):
+    return self.base + args[0] + 2
+
+def invoke(change):
+    if change == 1:
+        Callable.__call__ = defaults
+    elif change == 2:
+        Callable.__call__ = full
+    return obj(2)
+
+invoke
+)"));
+    ASSERT_TRUE(has_native_layout<Function>(invoke.value()));
+    auto &caches = native_cast<Function>(invoke.value())
+                       ->code_object.extract()
+                       ->inline_caches.function_call_caches;
+    ASSERT_EQ(1u, caches.size());
+    const auto &cache = caches.front();
+    EXPECT_EQ(nullptr, cache.adaptation_entry);
+
+    auto check = [&](int change, FunctionCallAdaptation kind, int expected) {
+        for(int pass = 0; pass < 2; ++pass)
+        {
+            Value result = thread->call_clovervm_function(
+                TValue<Function>::from_value_assumed(invoke.value()),
+                Value::from_smi(pass == 0 ? change : 0));
+            ASSERT_EQ(Value::from_smi(expected), result);
+            EXPECT_EQ(ReceiverBinding::PrependCallable, cache.receiver_binding);
+            ASSERT_EQ(positional_adaptation_entry(kind),
+                      cache.adaptation_entry);
+            EXPECT_EQ(kind, adaptation_kind(cache.adaptation_entry));
+        }
+    };
+    check(0, FunctionCallAdaptation::FixedArity, 42);
+    check(1, FunctionCallAdaptation::Defaultable, 43);
+    check(2, FunctionCallAdaptation::Full, 44);
+}
+
+TEST(Interpreter, keyword_cache_replaces_entry_and_destinations_together)
+{
+    test::VmTestContext context;
+    ThreadState *thread = context.thread();
+    StackRoot<> invoke(thread, context.run_file(LR"(
+def fixed(x):
+    return x
+def defaults(y=1, x=0):
+    return x + y
+def full(**kwargs):
+    return kwargs["x"] + 2
+def invalid(y):
+    return y
+
+targets = (fixed, defaults, full, invalid)
+def invoke(index):
+    target = targets[index]
+    try:
+        return target(x=42)
+    except TypeError:
+        return -1
+invoke
+)"));
+    ASSERT_TRUE(has_native_layout<Function>(invoke.value()));
+    auto &caches = native_cast<Function>(invoke.value())
+                       ->code_object.extract()
+                       ->inline_caches.keyword_call_caches;
+    ASSERT_EQ(1u, caches.size());
+    const auto &cache = caches.front();
+    ASSERT_EQ(nullptr, cache.adaptation_entry);
+    auto call = [&](int index) {
+        return thread->call_clovervm_function(
+            TValue<Function>::from_value_assumed(invoke.value()),
+            Value::from_smi(index));
+    };
+    auto check = [&](int index, FunctionCallAdaptation kind, int32_t slot) {
+        for(int pass = 0; pass < 2; ++pass)
+        {
+            ASSERT_EQ(Value::from_smi(42 + index), call(index));
+            ASSERT_EQ(keyword_adaptation_entry(kind), cache.adaptation_entry);
+            EXPECT_EQ(kind, adaptation_kind(cache.adaptation_entry));
+            ASSERT_EQ(1u, cache.n_kw_args);
+            ASSERT_NE(nullptr, cache.keyword_destinations);
+            EXPECT_EQ(slot, cache.keyword_destinations[0]);
+        }
+    };
+    check(0, FunctionCallAdaptation::FixedArity, 0);
+    check(1, FunctionCallAdaptation::Defaultable, 1);
+    const int32_t *destinations = cache.keyword_destinations.get();
+    ASSERT_EQ(Value::from_smi(-1), call(3));
+    EXPECT_EQ(destinations, cache.keyword_destinations.get());
+    EXPECT_EQ(keyword_adaptation_entry(FunctionCallAdaptation::Defaultable),
+              cache.adaptation_entry);
+    ASSERT_EQ(Value::from_smi(43), call(1));
+    check(2, FunctionCallAdaptation::Full, UnmatchedKeyword);
+}
+
+TEST(Interpreter, keyword_cache_distinguishes_parameter_zero_from_kwargs)
+{
+    test::VmTestContext context;
+    EXPECT_EQ(Value::True(), context.run_file(LR"(
+def f(a, **kw):
+    return a, kw
+
+def invoke(value):
+    return f(a=value, x=value + 1)
+
+assert invoke(1) == (1, {'x': 2})
+invoke(3) == (3, {'x': 4})
 )"));
 }
 
@@ -7769,13 +7956,13 @@ def invoke(obj):
     EXPECT_EQ(shape.get(), cache.guard.identity);
     ASSERT_NE(nullptr, cache.guard.validity_cell);
     EXPECT_EQ(ReceiverBinding::PrependCallable, cache.receiver_binding);
-    const int32_t *destinations = cache.keyword_dest_regs.get();
+    const int32_t *destinations = cache.keyword_destinations.get();
     ASSERT_NE(nullptr, destinations);
 
     EXPECT_EQ(Value::from_smi(23), context.thread()->call_clovervm_function(
                                        invoke.value(), global(L"second")));
     // A miss allocates the replacement table before releasing this one.
-    EXPECT_EQ(destinations, cache.keyword_dest_regs.get());
+    EXPECT_EQ(destinations, cache.keyword_destinations.get());
 }
 
 TEST(Interpreter, instance_call_forms_and_inherited_invalidation)
@@ -8004,7 +8191,7 @@ target
         RegisterIndex callable = regs[0];
         RegisterIndex first_arg = regs[1];
         RegisterIndex survivor = regs[3];
-        builder.emit_mov(0, callable, 0).value();
+        builder.emit_mov(0, callable, parameter_register(0)).value();
         builder.emit_mov_smi(0, first_arg, 10).value();
         builder.emit_mov_smi(0, regs[2], 20).value();
         builder.emit_mov_smi(0, survivor, 42).value();
@@ -8082,7 +8269,7 @@ static TValue<Function> make_native_test_thunk(VirtualMachine *vm,
 template <typename... Args>
 static Value native_digits(ThreadState *thread, Args... args)
 {
-    expect_native_frame_chain_reaches_sentinel(thread);
+    EXPECT_NE(nullptr, innermost_interpreted_frame());
     int64_t result = 0;
     ((result = result * 10 + args.get_smi()), ...);
     return Value::from_smi(result);
@@ -8372,28 +8559,12 @@ TEST(Interpreter, intrinsic_function_thunk_uses_return_or_raise_adapter)
     EXPECT_EQ(expected, actual);
 }
 
-TEST(Interpreter, thread_state_starts_with_terminated_clover_frame_sentinel)
-{
-    test::VmTestContext test_context;
-    ThreadState::ActivationScope activation_scope(test_context.thread());
-    Value *sentinel_fp = test_context.thread()->clover_frame_sentinel();
-    EXPECT_EQ(sentinel_fp, test_context.thread()->clover_frame_frontier());
-    CodeObject *code_obj = test_context.compile_file(L"42\n");
-
-    Value actual = test_context.thread()->run_clovervm_code_object(code_obj);
-
-    EXPECT_EQ(Value::from_smi(42), actual);
-    EXPECT_EQ(sentinel_fp, test_context.thread()->clover_frame_frontier());
-    EXPECT_TRUE(
-        clover_frame_chain_reaches_terminated_root(sentinel_fp, sentinel_fp));
-}
-
 TEST(Interpreter, native_entry_links_survive_nested_reentry)
 {
     test::VmTestContext test_context;
     ThreadState::ActivationScope activation_scope(test_context.thread());
-    Value *sentinel_fp = test_context.thread()->clover_frame_sentinel();
-    EXPECT_EQ(sentinel_fp, test_context.thread()->clover_frame_frontier());
+    EXPECT_EQ(0u, test_context.thread()->managed_entry_depth());
+    EXPECT_EQ(nullptr, test_context.thread()->published_walk());
 
     CodeObject *code_obj =
         test_context.compile_file(L"def inner():\n"
@@ -8432,11 +8603,15 @@ TEST(Interpreter, native_entry_links_survive_nested_reentry)
             EXPECT_EQ(fp, record.frame_pointer);
             EXPECT_EQ(Value::from_oop(code),
                       record.active_code_object_or_not_present);
-            EXPECT_EQ(observation.outer_code,
-                      adapter_fp[FrameHeaderReturnCodeObjectOffset]);
-            Value *outer_fp = decode_frame_payload_ptr<Value *>(
-                adapter_fp[FrameHeaderPreviousFpOffset]);
-            EXPECT_LT(outer_fp, thread->clover_frame_sentinel());
+            Value *outer_fp = nullptr;
+            NativeStackWalk::from_native_safepoint().visit_interpreted_frames(
+                [&](Value *frame, const Value *, const Value *) {
+                    if(frame[FrameHeaderCodeObjectOffset] ==
+                       observation.outer_code)
+                        outer_fp = frame;
+                });
+            ASSERT_NE(nullptr, outer_fp);
+            EXPECT_GT(outer_fp, adapter_fp);
             if(observation.visits++ == 0)
             {
                 observation.outer_fp = outer_fp;
@@ -8452,36 +8627,123 @@ TEST(Interpreter, native_entry_links_survive_nested_reentry)
     test_context.vm().set_safepoint_callback_for_testing(nullptr, nullptr);
     EXPECT_EQ(Value::from_smi(42), actual);
     EXPECT_EQ(2, observed.visits);
-    EXPECT_EQ(sentinel_fp, test_context.thread()->clover_frame_frontier());
-    const PublishedFrameState &idle = test_context.thread()->published_frame();
-    EXPECT_EQ(sentinel_fp, idle.frame_pointer);
-    EXPECT_EQ(nullptr, idle.resume_pc);
-    EXPECT_TRUE(idle.active_code_object_or_not_present.is_not_present());
-    EXPECT_TRUE(idle.accumulator_or_not_present.is_not_present());
+    EXPECT_EQ(0u, test_context.thread()->managed_entry_depth());
+    EXPECT_EQ(nullptr, test_context.thread()->published_walk());
 }
 
-TEST(Interpreter,
-     return_exception_marker_to_native_restores_clover_frame_frontier)
+static Value native_call_and_cleanup(ThreadState *thread, Value callback)
+{
+    EXPECT_EQ(1u, thread->managed_entry_depth());
+    StackRoot<TValue<Function>> function(
+        thread, TValue<Function>::from_value_assumed(callback));
+    StackRoot<TValue<List>> token(thread, thread->make_object_value<List>());
+    const auto before =
+        thread->get_machine()->collection_statistics().full.count;
+    Value result =
+        thread->call_clovervm_function(function.value(), token.raw_value());
+    EXPECT_EQ(1u, thread->managed_entry_depth());
+    EXPECT_GT(thread->get_machine()->collection_statistics().full.count,
+              before);
+    // Make native cleanup visible to Python even on the exception path.
+    token.extract()->append(thread, Value::True());
+    return result;
+}
+
+static void check_native_callback(const wchar_t *source)
+{
+    test::VmTestContext context;
+    ThreadState::ActivationScope active(context.thread());
+    CodeObject *code = context.compile_file(source);
+    store_global_to_module_for_test(
+        context, code, L"native_call",
+        make_intrinsic_function(&context.vm(), native_call_and_cleanup));
+    EXPECT_EQ(0u, context.thread()->managed_entry_depth());
+    EXPECT_EQ(Value::True(), context.thread()->run_clovervm_code_object(code));
+    EXPECT_EQ(0u, context.thread()->managed_entry_depth());
+    EXPECT_FALSE(context.thread()->has_pending_exception());
+}
+
+TEST(Interpreter, native_callback_preserves_suspended_callers_during_collection)
+{
+    check_native_callback(LR"(
+import gc
+
+def callback(token):
+    gc.collect()
+    return token
+
+def inner(outer_value):
+    saved = [outer_value]
+    token = native_call(callback)
+    assert token == [True]
+    return saved
+
+def outer():
+    value = []
+    saved = inner(value)
+    assert saved[0] is value
+
+outer()
+True
+)");
+}
+
+TEST(Interpreter, native_callback_cleans_up_before_python_unwinds_and_reenters)
+{
+    check_native_callback(LR"(
+import gc
+tokens = []
+failure = ValueError("callback")
+
+def fail(token):
+    tokens.append(token)
+    gc.collect()
+    raise failure
+
+def succeed(token):
+    gc.collect()
+    return token
+
+def inner(outer_value):
+    saved = [outer_value]
+    try:
+        native_call(fail)
+    finally:
+        assert tokens[0] == [True]
+        tokens[0].append(saved[0])
+
+def outer():
+    value = []
+    try:
+        inner(value)
+    except ValueError as caught:
+        assert caught is failure
+        assert tokens[0][1] is value
+    else:
+        raise AssertionError
+    fresh = native_call(succeed)
+    assert fresh is not tokens[0] and fresh == [True]
+
+outer()
+True
+)");
+}
+
+TEST(Interpreter, return_exception_marker_to_native_restores_entry_depth)
 {
     test::VmTestContext test_context;
     ThreadState::ActivationScope activation_scope(test_context.thread());
     CodeObject *code_object =
         make_return_exception_marker_to_native_code(test_context);
-    Value *caller_fp = test_context.thread()->clover_frame_frontier();
-    Value *wrapper_fp = prepare_native_return_wrapper_frame(
-        test_context.thread(), *code_object);
     (void)test_context.thread()->set_pending_stop_iteration_no_value();
 
-    Value actual =
-        run_interpreter(wrapper_fp, code_object, 0, test_context.thread());
+    Value actual = run_interpreter(Value::None(), nullptr, 0, code_object,
+                                   test_context.thread());
 
+    EXPECT_EQ(0u, test_context.thread()->managed_entry_depth());
     EXPECT_TRUE(actual.is_exception_marker());
-    EXPECT_EQ(caller_fp, test_context.thread()->clover_frame_frontier());
-    const PublishedFrameState &idle = test_context.thread()->published_frame();
-    EXPECT_EQ(caller_fp, idle.frame_pointer);
-    EXPECT_EQ(nullptr, idle.resume_pc);
-    EXPECT_TRUE(idle.active_code_object_or_not_present.is_not_present());
-    EXPECT_TRUE(idle.accumulator_or_not_present.is_not_present());
+    EXPECT_EQ(0u, test_context.thread()->managed_entry_depth());
+    EXPECT_EQ(nullptr, test_context.thread()->published_walk());
     EXPECT_TRUE(test_context.thread()->has_pending_exception());
     EXPECT_EQ(PendingExceptionKind::StopIteration,
               test_context.thread()->pending_exception_kind());
@@ -8495,21 +8757,10 @@ TEST(Interpreter, return_exception_marker_to_native_requires_pending_exception)
     ThreadState::ActivationScope activation_scope(thread);
     CodeObject *code_object =
         make_return_exception_marker_to_native_code(test_context);
-    Value *caller_fp =
-        prepare_native_return_wrapper_frame(thread, *code_object);
-    Value caller_code = Value::from_oop(code_object);
-    thread->publish_native_frame(caller_fp, caller_code);
-    Value *wrapper_fp =
-        prepare_native_return_wrapper_frame(thread, *code_object);
-    thread->publish_native_frame(thread->clover_frame_sentinel(),
-                                 Value::not_present());
-
-    Value actual = run_interpreter(wrapper_fp, code_object, 0, thread);
+    Value actual =
+        run_interpreter(Value::None(), nullptr, 0, code_object, thread);
     EXPECT_TRUE(actual.is_exception_marker());
-    EXPECT_EQ(caller_fp, thread->clover_frame_frontier());
-    EXPECT_EQ(caller_fp, thread->published_frame().frame_pointer);
-    EXPECT_EQ(caller_code,
-              thread->published_frame().active_code_object_or_not_present);
+    EXPECT_EQ(0u, thread->managed_entry_depth());
     expect_thread_python_error(
         thread, L"SystemError",
         L"exception marker native return without pending exception");
@@ -8551,15 +8802,11 @@ TEST(Interpreter, clover_function_entry_adapter_calls_managed_function)
             .clover_function_entry_adapter(test_context.thread(), 2)
             .value();
     Value args[] = {Value::from_smi(20), Value::from_smi(22)};
-    Value *caller_fp = test_context.thread()->clover_frame_frontier();
-    Value *adapter_fp = prepare_clover_function_entry_adapter_frame(
-        test_context.thread(), adapter, function, args, 2);
-
     Value actual =
-        run_interpreter(adapter_fp, adapter, 0, test_context.thread());
-
+        run_interpreter(function, args, 2, adapter, test_context.thread());
     EXPECT_EQ(Value::from_smi(42), actual);
-    EXPECT_EQ(caller_fp, test_context.thread()->clover_frame_frontier());
+    EXPECT_EQ(0u, test_context.thread()->managed_entry_depth());
+    EXPECT_EQ(nullptr, test_context.thread()->published_walk());
     EXPECT_FALSE(test_context.thread()->has_pending_exception());
 }
 
@@ -8577,15 +8824,11 @@ TEST(Interpreter, clover_function_entry_adapter_returns_pending_exception)
     EXPECT_EQ(1u, adapter->n_temporaries);
     EXPECT_NE(std::string::npos,
               fmt::to_string(*adapter).find("CallPositional r0, {r0:0}"));
-    Value *caller_fp = test_context.thread()->clover_frame_frontier();
-    Value *adapter_fp = prepare_clover_function_entry_adapter_frame(
-        test_context.thread(), adapter, function, nullptr, 0);
-
     Value actual =
-        run_interpreter(adapter_fp, adapter, 0, test_context.thread());
-
+        run_interpreter(function, nullptr, 0, adapter, test_context.thread());
     EXPECT_TRUE(actual.is_exception_marker());
-    EXPECT_EQ(caller_fp, test_context.thread()->clover_frame_frontier());
+    EXPECT_EQ(0u, test_context.thread()->managed_entry_depth());
+    EXPECT_EQ(nullptr, test_context.thread()->published_walk());
     EXPECT_TRUE(test_context.thread()->has_pending_exception());
     EXPECT_EQ(PendingExceptionKind::Object,
               test_context.thread()->pending_exception_kind());
@@ -8598,7 +8841,6 @@ TEST(Interpreter, call_clovervm_function_overloads_call_managed_functions)
     ThreadState::ActivationScope activation_scope(test_context.thread());
     test_context.vm().start_forcing_safepoints(
         cl::SafepointAction::ExplicitFullCollection);
-    Value *caller_fp = test_context.thread()->clover_frame_frontier();
 
     Value zero = make_test_function(test_context, L"zero",
                                     L"def zero():\n"
@@ -8632,7 +8874,8 @@ TEST(Interpreter, call_clovervm_function_overloads_call_managed_functions)
                   Value::from_smi(10), Value::from_smi(20),
                   Value::from_smi(30)));
 
-    EXPECT_EQ(caller_fp, test_context.thread()->clover_frame_frontier());
+    EXPECT_EQ(0u, test_context.thread()->managed_entry_depth());
+    EXPECT_EQ(nullptr, test_context.thread()->published_walk());
     EXPECT_FALSE(test_context.thread()->has_pending_exception());
 }
 
@@ -8643,13 +8886,13 @@ TEST(Interpreter, call_clovervm_function_returns_pending_exception)
     Value function = make_test_function(test_context, L"f",
                                         L"def f(a):\n"
                                         L"    raise ValueError\n");
-    Value *caller_fp = test_context.thread()->clover_frame_frontier();
 
     Value actual = test_context.thread()->call_clovervm_function(
         TValue<Function>::from_value_assumed(function), Value::from_smi(10));
 
     EXPECT_TRUE(actual.is_exception_marker());
-    EXPECT_EQ(caller_fp, test_context.thread()->clover_frame_frontier());
+    EXPECT_EQ(0u, test_context.thread()->managed_entry_depth());
+    EXPECT_EQ(nullptr, test_context.thread()->published_walk());
     EXPECT_TRUE(test_context.thread()->has_pending_exception());
     EXPECT_EQ(PendingExceptionKind::Object,
               test_context.thread()->pending_exception_kind());
@@ -8663,13 +8906,13 @@ TEST(Interpreter, call_clovervm_function_uses_function_call_adaptation)
     Value function = make_test_function(test_context, L"f",
                                         L"def f(a, b=32):\n"
                                         L"    return a + b\n");
-    Value *caller_fp = test_context.thread()->clover_frame_frontier();
 
     Value actual = test_context.thread()->call_clovervm_function(
         TValue<Function>::from_value_assumed(function), Value::from_smi(10));
 
     EXPECT_EQ(Value::from_smi(42), actual);
-    EXPECT_EQ(caller_fp, test_context.thread()->clover_frame_frontier());
+    EXPECT_EQ(0u, test_context.thread()->managed_entry_depth());
+    EXPECT_EQ(nullptr, test_context.thread()->published_walk());
     EXPECT_FALSE(test_context.thread()->has_pending_exception());
 }
 
@@ -8693,13 +8936,13 @@ TEST(Interpreter, call_clovervm_method_binds_class_function_receiver)
     ASSERT_TRUE(
         cls->set_own_property(test_context.thread(), method_name, method)
             .value());
-    Value *caller_fp = test_context.thread()->clover_frame_frontier();
 
     Value actual = test_context.thread()->call_clovervm_method(
         instance.raw_value(), method_name, Value::from_smi(37));
 
     EXPECT_EQ(Value::from_smi(42), actual);
-    EXPECT_EQ(caller_fp, test_context.thread()->clover_frame_frontier());
+    EXPECT_EQ(0u, test_context.thread()->managed_entry_depth());
+    EXPECT_EQ(nullptr, test_context.thread()->published_walk());
     EXPECT_FALSE(test_context.thread()->has_pending_exception());
 }
 
@@ -8724,13 +8967,13 @@ TEST(Interpreter, call_clovervm_method_calls_unbound_own_function)
         instance.extract()
             ->set_own_property(test_context.thread(), method_name, method)
             .value());
-    Value *caller_fp = test_context.thread()->clover_frame_frontier();
 
     Value actual = test_context.thread()->call_clovervm_method(
         instance.raw_value(), method_name);
 
     EXPECT_EQ(Value::from_smi(42), actual);
-    EXPECT_EQ(caller_fp, test_context.thread()->clover_frame_frontier());
+    EXPECT_EQ(0u, test_context.thread()->managed_entry_depth());
+    EXPECT_EQ(nullptr, test_context.thread()->published_walk());
     EXPECT_FALSE(test_context.thread()->has_pending_exception());
 }
 
@@ -8754,13 +8997,13 @@ TEST(Interpreter, call_clovervm_method_uses_function_call_adaptation)
     ASSERT_TRUE(
         cls->set_own_property(test_context.thread(), method_name, method)
             .value());
-    Value *caller_fp = test_context.thread()->clover_frame_frontier();
 
     Value actual = test_context.thread()->call_clovervm_method(
         instance.raw_value(), method_name);
 
     EXPECT_EQ(Value::from_smi(42), actual);
-    EXPECT_EQ(caller_fp, test_context.thread()->clover_frame_frontier());
+    EXPECT_EQ(0u, test_context.thread()->managed_entry_depth());
+    EXPECT_EQ(nullptr, test_context.thread()->published_walk());
     EXPECT_FALSE(test_context.thread()->has_pending_exception());
 }
 
@@ -8993,13 +9236,13 @@ TEST(Interpreter, call_clovervm_method_reports_missing_method)
         NativeLayoutId::Instance);
     Instance *instance =
         test_context.thread()->make_internal_raw<Instance>(cls);
-    Value *caller_fp = test_context.thread()->clover_frame_frontier();
 
     Value actual = test_context.thread()->call_clovervm_method(
         Value::from_oop(instance), method_name);
 
     EXPECT_TRUE(actual.is_exception_marker());
-    EXPECT_EQ(caller_fp, test_context.thread()->clover_frame_frontier());
+    EXPECT_EQ(0u, test_context.thread()->managed_entry_depth());
+    EXPECT_EQ(nullptr, test_context.thread()->published_walk());
     expect_thread_python_error(test_context.thread(), L"AttributeError", L"");
     test_context.thread()->clear_pending_exception();
 }
@@ -9020,13 +9263,13 @@ TEST(Interpreter, call_clovervm_method_reports_non_callable_method)
     ASSERT_TRUE(cls->set_own_property(test_context.thread(), method_name,
                                       Value::from_smi(7))
                     .value());
-    Value *caller_fp = test_context.thread()->clover_frame_frontier();
 
     Value actual = test_context.thread()->call_clovervm_method(
         Value::from_oop(instance), method_name);
 
     EXPECT_TRUE(actual.is_exception_marker());
-    EXPECT_EQ(caller_fp, test_context.thread()->clover_frame_frontier());
+    EXPECT_EQ(0u, test_context.thread()->managed_entry_depth());
+    EXPECT_EQ(nullptr, test_context.thread()->published_walk());
     expect_thread_python_error(test_context.thread(), L"TypeError",
                                L"object is not callable");
     test_context.thread()->clear_pending_exception();
@@ -9042,7 +9285,7 @@ static Value native_poll(ThreadState *thread, Value argument)
     thread->poll_safepoint();
     EXPECT_EQ(before + 1, vm->collection_statistics().full.count);
     EXPECT_EQ(thread, ThreadState::get_active_or_null());
-    expect_native_frame_chain_reaches_sentinel(thread);
+    EXPECT_NE(nullptr, innermost_interpreted_frame());
     list.extract()->append(thread, Value::from_smi(42));
     return list.raw_value();
 }
@@ -9061,6 +9304,81 @@ TEST(Interpreter, native_poll_repairs_native_and_managed_roots)
         context, code, L"poll",
         make_intrinsic_function(&context.vm(), native_poll));
     EXPECT_EQ(Value::True(), context.thread()->run_clovervm_code_object(code));
+}
+
+TEST(Interpreter, nested_arguments_survive_collection_during_evaluation)
+{
+    test::VmTestContext context;
+    ThreadState::ActivationScope active(context.thread());
+    CodeObject *code = context.compile_file(LR"(
+events = []
+
+def mark(n):
+    events.append(n)
+    return [n]
+
+def pair(a, b):
+    return a, b
+
+def target(a, b, c):
+    return a, b, c
+
+class Receiver:
+    def method(self, a, b, c=7):
+        return self, a, b, c
+
+def run(receiver):
+    first = []
+    result = target(first, pair(mark(1), pair(mark(2), poll(mark(3)))), poll(mark(4)))
+    assert result[0] is first
+    assert result[1] == ([1], ([2], [3, 42]))
+    assert result[2] == [4, 42]
+
+    result = target(c=first, b=pair(mark(5), poll(mark(6))), a=mark(7))
+    assert result[0] == [7] and result[1] == ([5], [6, 42])
+    assert result[2] is first
+
+    result = receiver.method(first, b=pair(mark(8), poll(mark(9))))
+    assert result[0] is receiver and result[1] is first
+    assert result[2] == ([8], [9, 42]) and result[3] == 7
+    assert events == [1, 2, 3, 4, 5, 6, 7, 8, 9]
+
+run(Receiver())
+events.clear()
+run(Receiver())
+True
+)");
+    store_global_to_module_for_test(
+        context, code, L"poll",
+        make_intrinsic_function(&context.vm(), native_poll));
+    EXPECT_EQ(Value::True(), context.thread()->run_clovervm_code_object(code));
+}
+
+TEST(Interpreter, expanded_call_site_recovers_after_duplicate_argument)
+{
+    test::VmTestContext context;
+    EXPECT_EQ(Value::True(), context.run_file(LR"(
+calls = []
+
+def target(a, b=7):
+    calls.append(b)
+    return a
+
+def run():
+    live = []
+    for kwargs in ({"b": 1}, {"a": 2}, {}, {"b": 3}):
+        try:
+            result = target(live, **kwargs)
+        except TypeError:
+            assert "a" in kwargs
+        else:
+            assert "a" not in kwargs
+            assert result is live
+    assert calls == [1, 7, 3]
+
+run()
+True
+)"));
 }
 
 TEST(Interpreter, call_intrinsic_one_arg_function)
@@ -13273,7 +13591,7 @@ make_method_load_test_code(test::VmTestContext &context,
             builder
                 .allocate_constant(interned_string(context.thread(), attribute))
                 .value();
-        builder.emit_mov(0, pair[1], 0).value();
+        builder.emit_mov(0, pair[1], parameter_register(0)).value();
 
         JumpTarget handler(&builder);
         ExceptionTableRangeBuilder protected_load(&builder, handler);
@@ -13281,7 +13599,7 @@ make_method_load_test_code(test::VmTestContext &context,
         protected_load.close();
 
         JumpTarget return_receiver(&builder);
-        builder.emit_ldar(0, 1).value();
+        builder.emit_ldar(0, parameter_register(1)).value();
         builder.emit_jump_if_true(0, return_receiver).value();
         builder.emit_ldar(0, pair[0]).value();
         builder.emit_return(0).value();
@@ -13360,9 +13678,9 @@ TEST(Interpreter, load_method_pair_decodes_as_one_instruction)
     ASSERT_EQ(test.load_pc + 4, load.continuation_pc_offset());
     EXPECT_EQ(test.load_pc + 6, load.next_pc_offset());
     ASSERT_EQ(4u, load.operands().size());
-    EXPECT_EQ(test.pair_reg + 1, load.operands()[0].value);
+    EXPECT_EQ(test.pair_reg - 1, load.operands()[0].value);
     EXPECT_EQ(test.pair_reg, load.operands()[3].value);
-    int32_t pair_offset = test.code->frame_offset_for_register(test.pair_reg);
+    int32_t pair_offset = test.pair_reg;
     ASSERT_EQ(1u, load.sources().size());
     EXPECT_EQ(pair_offset - 1, load.sources()[0].frame_offset);
     ASSERT_EQ(3u, load.destinations().size());
@@ -13535,7 +13853,7 @@ with_property = WithProperty()
     uint32_t attr_name =
         attr_builder.allocate_constant(interned_string(thread, L"method"))
             .value();
-    attr_builder.emit_load_attr(0, 0, attr_name).value();
+    attr_builder.emit_load_attr(0, parameter_register(0), attr_name).value();
     attr_builder.emit_return(0).value();
     CodeObject *attr_code = attr_builder.finalize().value();
     StackRoot<TValue<Function>> load_attr(
@@ -13605,11 +13923,10 @@ static void check_method_load_return_safepoint(
     EXPECT_EQ(code->interpreted_pc_for_offset(pc_offset), record.resume_pc);
     EXPECT_EQ(accumulator, record.accumulator_or_not_present);
     ASSERT_TRUE(accumulator.is_collectible_ptr());
-    for(Value *slot = record.frame_low();
-        slot < thread->clover_frame_sentinel(); ++slot)
-    {
-        EXPECT_NE(accumulator, *slot);
-    }
+    visit_native_stack_root_slots(
+        NativeStackWalk::from_native_safepoint(), [&](HeapReferenceSlot slot) {
+            EXPECT_NE(accumulator.as.ptr, slot.load_pointer());
+        });
     auto roots = cl::test::collect_thread_roots(*thread);
     EXPECT_TRUE(roots.contains(accumulator.as.ptr));
 }
@@ -13744,12 +14061,13 @@ make_method_call_test_code(test::VmTestContext &context, Bytecode opcode,
             uint32_t attr =
                 builder.allocate_constant(interned_string(thread, *attribute))
                     .value();
-            builder.emit_load_method(0, 0, attr, pair[0]).value();
+            builder.emit_load_method(0, parameter_register(0), attr, pair[0])
+                .value();
         }
         else
         {
-            builder.emit_mov(0, pair[0], 0).value();
-            builder.emit_mov(0, pair[1], 1).value();
+            builder.emit_mov(0, pair[0], parameter_register(0)).value();
+            builder.emit_mov(0, pair[1], parameter_register(1)).value();
         }
         for(uint32_t i = 0; i < n_pos_args; ++i)
         {
@@ -13837,16 +14155,14 @@ class ClassMethod:
         EXPECT_EQ(test.call_pc + (keyword ? 7 : 4),
                   instruction.next_pc_offset());
         ASSERT_EQ(keyword ? 4u : 3u, instruction.sources().size());
-        int32_t pair_offset =
-            test.code->frame_offset_for_register(test.pair_reg);
+        int32_t pair_offset = test.pair_reg;
         for(int32_t i = 0; i < 3; ++i)
         {
             EXPECT_EQ(pair_offset - i, instruction.sources()[i].frame_offset);
         }
         if(keyword)
         {
-            EXPECT_EQ(test.code->frame_offset_for_register(test.keyword_reg),
-                      instruction.sources()[3].frame_offset);
+            EXPECT_EQ(test.keyword_reg, instruction.sources()[3].frame_offset);
         }
         ASSERT_EQ(1u, instruction.destinations().size());
         EXPECT_TRUE(instruction.destinations()[0].is_accumulator());
@@ -13950,7 +14266,7 @@ def plain_keyword(*, flag):
     }
 }
 
-TEST(Interpreter, call_method_keyword_replays_default_and_collector_adaptation)
+TEST(Interpreter, call_method_keyword_replays_defaults_and_varargs_with_kwargs)
 {
     test::VmTestContext context;
     ThreadState *thread = context.thread();
@@ -14011,7 +14327,10 @@ second = Receiver()
             EXPECT_EQ(Value::from_smi(13), tuple->item_unchecked(3));
             EXPECT_EQ(Value::from_smi(test_case.last_value),
                       tuple->item_unchecked(4));
-            EXPECT_EQ(test_case.adaptation, cache.adaptation);
+            ASSERT_EQ(keyword_adaptation_entry(test_case.adaptation),
+                      cache.adaptation_entry);
+            EXPECT_EQ(test_case.adaptation,
+                      adaptation_kind(cache.adaptation_entry));
             EXPECT_EQ(CallTargetGuardKind::ExactCallable, cache.guard.kind);
             EXPECT_EQ(ReceiverBinding::None, cache.receiver_binding);
             EXPECT_EQ(3u, cache.n_pos_args);
@@ -14047,9 +14366,9 @@ static void check_return_continuation_roots(void *opaque, ThreadState *thread,
 
     EXPECT_EQ(accumulator, record.accumulator_or_not_present);
     EXPECT_EQ(Value::from_oop(code), record.active_code_object_or_not_present);
-    ASSERT_TRUE(code->has_continuation_slots());
-    Value *prefix = fp - code->get_interpreter_below_fp_slots() + 1;
-    EXPECT_EQ(record.frame_low(), prefix - 1);
+
+    Value *prefix = fp + FrameHeaderContinuationOffset;
+    EXPECT_EQ(record.frame_low(), code->interpreter_frame_low(fp));
     EXPECT_TRUE(prefix[0].is_smi());
     Value saved_operand = prefix[-1];
     ASSERT_TRUE(saved_operand.is_collectible_ptr());
@@ -14057,8 +14376,8 @@ static void check_return_continuation_roots(void *opaque, ThreadState *thread,
     auto roots = cl::test::collect_thread_roots(*thread);
     EXPECT_TRUE(roots.contains(object));
     bool saw_saved_operand = false;
-    visit_managed_frame_root_slots(
-        *thread, record, [&](HeapReferenceSlot slot) {
+    visit_native_stack_root_slots(
+        NativeStackWalk::from_native_safepoint(), [&](HeapReferenceSlot slot) {
             saw_saved_operand |= slot.load_pointer() == object;
         });
     EXPECT_TRUE(saw_saved_operand);
@@ -14133,9 +14452,12 @@ inputs = (original, replacement)
     const uint32_t offset = bytecode_length(Bytecode::Enter);
     ASSERT_NE(rewrite.from->interpreted_pc_for_offset(offset),
               rewrite.to->interpreted_pc_for_offset(offset));
-    Value *fp = prepare_native_return_wrapper_frame(thread, *rewrite.from);
-    std::fill(rewrite.from->interpreter_frame_low(fp), fp,
-              Value::not_present());
+    std::vector<Value> frame(rewrite.from->interpreter_above_fp_slots +
+                                 rewrite.from->get_interpreter_below_fp_slots(),
+                             Value::not_present());
+    Value *fp =
+        rewrite.from->interpreter_frame_pointer(frame.data() + frame.size());
+    fp[FrameHeaderCodeObjectOffset] = Value::from_oop(rewrite.from);
     context.vm().start_forcing_safepoints(
         cl::SafepointAction::ExplicitFullCollection);
 
@@ -14194,7 +14516,6 @@ inputs = (original, replacement)
             EXPECT_FALSE(thread->has_pending_exception());
         }
     }
-    thread->restore_native_caller(fp);
 }
 
 TEST(Interpreter, immediate_operator_retry_preserves_operand_and_inplace_table)
@@ -14393,8 +14714,8 @@ inputs = (x, y, replacement_x, replacement_y)
                     slot.rewrite_pointer(cells->item_unchecked(3).as.ptr);
                 }
             };
-            visit_managed_frame_root_slots(*thread, record, rewrite);
-            thread->visit_published_root_slots(rewrite);
+            visit_native_stack_root_slots(
+                NativeStackWalk::from_native_safepoint(), rewrite);
             thread->visit_native_root_slots(rewrite);
             EXPECT_EQ(cells->item_unchecked(3), *state.saved_y);
             state.rewrote = true;
@@ -14579,7 +14900,8 @@ True
                    interned_string(thread, L"no_slots"))))
             {
                 EXPECT_EQ(bytecode_length(Bytecode::Enter), pc_offset);
-                EXPECT_EQ(0u, code->get_interpreter_below_fp_slots());
+                EXPECT_EQ(FrameBelowFpSlots,
+                          code->get_interpreter_below_fp_slots());
                 ++observation.no_slot_calls;
                 if(observation.mode == test::ReclamationMode::Regular)
                     thread->get_machine()->request_collection(
@@ -14604,11 +14926,13 @@ True
             EXPECT_EQ(target, record.accumulator_or_not_present);
 
             uint32_t n_slots = code->get_interpreter_below_fp_slots();
-            ASSERT_TRUE(code->has_continuation_slots());
-            EXPECT_EQ(code->get_padded_n_ordinary_below_frame_slots() + 2,
+
+            EXPECT_EQ(code->get_padded_n_ordinary_below_frame_slots() +
+                          FrameBelowFpSlots,
                       n_slots);
             EXPECT_EQ(fp - n_slots, record.frame_low());
-            for(Value *slot = fp - n_slots; slot < fp; ++slot)
+            for(Value *slot = fp - n_slots;
+                slot < fp + FrameHeaderCodeObjectOffset; ++slot)
             {
                 EXPECT_EQ(Value::not_present(), *slot);
             }
@@ -14616,15 +14940,15 @@ True
             Value *caller_fp = decode_frame_payload_ptr<Value *>(
                 fp[FrameHeaderPreviousFpOffset]);
             CodeObject *caller =
-                fp[FrameHeaderReturnCodeObjectOffset].get_ptr<CodeObject>();
+                caller_fp[FrameHeaderCodeObjectOffset].get_ptr<CodeObject>();
             EXPECT_EQ(caller_fp - caller->get_interpreter_below_fp_slots(),
-                      fp + FrameHeaderSize + code->get_padded_n_parameters());
+                      fp + FrameAboveFpSlots + code->get_padded_n_parameters());
             RegisterIndex held_reg =
                 caller->get_local_scope_ptr()->lookup_slot_index_local(
                     interned_string(thread, L"held"));
             ASSERT_GE(held_reg, 0);
-            Value held = caller_fp[caller->frame_offset_for_register(held_reg)];
-            Value argument = fp[code->frame_offset_for_register(0)];
+            Value held = caller_fp[caller->register_for_scope_slot(held_reg)];
+            Value argument = fp[parameter_register(0)];
             ASSERT_TRUE(held.is_collectible_ptr());
             ASSERT_TRUE(argument.is_collectible_ptr());
 
@@ -14635,8 +14959,9 @@ True
 
             bool saw_held = false;
             bool saw_argument = false;
-            visit_managed_frame_root_slots(
-                *thread, record, [&](HeapReferenceSlot slot) {
+            visit_native_stack_root_slots(
+                NativeStackWalk::from_native_safepoint(),
+                [&](HeapReferenceSlot slot) {
                     HeapObject *object = slot.load_pointer();
                     saw_held |= object == held.as.ptr;
                     saw_argument |= object == argument.as.ptr;
@@ -14732,10 +15057,10 @@ True
             Value *caller_fp = decode_frame_payload_ptr<Value *>(
                 fp[FrameHeaderPreviousFpOffset]);
             auto *caller =
-                fp[FrameHeaderReturnCodeObjectOffset].get_ptr<CodeObject>();
+                caller_fp[FrameHeaderCodeObjectOffset].get_ptr<CodeObject>();
             const uint8_t *return_pc =
                 decode_frame_payload_ptr<const uint8_t *>(
-                    fp[FrameHeaderReturnPcOffset]);
+                    caller_fp[FrameHeaderSavedPcOffset]);
             if(observation.probes == 0)
             {
                 observation.caller_fp = caller_fp;
@@ -14745,9 +15070,9 @@ True
             EXPECT_EQ(observation.return_pc, return_pc);
             EXPECT_EQ(observation.probes++ == 0 ? Value::True()
                                                 : Value::False(),
-                      caller_fp[caller->frame_offset_for_register(0)]);
+                      caller_fp[parameter_register(0)]);
             EXPECT_EQ(caller_fp - caller->get_interpreter_below_fp_slots(),
-                      fp + FrameHeaderSize + code->get_padded_n_parameters());
+                      fp + FrameAboveFpSlots + code->get_padded_n_parameters());
             EXPECT_EQ(record.frame_low(),
                       fp - code->get_interpreter_below_fp_slots());
 
@@ -14755,7 +15080,7 @@ True
                 caller->get_local_scope_ptr()->lookup_slot_index_local(
                     interned_string(thread, L"held"));
             ASSERT_GE(held_reg, 0);
-            Value held = caller_fp[caller->frame_offset_for_register(held_reg)];
+            Value held = caller_fp[caller->register_for_scope_slot(held_reg)];
             ASSERT_TRUE(held.is_collectible_ptr());
             auto roots = cl::test::collect_thread_roots(*thread);
             EXPECT_TRUE(roots.contains(held.as.ptr));
@@ -14804,17 +15129,16 @@ static void check_truthiness_callback_roots(void *opaque, ThreadState *thread,
         return;
     Value *caller_fp =
         decode_frame_payload_ptr<Value *>(fp[FrameHeaderPreviousFpOffset]);
-    ASSERT_TRUE(check.caller->has_continuation_slots());
-    Value *prefix =
-        caller_fp - check.caller->get_interpreter_below_fp_slots() + 1;
-    EXPECT_EQ(prefix - 1,
-              fp + FrameHeaderSize + code->get_padded_n_parameters());
+
+    Value *prefix = caller_fp + FrameHeaderContinuationOffset;
+    EXPECT_EQ(check.caller->interpreter_frame_low(caller_fp),
+              fp + FrameAboveFpSlots + code->get_padded_n_parameters());
     EXPECT_LE(record.frame_low(), prefix - 2);
     EXPECT_EQ(Value::from_smi(int64_t(TruthResultKind::Bool)), prefix[0]);
     EXPECT_EQ(check.saves_receiver ? check.receiver.value()
                                    : Value::not_present(),
               prefix[-1]);
-    EXPECT_EQ(check.receiver.value(), prefix[-2]);
+    EXPECT_EQ(check.receiver.value(), fp[parameter_register(0)]);
     auto roots = cl::test::collect_thread_roots(*thread);
     EXPECT_TRUE(roots.contains(check.receiver.value().as.ptr));
     ++check.observations;
@@ -15741,8 +16065,7 @@ static CodeObject *make_wide_truthiness_caller(test::VmTestContext &context,
         code->code.insert(code->code.end(), {uint8_t(Bytecode::Jump), 1, 0,
                                              uint8_t(Bytecode::Return)});
     }
-    append_wide(code, prefix, Bytecode::Ldar,
-                {code->frame_offset_for_register(0)});
+    append_wide(code, prefix, Bytecode::Ldar, {parameter_register(0)});
     uint32_t head = uint32_t(code->code.size());
     if(opcode == Bytecode::ToBool || opcode == Bytecode::ToBoolNot)
         append_wide(code, prefix, opcode, {cache});
@@ -15769,8 +16092,9 @@ static CodeObject *make_wide_truthiness_caller(test::VmTestContext &context,
     // attributed here even when validation runs in the continuation.
     code->exception_table.push_back(
         {head, head + 1, uint32_t(code->code.size())});
-    append_wide(code, prefix, Bytecode::DrainActiveExceptionInto, {-1});
-    append_wide(code, prefix, Bytecode::Ldar, {-1});
+    append_wide(code, prefix, Bytecode::DrainActiveExceptionInto,
+                {local_register(0)});
+    append_wide(code, prefix, Bytecode::Ldar, {local_register(0)});
     code->code.push_back(uint8_t(Bytecode::Return));
     code->source_offsets.resize(code->code.size());
     return code;
@@ -15869,7 +16193,7 @@ TEST(Interpreter, range_prep_errors_dispatch_from_the_instruction_start)
         {OperandWidth::Default, OperandWidth::Wide16, OperandWidth::Wide32})
     {
         SCOPED_TRACE(int(width));
-        RegisterIndex reg = width == OperandWidth::Default  ? -1
+        RegisterIndex reg = width == OperandWidth::Default  ? local_register(0)
                             : width == OperandWidth::Wide16 ? -129
                                                             : -32769;
         for(auto [opcode, bad_arg]: {std::pair{Bytecode::ForPrepRange1, 1},
@@ -15914,8 +16238,10 @@ TEST(Interpreter, range_prep_errors_dispatch_from_the_instruction_start)
             code->exception_table.push_back(
                 {start, start + 1, uint32_t(code->code.size())});
             append_wide(code, Bytecode::Wide32,
-                        Bytecode::DrainActiveExceptionInto, {-1});
-            append_wide(code, Bytecode::Wide32, Bytecode::Ldar, {-1});
+                        Bytecode::DrainActiveExceptionInto,
+                        {local_register(0)});
+            append_wide(code, Bytecode::Wide32, Bytecode::Ldar,
+                        {local_register(0)});
             code->code.push_back(uint8_t(Bytecode::Return));
             code->source_offsets.resize(code->code.size());
             Value error = thread->run_clovervm_code_object(code);
@@ -15960,8 +16286,10 @@ TEST(Interpreter, wide_checked_locals_and_cells_report_the_deleted_name)
         auto builder = make_cell_test_builder(context, 0);
         Scope *scope = builder.get_local_scope_ptr();
         scope->reserve_empty_slots(thread, 32768);
-        RegisterIndex slot = scope->register_slot_index_for_write(
-            thread, interned_string(thread, L"target"));
+        RegisterIndex slot = register_for_scope_slot(
+            scope->register_slot_index_for_write(
+                thread, interned_string(thread, L"target")),
+            builder.n_parameters());
         builder.emit_mov_smi(0, slot, 42).value();
         if(opcode == Bytecode::LoadCellChecked || opcode == Bytecode::DelCell)
         {
@@ -16000,8 +16328,10 @@ TEST(Interpreter, wide_local_error_dispatches_from_the_prefix)
     auto builder = make_cell_test_builder(context, 0);
     Scope *scope = builder.get_local_scope_ptr();
     scope->reserve_empty_slots(context.thread(), 128);
-    RegisterIndex slot = scope->register_slot_index_for_write(
-        context.thread(), interned_string(context.thread(), L"target"));
+    RegisterIndex slot = register_for_scope_slot(
+        scope->register_slot_index_for_write(
+            context.thread(), interned_string(context.thread(), L"target")),
+        builder.n_parameters());
     uint32_t start = builder.emit_load_local_checked(0, slot).value();
     builder.emit_return(0).value();
     JumpTarget handler(&builder);
@@ -16022,17 +16352,18 @@ TEST(Interpreter, cell_opcodes_box_and_update_slots)
     ThreadState *thread = context.thread();
     ThreadState::ActivationScope activation(thread);
     auto builder = make_cell_test_builder(context);
-    uint32_t local =
+    RegisterIndex local = register_for_scope_slot(
         builder.get_local_scope_ptr()->register_slot_index_for_write(
-            thread, context.vm().get_or_create_interned_string_value(L"local"));
+            thread, context.vm().get_or_create_interned_string_value(L"local")),
+        builder.n_parameters());
     {
         CodeObjectBuilder::TemporaryReg alias(builder);
         CodeObjectBuilder::TemporaryReg results(builder, 6);
 
         builder.emit_lda_smi(0, 71).value();
-        builder.emit_make_cell(0, 0).value();
+        builder.emit_make_cell(0, parameter_register(0)).value();
         builder.emit_star(0, results[0]).value();
-        builder.emit_load_cell_checked(0, 0).value();
+        builder.emit_load_cell_checked(0, parameter_register(0)).value();
         builder.emit_star(0, results[1]).value();
 
         builder.emit_make_cell(0, local).value();
@@ -16104,8 +16435,11 @@ TEST(Interpreter, checked_cell_opcodes_report_the_binding_scope)
             uint32_t n_free = binding == Binding::WideFreeVar ? 129 : 1;
             if(is_free)
                 scope->reserve_empty_slots(thread, n_free - 1);
-            RegisterIndex slot = scope->register_slot_index_for_write(
-                thread, context.vm().get_or_create_interned_string_value(L"x"));
+            RegisterIndex slot = register_for_scope_slot(
+                scope->register_slot_index_for_write(
+                    thread,
+                    context.vm().get_or_create_interned_string_value(L"x")),
+                builder.n_parameters());
             StackRoot<TValue<Cell>> cell(
                 thread, thread->make_object_value<Cell>(Value::not_present()));
             StackRoot<Optional<TValue<Tuple>>> closure(
@@ -16321,7 +16655,7 @@ TEST_P(WideOperands, general_dict_probes_and_mutations)
         emit(Bytecode::Ldar, {hash});
         emit(Bytecode::DictProbeStart, {dict, generation, bucket});
         emit(Bytecode::DictProbeForInsert, {dict, bucket});
-        emit(Bytecode::Star, {-1});
+        emit(Bytecode::Star, {local_register(0)});
         emit(Bytecode::DictInsertNew,
              {dict, bucket, tombstone, hash, key, value});
     }
@@ -16330,24 +16664,24 @@ TEST_P(WideOperands, general_dict_probes_and_mutations)
     emit(Bytecode::DictProbeForLookup, {dict, bucket});
     emit(Bytecode::Star, {entry});
     emit(Bytecode::DictEntryKey, {dict});
-    emit(Bytecode::Star, {-2});
+    emit(Bytecode::Star, {local_register(1)});
     emit(Bytecode::DictEntryStillMatches,
          {dict, generation, bucket, entry, key});
-    emit(Bytecode::Star, {-3});
+    emit(Bytecode::Star, {local_register(2)});
     emit(Bytecode::MovSmi, {value, 777});
     emit(Bytecode::DictOverwriteEntry, {dict, entry, value});
     emit(Bytecode::Ldar, {entry});
     emit(Bytecode::DictEntryValue, {dict});
-    emit(Bytecode::Star, {-4});
+    emit(Bytecode::Star, {local_register(3)});
     emit(Bytecode::DictDeleteEntry, {dict, bucket});
     emit(Bytecode::Ldar, {bucket});
     emit(Bytecode::DictProbeAdvance, {dict});
-    emit(Bytecode::Star, {-5});
+    emit(Bytecode::Star, {local_register(4)});
     emit(Bytecode::MovSmi, {entry, 0});
     emit(Bytecode::DictNextEntry, {dict, entry, first - 8});
-    emit(Bytecode::Mov, {-6, first - 9});
-    emit(Bytecode::Mov, {-7, dict});
-    emit(Bytecode::CreateTuple, {-1, 7});
+    emit(Bytecode::Mov, {local_register(5), first - 9});
+    emit(Bytecode::Mov, {local_register(6), dict});
+    emit(Bytecode::CreateTuple, {local_register(0), 7});
     Value result = run();
     ASSERT_TRUE(has_native_layout<Tuple>(result));
     Tuple *values = native_cast<Tuple>(result);
@@ -16538,16 +16872,16 @@ collect
     RegisterIndex args = first - 2;
     RegisterIndex keywords = args - count;
     emit(Bytecode::CallPositional, {first, args, count, index});
-    emit(Bytecode::Star, {-1});
+    emit(Bytecode::Star, {local_register(0)});
     emit(Bytecode::CallMethodPositional, {first, count, index + 1});
-    emit(Bytecode::Star, {-2});
+    emit(Bytecode::Star, {local_register(1)});
     emit(Bytecode::CallKeyword,
          {first, args, count, keywords, count, index, index});
-    emit(Bytecode::Star, {-3});
+    emit(Bytecode::Star, {local_register(2)});
     emit(Bytecode::CallMethodKeyword,
          {first, count, keywords, count, index, index + 1});
-    emit(Bytecode::Star, {-4});
-    emit(Bytecode::CreateTuple, {-1, 4});
+    emit(Bytecode::Star, {local_register(3)});
+    emit(Bytecode::CreateTuple, {local_register(0), 4});
     finish();
     for(int pass = 0; pass < 2; ++pass)
     {
@@ -16637,10 +16971,10 @@ pair
     emit(Bytecode::MovSmi, {first - 2, 4});
     emit(Bytecode::MovSmi, {first - 3, 2});
     emit(Bytecode::CallPositional, {first, first - 2, 2, index});
-    emit(Bytecode::Star, {-1});
+    emit(Bytecode::Star, {local_register(0)});
     emit(Bytecode::CallMethodPositional, {first, 1, index + 1});
-    emit(Bytecode::Star, {-2});
-    emit(Bytecode::CreateTuple, {-1, 2});
+    emit(Bytecode::Star, {local_register(1)});
+    emit(Bytecode::CreateTuple, {local_register(0), 2});
     finish();
     for(int pass = 0; pass < 2; ++pass)
     {
@@ -16654,8 +16988,11 @@ pair
         {
             EXPECT_EQ(CallTargetGuardKind::ExactCallable,
                       caches[index + i].guard.kind);
+            EXPECT_EQ(
+                positional_adaptation_entry(FunctionCallAdaptation::FixedArity),
+                caches[index + i].adaptation_entry);
             EXPECT_EQ(FunctionCallAdaptation::FixedArity,
-                      caches[index + i].adaptation);
+                      adaptation_kind(caches[index + i].adaptation_entry));
         }
     }
 }
@@ -16708,18 +17045,18 @@ Receiver()
     for(int i = 1; i <= 3; ++i)
         emit(Bytecode::MovSmi, {first - i, i});
     emit_special_method(Bytecode::CallSpecialMethod0, L"zero");
-    emit(Bytecode::Star, {-1});
+    emit(Bytecode::Star, {local_register(0)});
     emit_special_method(Bytecode::CallSpecialMethod1, L"one");
-    emit(Bytecode::Star, {-2});
+    emit(Bytecode::Star, {local_register(1)});
     emit_special_method(Bytecode::CallSpecialMethod2, L"two");
-    emit(Bytecode::Star, {-3});
+    emit(Bytecode::Star, {local_register(2)});
     emit_special_method(Bytecode::CallSpecialMethod3, L"three");
-    emit(Bytecode::Star, {-4});
+    emit(Bytecode::Star, {local_register(3)});
     emit_special_method(Bytecode::CallSpecialMethod3, L"adapted");
-    emit(Bytecode::Star, {-5});
+    emit(Bytecode::Star, {local_register(4)});
     emit_special_method(Bytecode::CallSpecialMethod3, L"indirect");
-    emit(Bytecode::Star, {-6});
-    emit(Bytecode::CreateTuple, {-1, 6});
+    emit(Bytecode::Star, {local_register(5)});
+    emit(Bytecode::CreateTuple, {local_register(0), 6});
     finish();
     for(int pass = 0; pass < 2; ++pass)
     {
@@ -16745,15 +17082,15 @@ TEST_P(WideOperands, special_method_trusted_handlers)
     emit(Bytecode::LdaConstant, {0});
     emit(Bytecode::Star, {first});
     emit_special_method(Bytecode::CallSpecialMethod0, L"__neg__");
-    emit(Bytecode::Star, {-1});
+    emit(Bytecode::Star, {local_register(0)});
     emit(Bytecode::MovSmi, {first - 1, 0});
     emit(Bytecode::CreateList, {first - 1, 1});
     emit(Bytecode::Star, {first});
     emit(Bytecode::MovSmi, {first - 2, 42});
     emit_special_method(Bytecode::CallSpecialMethod2, L"__setitem__");
     emit_special_method(Bytecode::CallSpecialMethod1, L"__getitem__");
-    emit(Bytecode::Star, {-2});
-    emit(Bytecode::CreateTuple, {-1, 2});
+    emit(Bytecode::Star, {local_register(1)});
+    emit(Bytecode::CreateTuple, {local_register(0), 2});
     finish();
     for(int pass = 0; pass < 2; ++pass)
     {
@@ -16874,7 +17211,7 @@ Probe()
             int32_t site = int32_t(expected.size());
             emit(Bytecode::LdaSmi, {first});
             emit(Bytecode(uint8_t(reg) + variant), {first, index + site});
-            emit(Bytecode::Star, {-1 - site});
+            emit(Bytecode::Star, {local_register(site)});
             expected.push_back(first + method);
             if(smi == Bytecode::Invalid)
                 continue;
@@ -16882,12 +17219,12 @@ Probe()
             ++site;
             emit(Bytecode::Ldar, {first});
             emit(Bytecode(uint8_t(smi) + variant), {rhs, index + site});
-            emit(Bytecode::Star, {-1 - site});
+            emit(Bytecode::Star, {local_register(site)});
             expected.push_back(rhs + method);
         }
     }
     ASSERT_EQ(44u, expected.size());
-    emit(Bytecode::CreateTuple, {-1, int32_t(expected.size())});
+    emit(Bytecode::CreateTuple, {local_register(0), int32_t(expected.size())});
     finish();
     for(int pass = 0; pass < 2; ++pass)
     {
@@ -16944,14 +17281,14 @@ TEST_P(WideBinaryOperators, arithmetic_smi_boundaries_and_promotion)
         emit(Bytecode::Star, {first});
         emit(Bytecode::LdaSmi, {right});
         emit(reg, {first, index + site});
-        emit(Bytecode::Star, {-1 - site});
+        emit(Bytecode::Star, {local_register(site)});
         ++site;
         emit(Bytecode::Ldar, {first});
         emit(smi, {right, index + site});
-        emit(Bytecode::Star, {-1 - site});
+        emit(Bytecode::Star, {local_register(site)});
         ++site;
     }
-    emit(Bytecode::CreateTuple, {-1, count});
+    emit(Bytecode::CreateTuple, {local_register(0), count});
     finish();
     for(int pass = 0; pass < 2; ++pass)
     {
@@ -17050,7 +17387,7 @@ TEST_P(WideBinaryOperators, fast_paths_skip_the_prefixed_continuation)
     emit(Bytecode::InPlaceAdd, {first, index + 1});
     emit(Bytecode::AddSmi, {immediate, index + 2});
     emit(Bytecode::InPlaceAddSmi, {42, index + 3});
-    emit(Bytecode::Star, {-1});
+    emit(Bytecode::Star, {local_register(0)});
     int32_t i = 0;
     for(Bytecode opcode: {Bytecode::TestEqual, Bytecode::TestNotEqual,
                           Bytecode::TestLess, Bytecode::TestLessEqual,
@@ -17058,10 +17395,10 @@ TEST_P(WideBinaryOperators, fast_paths_skip_the_prefixed_continuation)
     {
         emit(Bytecode::LdaSmi, {8});
         emit(opcode, {first, index + 4 + i});
-        emit(Bytecode::Star, {-2 - i});
+        emit(Bytecode::Star, {local_register(1 + i)});
         ++i;
     }
-    emit(Bytecode::CreateTuple, {-1, 7});
+    emit(Bytecode::CreateTuple, {local_register(0), 7});
     Value result = run();
     ASSERT_TRUE(has_native_layout<Tuple>(result));
     Tuple *values = native_cast<Tuple>(result);
@@ -17078,12 +17415,12 @@ TEST_P(WideBinaryOperators, overflow_restores_accumulator_and_uses_wide_cache)
     code->constant_table.emplace_back(Value::from_smi(kMinSmi));
     emit(Bytecode::LdaConstant, {0});
     emit(Bytecode::AddSmi, {first, index});
-    emit(Bytecode::Star, {-1});
+    emit(Bytecode::Star, {local_register(0)});
     emit(Bytecode::MovSmi, {first, first});
     emit(Bytecode::LdaConstant, {0});
     emit(Bytecode::Add, {first, index + 1});
-    emit(Bytecode::Star, {-2});
-    emit(Bytecode::CreateTuple, {-1, 2});
+    emit(Bytecode::Star, {local_register(1)});
+    emit(Bytecode::CreateTuple, {local_register(0), 2});
     finish();
     for(int pass = 0; pass < 2; ++pass)
     {
@@ -17138,14 +17475,14 @@ class Right:
     emit(Bytecode::LdaConstant, {0});
     emit(Bytecode::Star, {first});
     emit(Bytecode::InPlaceAddSmi, {first, index});
-    emit(Bytecode::Star, {-1});
+    emit(Bytecode::Star, {local_register(0)});
     emit(Bytecode::LdaConstant, {1});
     emit(Bytecode::InPlaceAdd, {first, index + 1});
-    emit(Bytecode::Star, {-2});
+    emit(Bytecode::Star, {local_register(1)});
     emit(Bytecode::LdaConstant, {1});
     emit(Bytecode::TestLess, {first, index + 2});
-    emit(Bytecode::Star, {-3});
-    emit(Bytecode::CreateTuple, {-1, 3});
+    emit(Bytecode::Star, {local_register(2)});
+    emit(Bytecode::CreateTuple, {local_register(0), 3});
     finish();
     for(int pass = 0; pass < 2; ++pass)
     {
@@ -17296,15 +17633,15 @@ TEST_P(WideOperands, unary_smi_fast_paths_and_negation_overflow)
     code->constant_table.emplace_back(Value::from_smi(kMinSmi));
     emit(Bytecode::LdaSmi, {13});
     emit(Bytecode::Neg, {index});
-    emit(Bytecode::Star, {-1});
+    emit(Bytecode::Star, {local_register(0)});
     emit(Bytecode::Pos, {index + 1});
-    emit(Bytecode::Star, {-2});
+    emit(Bytecode::Star, {local_register(1)});
     emit(Bytecode::Invert, {index + 2});
-    emit(Bytecode::Star, {-3});
+    emit(Bytecode::Star, {local_register(2)});
     emit(Bytecode::LdaConstant, {0});
     emit(Bytecode::Neg, {index + 3});
-    emit(Bytecode::Star, {-4});
-    emit(Bytecode::CreateTuple, {-1, 4});
+    emit(Bytecode::Star, {local_register(3)});
+    emit(Bytecode::CreateTuple, {local_register(0), 4});
     finish();
     for(int i = 0; i < 2; ++i)
     {
@@ -17390,15 +17727,15 @@ TEST_P(WideOperands, item_and_membership_sites_use_wide_operator_caches)
     emit(Bytecode::SetItem, {receiver, value, index});
     emit(Bytecode::Ldar, {key});
     emit(Bytecode::GetItem, {receiver, index + 1});
-    emit(Bytecode::Star, {-1});
+    emit(Bytecode::Star, {local_register(0)});
     emit(Bytecode::Ldar, {receiver});
     emit(Bytecode::Contains, {value, index + 2});
-    emit(Bytecode::Star, {-2});
+    emit(Bytecode::Star, {local_register(1)});
     emit(Bytecode::Ldar, {key});
     emit(Bytecode::DelItem, {receiver, index + 3});
     emit(Bytecode::GetItemFrom, {receiver, key, index + 4});
-    emit(Bytecode::Star, {-3});
-    emit(Bytecode::CreateTuple, {-1, 3});
+    emit(Bytecode::Star, {local_register(2)});
+    emit(Bytecode::CreateTuple, {local_register(0), 3});
     finish();
     for(int i = 0; i < 2; ++i)
     {
@@ -17668,14 +18005,14 @@ TEST_P(WideOperands, global_cache_indices_expand_independently_of_the_name)
     ThreadState *thread = context.thread();
 
     emit(Bytecode::LdaGlobal, {0, index});
-    emit(Bytecode::Star, {-1});
+    emit(Bytecode::Star, {local_register(0)});
     emit(Bytecode::LdaSmi, {42});
     emit(Bytecode::StaGlobal, {0, index});
     emit(Bytecode::LdaSmi, {73});
     emit(Bytecode::LdaGlobalTo, {0, index + 1, first});
-    emit(Bytecode::Star, {-2});
-    emit(Bytecode::Mov, {-3, first});
-    emit(Bytecode::CreateTuple, {-1, 3});
+    emit(Bytecode::Star, {local_register(1)});
+    emit(Bytecode::Mov, {local_register(2), first});
+    emit(Bytecode::CreateTuple, {local_register(0), 3});
 
     finish();
 
@@ -17775,9 +18112,9 @@ TEST_P(WideOperands, keyword_preparation_resumes_after_each_helper)
         emit(Bytecode::MergeCallKeywords, {callable, dest});
         emit(Bytecode::MovSmi, {value, 33});
         emit(Bytecode::AddCallKeyword, {callable, dest, index + 2, value});
-        emit(Bytecode::Mov, {-1 - i, dest});
+        emit(Bytecode::Mov, {local_register(i), dest});
     }
-    emit(Bytecode::CreateTuple, {-1, 2});
+    emit(Bytecode::CreateTuple, {local_register(0), 2});
     Value result = run();
     ASSERT_TRUE(has_native_layout<Tuple>(result));
     for(size_t i = 0; i < 2; ++i)
@@ -17809,20 +18146,20 @@ TEST(Interpreter, imports_read_wide_name_indices)
 
 TEST_P(WideOperands, prepared_frames_resume_after_each_call)
 {
-    auto builder = make_cell_test_builder(context, ClassBodyParameterCount);
-    builder.emit_ldar(0, 1).value();
+    auto builder = make_cell_test_builder(context, 2);
+    builder.emit_ldar(0, parameter_register(1)).value();
     builder.emit_return(0).value();
     code->constant_table.resize(index, Member<Value>(Value::None()));
     code->constant_table.emplace_back(
-        Value::from_oop(builder.finalize().value()));
+        builder.finalize_immortal_function(&context.vm()).value().raw_value());
     emit(Bytecode::MovSmi, {first, 10});
     emit(Bytecode::MovSmi, {first - 1, 42});
-    emit(Bytecode::CreateClass, {index, first});
-    emit(Bytecode::Star, {-1});
+    emit(Bytecode::CallPrepared, {index, first, 2});
+    emit(Bytecode::Star, {local_register(0)});
     emit(Bytecode::MovSmi, {first - 1, 73});
-    emit(Bytecode::CallCodeObject, {index, first, 2});
-    emit(Bytecode::Star, {-2});
-    emit(Bytecode::CreateTuple, {-1, 2});
+    emit(Bytecode::CallPrepared, {index, first, 2});
+    emit(Bytecode::Star, {local_register(1)});
+    emit(Bytecode::CreateTuple, {local_register(0), 2});
     Value result = run();
     ASSERT_TRUE(has_native_layout<Tuple>(result));
     EXPECT_EQ(Value::from_smi(42),
@@ -17870,7 +18207,7 @@ TEST(Interpreter, wide_create_os_error_uses_the_dynamic_class_register)
         auto builder = make_cell_test_builder(context);
         {
             CodeObjectBuilder::TemporaryReg slots(builder, padding + 1);
-            builder.emit_ldar(0, 0).value();
+            builder.emit_ldar(0, parameter_register(0)).value();
             builder.emit_star(0, slots[padding]).value();
             builder.emit_lda_none(0).value();
             builder.emit_create_os_error(0, slots[padding]).value();
@@ -17942,7 +18279,7 @@ TEST(Interpreter, wide_constant_loads_and_function_creation)
             builder.set_n_freevars(1);
             builder.emit_copy_free_vars(0).value();
         }
-        builder.emit_ldar(0, 0).value();
+        builder.emit_ldar(0, parameter_register(0)).value();
         builder.emit_return(0).value();
         CodeObject *target = builder.finalize().value();
 
@@ -18017,10 +18354,15 @@ TEST(Interpreter, closure_creation_opcodes_share_code_and_keep_distinct_cells)
     ThreadState::ActivationScope activation(thread);
     auto builder = make_cell_test_builder(context);
     Scope *scope = builder.get_local_scope_ptr();
-    uint32_t first_free = scope->register_slot_index_for_write(
-        thread, context.vm().get_or_create_interned_string_value(L"first"));
-    uint32_t second_free = scope->register_slot_index_for_write(
-        thread, context.vm().get_or_create_interned_string_value(L"second"));
+    RegisterIndex first_free = register_for_scope_slot(
+        scope->register_slot_index_for_write(
+            thread, context.vm().get_or_create_interned_string_value(L"first")),
+        builder.n_parameters());
+    RegisterIndex second_free = register_for_scope_slot(
+        scope->register_slot_index_for_write(
+            thread,
+            context.vm().get_or_create_interned_string_value(L"second")),
+        builder.n_parameters());
     builder.set_n_freevars(2);
     builder.function_signature().first_default_slot = 0;
     builder.function_signature().default_presence_mask = 1;
@@ -18032,7 +18374,7 @@ TEST(Interpreter, closure_creation_opcodes_share_code_and_keep_distinct_cells)
         builder.emit_star(0, results[0]).value();
         builder.emit_load_cell_checked(0, second_free).value();
         builder.emit_star(0, results[1]).value();
-        builder.emit_mov(0, results[2], 0).value();
+        builder.emit_mov(0, results[2], parameter_register(0)).value();
         builder.emit_create_tuple(0, results[0], 4).value();
     }
     builder.emit_return(0).value();
@@ -18117,7 +18459,8 @@ TEST(Interpreter, closure_creation_opcodes_share_code_and_keep_distinct_cells)
     }
 }
 
-TEST(Interpreter, constructor_thunks_load_only_closure_backed_targets)
+TEST(Interpreter,
+     constructor_thunks_call_prepared_functions_with_or_without_closures)
 {
     for(bool is_init: {true, false})
     {
@@ -18165,14 +18508,14 @@ TEST(Interpreter, constructor_thunks_load_only_closure_backed_targets)
                                        0,
                                        uint8_t(Bytecode::Star0),
                                        uint8_t(Bytecode::Mov),
-                                       uint8_t(-2),
-                                       uint8_t(-1),
+                                       uint8_t(-6),
+                                       uint8_t(-5),
                                        uint8_t(Bytecode::Mov),
-                                       uint8_t(-3),
-                                       5,
-                                       uint8_t(Bytecode::CallCodeObject),
+                                       uint8_t(-7),
+                                       2,
+                                       uint8_t(Bytecode::CallPrepared),
                                        1,
-                                       uint8_t(-2),
+                                       uint8_t(-6),
                                        2,
                                        uint8_t(Bytecode::CheckInitReturnedNone),
                                        uint8_t(Bytecode::Ldar0),
@@ -18184,11 +18527,11 @@ TEST(Interpreter, constructor_thunks_load_only_closure_backed_targets)
                                        0,
                                        uint8_t(Bytecode::Star0),
                                        uint8_t(Bytecode::Mov),
-                                       uint8_t(-2),
-                                       5,
-                                       uint8_t(Bytecode::CallCodeObject),
+                                       uint8_t(-6),
+                                       2,
+                                       uint8_t(Bytecode::CallPrepared),
                                        1,
-                                       uint8_t(-1),
+                                       uint8_t(-5),
                                        2,
                                        uint8_t(Bytecode::Return)};
         EXPECT_EQ(expected, plain_thunk->code);
@@ -18203,18 +18546,19 @@ TEST(Interpreter, constructor_thunks_load_only_closure_backed_targets)
         builder.configure_positional_function(2);
         builder.function_signature().first_default_slot = 1;
         builder.function_signature().default_presence_mask = 1;
-        uint32_t captured_slot =
-            scope->register_slot_index_for_write(thread, captured_name);
+        RegisterIndex captured_slot = register_for_scope_slot(
+            scope->register_slot_index_for_write(thread, captured_name),
+            builder.n_parameters());
         builder.set_n_freevars(1);
         builder.emit_copy_free_vars(0).value();
         {
             CodeObjectBuilder::TemporaryReg fields(builder, is_init ? 2 : 3);
             builder.emit_load_cell_checked(0, captured_slot).value();
             builder.emit_star(0, fields[0]).value();
-            builder.emit_mov(0, fields[1], 1).value();
+            builder.emit_mov(0, fields[1], parameter_register(1)).value();
             if(!is_init)
             {
-                builder.emit_mov(0, fields[2], 0).value();
+                builder.emit_mov(0, fields[2], parameter_register(0)).value();
             }
             builder.emit_create_tuple(0, fields[0], is_init ? 2 : 3).value();
         }
@@ -18222,7 +18566,7 @@ TEST(Interpreter, constructor_thunks_load_only_closure_backed_targets)
         {
             uint32_t name =
                 builder.allocate_constant(captured_name.raw_value()).value();
-            builder.emit_store_attr(0, 0, name).value();
+            builder.emit_store_attr(0, parameter_register(0), name).value();
             builder.emit_lda_none(0).value();
         }
         builder.emit_return(0).value();
@@ -18267,21 +18611,78 @@ TEST(Interpreter, constructor_thunks_load_only_closure_backed_targets)
         ASSERT_NE(nullptr, cls.extract()->current_constructor_thunk());
         CodeObject *closure_thunk =
             cls.extract()->current_constructor_thunk()->code_object.extract();
-        expected.insert(expected.begin() + (is_init ? 12 : 9),
-                        {uint8_t(Bytecode::LdaConstant), 2});
         EXPECT_EQ(expected, closure_thunk->code);
-        ASSERT_EQ(3u, closure_thunk->constant_table.size());
-        EXPECT_EQ(Value::from_oop(target_code.get()),
-                  closure_thunk->constant_table[1].value());
-        EXPECT_EQ(target.raw_value(), closure_thunk->constant_table[2].value());
+        ASSERT_EQ(2u, closure_thunk->constant_table.size());
+        EXPECT_EQ(target.raw_value(), closure_thunk->constant_table[1].value());
     }
 }
 
-TEST(Interpreter, enter_clears_only_padded_slots_and_resume_preserves_them)
+TEST(Interpreter, each_call_replaces_the_suspended_bytecode_pc)
+{
+    test::VmTestContext context;
+    EXPECT_EQ(Value::True(), context.run_file(LR"(
+def b(fail):
+    if fail: raise ValueError()
+    return 1
+def c(fail):
+    if fail: raise ValueError()
+    return 2
+def a(first, second):
+    try:
+        x = b(first)
+    except ValueError:
+        x = 10
+    try:
+        y = c(second)
+    except ValueError:
+        y = 20
+    return x + y
+assert a(False, False) == 3
+assert a(True, False) == 12
+assert a(False, True) == 21
+assert a(True, True) == 30
+True
+)"));
+}
+
+TEST(Interpreter, argument_reservation_aligns_without_writing_slots)
 {
     test::VmTestContext context;
     ThreadState::ActivationScope activation(context.thread());
-    for(uint32_t logical_slots: {0u, 1u, 2u, 3u, 8u})
+    for(uint32_t count: {0u, 1u, 2u, 3u, 4u})
+    {
+        SCOPED_TRACE(count);
+        TValue<String> name =
+            context.vm().get_or_create_interned_string_value(L"<reservation>");
+        CodeObjectBuilder builder(&context.vm(), nullptr,
+                                  context.vm().global_builtins_module(),
+                                  context.thread()->make_internal_raw<Scope>(
+                                      context.thread(), nullptr),
+                                  name);
+        builder.configure_positional_function(count);
+        builder.emit_return_to_native(0).value();
+        CodeObject *callee = builder.finalize().value();
+
+        alignas(16) std::array<Value, 8> storage;
+        Value marker = Value::from_smi(91);
+        storage.fill(marker);
+        Value *caller_low = storage.data() + 6;
+        Value *args = callee->reserve_arguments(caller_low);
+        ASSERT_EQ(caller_low - count - (count % 2), args);
+        EXPECT_EQ(callee->interpreter_frame_pointer(caller_low),
+                  args - FrameAboveFpSlots);
+        for(Value slot: storage)
+        {
+            EXPECT_EQ(marker, slot);
+        }
+    }
+}
+
+TEST(Interpreter, enter_initializes_native_frame_before_first_poll)
+{
+    test::VmTestContext context;
+    ThreadState::ActivationScope activation(context.thread());
+    for(uint32_t logical_slots: {0u, 1u, 2u, 3u, 8u, 65534u})
     {
         SCOPED_TRACE(logical_slots);
         TValue<String> name =
@@ -18295,38 +18696,38 @@ TEST(Interpreter, enter_clears_only_padded_slots_and_resume_preserves_them)
         {
             CodeObjectBuilder::TemporaryReg slots(builder, logical_slots);
         }
+        builder.n_parameters() = 1;
+        builder.n_positional_parameters() = 1;
+        builder.function_signature().n_pos_or_kw_parameters = 1;
         builder.emit_return_to_native(0).value();
         CodeObject *code = builder.finalize().value();
         uint32_t padded_slots = (logical_slots + 1) & ~1u;
         EXPECT_EQ(padded_slots,
                   decode_instruction(*code, 0).operands()[0].value);
 
-        Value *sentinel_fp = context.thread()->clover_frame_sentinel();
-        Value *caller_low = sentinel_fp - 32;
-        Value *fp = code->interpreter_frame_pointer(caller_low);
-        for(int32_t offset = -int32_t(padded_slots) - 1; offset < 6; ++offset)
-            fp[offset] = Value::from_smi(91);
-        context.thread()->link_native_entry_frame(fp);
+        bool visited = false;
+        context.vm().set_safepoint_callback_for_testing(
+            [](void *opaque, ThreadState *, Value, Value *fp,
+               CodeObject *active, uint32_t offset,
+               const PublishedFrameState &) {
+                *static_cast<bool *>(opaque) = true;
+                EXPECT_EQ(offset, bytecode_length(Bytecode::Enter));
+                EXPECT_EQ(fp[parameter_register(0)], Value::from_smi(91));
+                EXPECT_EQ(fp[FrameHeaderCodeObjectOffset],
+                          Value::from_oop(active));
+                EXPECT_TRUE(fp[FrameHeaderSavedPcOffset].is_not_present());
+                EXPECT_TRUE(fp[FrameHeaderContinuationOffset].is_not_present());
+                EXPECT_TRUE(fp[FrameHeaderSavedOperandOffset].is_not_present());
+                for(Value *slot = active->interpreter_frame_low(fp);
+                    slot < fp - FrameBelowFpSlots; ++slot)
+                    ASSERT_TRUE(slot->is_not_present());
+            },
+            &visited);
+        context.vm().request_collection(CollectionKind::Full);
         EXPECT_EQ(Value::from_smi(0),
-                  run_interpreter(fp, code, 0, context.thread()));
-        for(uint32_t index = 1; index <= padded_slots; ++index)
-            EXPECT_EQ(Value::not_present(), fp[-int32_t(index)]);
-        EXPECT_EQ(Value::from_smi(91), fp[-int32_t(padded_slots) - 1]);
-        EXPECT_EQ(sentinel_fp, context.thread()->clover_frame_frontier());
-        EXPECT_EQ(encode_frame_payload_ptr(sentinel_fp), fp[0]);
-        for(int32_t offset = 1; offset < FrameHeaderSize; ++offset)
-            EXPECT_TRUE(fp[offset].is_not_present());
-        for(int32_t offset = FrameHeaderSize; offset < 6; ++offset)
-            EXPECT_EQ(Value::from_smi(91), fp[offset]);
-
-        if(padded_slots != 0)
-        {
-            fp[-1] = Value::from_smi(73);
-            EXPECT_EQ(Value::from_smi(0),
-                      run_interpreter(fp, code,
-                                      bytecode_length(Bytecode::Enter),
-                                      context.thread()));
-            EXPECT_EQ(Value::from_smi(73), fp[-1]);
-        }
+                  run_interpreter(Value::from_smi(91), nullptr, 0, code,
+                                  context.thread()));
+        context.vm().set_safepoint_callback_for_testing(nullptr, nullptr);
+        EXPECT_TRUE(visited);
     }
 }

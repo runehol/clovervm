@@ -48,6 +48,25 @@ namespace cl::jit
         }
     }  // namespace
 
+    TEST(AArch64Assembler, EncodesFrameRecordsAndFixedOffsetPairs)
+    {
+        uint32_t instructions[6] = {};
+        AArch64BufferAssembler assembler(instructions);
+        assembler.push_frame_record();
+        assembler.pop_frame_record();
+        assembler.emit_load_store_pair(LoadStoreOp::Load, XRegister(0),
+                                       XRegister(1), xsp, 16);
+        assembler.emit_load_store_pair(LoadStoreOp::Store, DRegister(0),
+                                       DRegister(1), xsp, 16);
+
+        EXPECT_EQ(0xa9bf7bfdu, instructions[0]);  // stp x29, x30, [sp, #-16]!
+        EXPECT_EQ(0x910003fdu, instructions[1]);  // mov x29, sp
+        EXPECT_EQ(0x910003bfu, instructions[2]);  // mov sp, x29
+        EXPECT_EQ(0xa8c17bfdu, instructions[3]);  // ldp x29, x30, [sp], #16
+        EXPECT_EQ(0xa94107e0u, instructions[4]);  // ldp x0, x1, [sp, #16]
+        EXPECT_EQ(0x6d0107e0u, instructions[5]);  // stp d0, d1, [sp, #16]
+    }
+
     TEST(AArch64Assembler, EncodesRepresentativeExactInstructions)
     {
         uint32_t instructions[27] = {};

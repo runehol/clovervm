@@ -832,10 +832,8 @@ namespace cl::jit::regalloc
         Block *entry = builder.emplace_block();
         const auto argument =
             builder.emplace_parameter<ParameterInstruction>(entry);
-        const std::array<Instruction, FrameHeaderSize> header{
+        const std::array<Instruction, FrameAboveFpSlots> header{
             builder.emplace_parameter<ParameterPointerInstruction>(entry),
-            builder.emplace_parameter<ParameterPointerInstruction>(entry),
-            builder.emplace_parameter<ParameterInstruction>(entry),
             builder.emplace_parameter<ParameterPointerInstruction>(entry)};
         const auto accumulator =
             builder.emplace_parameter<ParameterInstruction>(entry);
@@ -846,8 +844,7 @@ namespace cl::jit::regalloc
         const auto boxed =
             builder.emplace_instruction<BoxF64Instruction>(entry, F64Ref(sum));
         builder.emplace_instruction<ReturnInstruction>(
-            entry, TaggedValueRef(boxed), PointerRef(header[0]),
-            TaggedValueRef(header[2]), PointerRef(header[3]));
+            entry, TaggedValueRef(boxed), PointerRef(header[0]));
         const auto &graph = *builder.finalize();
         auto constraints_result = make_aarch64_allocation_constraints(graph);
         ASSERT_TRUE(constraints_result);

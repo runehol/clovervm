@@ -2,6 +2,32 @@ include( CTest )
 
 include(GoogleTest)
 
+if(CL_ARCH)
+    add_executable(interpreter_abi_probe interpreter_abi_probe.cpp
+        ${CL_ARCH}_interpreter_abi_probe.S)
+    if(CL_AARCH64)
+        target_sources(interpreter_abi_probe PRIVATE
+            "${PROJECT_SOURCE_DIR}/src/runtime/aarch64_strip_return_pc.S")
+    endif()
+    target_include_directories(interpreter_abi_probe PRIVATE
+        "${PROJECT_SOURCE_DIR}/src" "${PROJECT_BINARY_DIR}/src")
+    target_link_libraries(interpreter_abi_probe PRIVATE project_options project_warnings
+        absl::function_ref)
+    target_compile_options(interpreter_abi_probe PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions>)
+    set_target_properties(interpreter_abi_probe PROPERTIES
+        CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN YES)
+
+    add_test(NAME InterpreterABI COMMAND interpreter_abi_probe)
+    set_tests_properties(InterpreterABI PROPERTIES LABELS "regular;full")
+    if(NOT CMAKE_CROSSCOMPILING)
+        add_custom_target(check_interpreter_abi ALL
+            COMMAND interpreter_abi_probe
+            COMMENT "Checking interpreter preserve_none registers and tail transfers"
+            VERBATIM)
+        add_dependencies(libclovervm_objects check_interpreter_abi)
+    endif()
+endif()
+
 add_executable(test_clovervm)
 
 set_target_properties(test_clovervm PROPERTIES
@@ -63,7 +89,6 @@ target_sources(test_clovervm PRIVATE
 	test_import_system.cpp
 	test_aarch64_assembler.cpp
 	test_aarch64_allocation_constraints.cpp
-	test_aarch64_link_register_preservation.cpp
 	test_aarch64_transition.cpp
 	test_code_cache.cpp
 	test_jit_allocation_constraints.cpp
@@ -210,11 +235,15 @@ add_custom_target(check_native_module_linkage
 	USES_TERMINAL
 )
 
-if(CMAKE_SYSTEM_PROCESSOR MATCHES "^(arm64|aarch64|ARM64)$")
-	target_sources(test_clovervm PRIVATE test_aarch64_execution.cpp)
+if(CL_ARCH)
+	target_sources(test_clovervm PRIVATE test_native_stack.cpp)
 endif()
 
-if(APPLE AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(arm64|aarch64|ARM64)$")
+if(CL_AARCH64)
+	target_sources(test_clovervm PRIVATE test_aarch64_execution.cpp aarch64_test_entry.S)
+endif()
+
+if(APPLE AND CL_AARCH64)
 	target_sources(test_clovervm PRIVATE test_map_jit.cpp)
 endif()
 

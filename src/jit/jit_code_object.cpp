@@ -8,14 +8,14 @@
 
 namespace cl::jit
 {
-    JitCodeObject::JitCodeObject(CodeSlice code,
+    JitCodeObject::JitCodeObject(CodeSlice code_slice,
                                  MachineAddress interpreter_tail_entry_thunk,
                                  std::span<std::byte> constant_pool,
                                  size_t tagged_value_count,
                                  size_t encoded_code_size,
                                  FrameLayout frame_layout,
                                  ReferenceMapTable reference_maps)
-        : HeapObject(native_layout), code_(code),
+        : HeapObject(native_layout), code_slice_(code_slice),
           interpreter_tail_entry_thunk_(interpreter_tail_entry_thunk),
           constant_pool_(constant_pool),
           tagged_value_count_(tagged_value_count),
@@ -29,7 +29,7 @@ namespace cl::jit
         }
 #endif
         assert(encoded_code_size != 0);
-        assert(encoded_code_size <= code.capacity());
+        assert(encoded_code_size <= code_slice.capacity());
         assert(tagged_value_count <= constant_pool.size() / sizeof(Value));
         assert(reinterpret_cast<uintptr_t>(constant_pool.data()) %
                    alignof(Value) ==

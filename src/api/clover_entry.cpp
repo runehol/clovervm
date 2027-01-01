@@ -9,18 +9,6 @@
 
 namespace cl
 {
-    static void
-    reserve_parameter_slots_and_frame_header(ThreadState *thread,
-                                             CodeObjectBuilder *code)
-    {
-        Scope *local_scope = code->get_local_scope_ptr();
-        local_scope->reserve_empty_slots(thread, code->n_parameters());
-        uint32_t n_parameter_padding =
-            code->get_padded_n_parameters() - code->n_parameters();
-        local_scope->reserve_empty_slots(thread, n_parameter_padding);
-        local_scope->reserve_empty_slots(thread, FrameHeaderSize);
-    }
-
     Expected<CodeObject *> make_clover_function_entry_adapter_code_object(
         ThreadState *thread, VirtualMachine *vm, uint32_t n_args)
     {
@@ -37,20 +25,16 @@ namespace cl
             vm->get_default_thread(), nullptr);
         CodeObjectBuilder code(vm, nullptr, vm->global_builtins_module(),
                                local_scope, adapter_name);
-        code.n_parameters() = n_args + 1;
-        code.n_positional_parameters() = n_args + 1;
-        code.function_signature().n_pos_or_kw_parameters = n_args + 1;
-        reserve_parameter_slots_and_frame_header(vm->get_default_thread(),
-                                                 &code);
-
+        code.configure_positional_function(n_args + 1);
         {
             CodeObjectBuilder::TemporaryReg callable_reg(code);
-            CL_TRY(code.emit_mov(0, callable_reg[0], 0));
+            CL_TRY(code.emit_mov(0, callable_reg[0], parameter_register(0)));
 
             CodeObjectBuilder::TemporaryReg call_args(code, n_args);
             for(uint32_t arg_idx = 0; arg_idx < n_args; ++arg_idx)
             {
-                CL_TRY(code.emit_mov(0, call_args[arg_idx], arg_idx + 1));
+                CL_TRY(code.emit_mov(0, call_args[arg_idx],
+                                     parameter_register(arg_idx + 1)));
             }
 
             JumpTarget handler(&code);
@@ -65,7 +49,11 @@ namespace cl
             CL_TRY(handler.resolve());
             CL_TRY(code.emit_return_exception_marker_to_native(0));
         }
-        return code.finalize();
+        // Native entry runs this adapter directly, bypassing managed tier
+        // selection. It must never spend a tiering budget in Enter.
+        CodeObject *adapter = CL_TRY(code.finalize());
+        adapter->jit_tiering_budget = 0;
+        return Expected<CodeObject *>::ok(adapter);
     }
 
 }  // namespace cl

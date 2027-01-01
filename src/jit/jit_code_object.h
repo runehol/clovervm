@@ -20,15 +20,20 @@ namespace cl::jit
             NativeLayoutId::JitCodeObject;
         static constexpr Mobility mobility = Mobility::Stable;
 
-        JitCodeObject(CodeSlice code,
+        JitCodeObject(CodeSlice code_slice,
                       MachineAddress interpreter_tail_entry_thunk,
                       std::span<std::byte> constant_pool,
                       size_t tagged_value_count, size_t encoded_code_size,
                       FrameLayout frame_layout,
                       ReferenceMapTable reference_maps);
 
-        const CodeSlice &code() const { return code_; }
-        MachineAddress entry() const { return code_.execute_address(); }
+        const CodeSlice &code() const { return code_slice_; }
+        static constexpr size_t entry_offset()
+        {
+            return offsetof(JitCodeObject, code_slice_) +
+                   CodeSlice::execute_address_offset();
+        }
+        MachineAddress entry() const { return code_slice_.execute_address(); }
         MachineAddress interpreter_tail_entry_thunk() const
         {
             return interpreter_tail_entry_thunk_;
@@ -71,7 +76,7 @@ namespace cl::jit
         CL_DECLARE_STATIC_OBJECT_SIZE(JitCodeObject);
 
     private:
-        CodeSlice code_;
+        CodeSlice code_slice_;
         MachineAddress interpreter_tail_entry_thunk_;
         std::span<std::byte> constant_pool_;
         size_t tagged_value_count_;

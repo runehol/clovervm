@@ -636,15 +636,17 @@ TEST(BytecodeBuilder, mov_smi_uses_widest_of_frame_offset_and_immediate)
         {-129, 1, OperandWidth::Wide16},
         {-32768, -128, OperandWidth::Wide16},
         {-32769, 128, OperandWidth::Wide32},
-        {-1, -129, OperandWidth::Wide16},
+        {-5, -129, OperandWidth::Wide16},
         {-129, 32768, OperandWidth::Wide32},
-        {-1, INT32_MIN, OperandWidth::Wide32},
+        {-5, INT32_MIN, OperandWidth::Wide32},
     };
     uint32_t pc = builder.size();
     {
         CodeObjectBuilder::TemporaryReg regs(builder, 32769);
         for(const auto &ex: cases)
-            builder.emit_mov_smi(0, regs[-ex.offset - 1], ex.value).value();
+            builder
+                .emit_mov_smi(0, regs[local_register(0) - ex.offset], ex.value)
+                .value();
         builder.emit_ldar(0, regs[0]).value();
     }
     builder.emit_return(0).value();
@@ -705,10 +707,10 @@ TEST(BytecodeBuilder, register_transfers_select_compact_and_wide_encodings)
         {0, Bytecode::Star0, Bytecode::Ldar0, OperandWidth::Default},
         {15, Bytecode::Star15, Bytecode::Ldar15, OperandWidth::Default},
         {16, Bytecode::Star, Bytecode::Ldar, OperandWidth::Default},
-        {127, Bytecode::Star, Bytecode::Ldar, OperandWidth::Default},
-        {128, Bytecode::Star, Bytecode::Ldar, OperandWidth::Wide16},
-        {32767, Bytecode::Star, Bytecode::Ldar, OperandWidth::Wide16},
-        {32768, Bytecode::Star, Bytecode::Ldar, OperandWidth::Wide32},
+        {123, Bytecode::Star, Bytecode::Ldar, OperandWidth::Default},
+        {124, Bytecode::Star, Bytecode::Ldar, OperandWidth::Wide16},
+        {32763, Bytecode::Star, Bytecode::Ldar, OperandWidth::Wide16},
+        {32764, Bytecode::Star, Bytecode::Ldar, OperandWidth::Wide32},
     };
     builder.emit_lda_smi(0, 42).value();
     uint32_t pc = builder.size();
@@ -730,9 +732,8 @@ TEST(BytecodeBuilder, register_transfers_select_compact_and_wide_encodings)
             EXPECT_EQ(expected, op.encoded_opcode());
             EXPECT_EQ(ex.width, op.width());
             ASSERT_EQ(1u, op.operands().size());
-            EXPECT_EQ(-1 - int32_t(ex.index),
-                      code->frame_offset_for_register(
-                          op.operands()[0].register_index()));
+            EXPECT_EQ(local_register(ex.index),
+                      op.operands()[0].register_index());
             pc = op.next_pc_offset();
         }
     }
@@ -763,8 +764,8 @@ TEST(BytecodeBuilder, last_register_widens_all_six_operands)
     EXPECT_EQ(pc + 26, op.next_pc_offset());
     ASSERT_EQ(6u, op.sources().size());
     for(int i = 0; i < 5; ++i)
-        EXPECT_EQ(-1 - i, op.sources()[i].frame_offset);
-    EXPECT_EQ(-32769, op.sources()[5].frame_offset);
+        EXPECT_EQ(local_register(i), op.sources()[i].frame_offset);
+    EXPECT_EQ(local_register(32768), op.sources()[5].frame_offset);
 }
 
 TEST(BytecodeBuilder, collection_width_and_source_span_follow_base_and_count)
@@ -811,7 +812,7 @@ TEST(BytecodeBuilder, collection_width_and_source_span_follow_base_and_count)
                 opcode == Bytecode::CreateDict ? 2 * ex.count : ex.count;
             ASSERT_EQ(slots, op.sources().size());
             for(uint32_t i = 0; i < slots; ++i)
-                EXPECT_EQ(-1 - int32_t(ex.base + i),
+                EXPECT_EQ(local_register(ex.base + i),
                           op.sources()[i].frame_offset);
             pc = op.next_pc_offset();
         }
@@ -1002,10 +1003,10 @@ TEST(BytecodeBuilder, distant_registers_widen_small_global_and_attribute_sites)
     uint32_t pc = builder.size();
     {
         CodeObjectBuilder::TemporaryReg regs(builder, 32769);
-        builder.emit_lda_global_to(0, name, regs[128]).value();
-        builder.emit_store_attr(0, regs[32768], name).value();
-        builder.emit_load_attr(0, regs[128], name).value();
-        builder.emit_del_attr(0, regs[32768], name).value();
+        builder.emit_lda_global_to(0, name, regs[124]).value();
+        builder.emit_store_attr(0, regs[32764], name).value();
+        builder.emit_load_attr(0, regs[124], name).value();
+        builder.emit_del_attr(0, regs[32764], name).value();
     }
     builder.emit_return(0).value();
     CodeObject *code = builder.finalize().value();
@@ -1015,8 +1016,7 @@ TEST(BytecodeBuilder, distant_registers_widen_small_global_and_attribute_sites)
         EXPECT_EQ(offset == -129 ? OperandWidth::Wide16 : OperandWidth::Wide32,
                   op.width());
         size_t reg = op.encoded_opcode() == Bytecode::LdaGlobalTo ? 2 : 0;
-        EXPECT_EQ(offset, code->frame_offset_for_register(
-                              op.operands()[reg].register_index()));
+        EXPECT_EQ(offset, op.operands()[reg].register_index());
         pc = op.next_pc_offset();
     }
 }
@@ -1055,7 +1055,7 @@ TEST(BytecodeBuilder, operator_cache_width_scales_the_whole_bundle)
     builder.emit_return(next).value();
     CodeObject *code = builder.finalize().value();
     ASSERT_EQ(next, code->inline_caches.operator_caches.size());
-    EXPECT_TRUE(code->has_continuation_slots());
+    EXPECT_GE(code->get_interpreter_below_fp_slots(), FrameBelowFpSlots);
     for(const auto &site: sites)
     {
         BytecodeInstruction op = decode_instruction(*code, site.pc);
@@ -1111,7 +1111,7 @@ TEST(BytecodeBuilder, iterator_branches_scale_only_the_register)
     uint32_t pc = builder.size();
     {
         CodeObjectBuilder::TemporaryReg regs(builder, 32772);
-        for(uint32_t index: {128u, 32768u})
+        for(uint32_t index: {124u, 32764u})
         {
             RegisterIndex reg = regs[index];
             builder.emit_for_iter(0, reg, exit).value();
@@ -1138,8 +1138,7 @@ TEST(BytecodeBuilder, iterator_branches_scale_only_the_register)
                       jump.width());
             EXPECT_EQ(pc + (offset == -129 ? 6 : 8), jump.next_pc_offset());
             ASSERT_EQ(2u, jump.operands().size());
-            EXPECT_EQ(offset, code->frame_offset_for_register(
-                                  jump.operands()[0].register_index()));
+            EXPECT_EQ(offset, jump.operands()[0].register_index());
             EXPECT_EQ(dest, jump.jump_target_pc_offset());
             pc = jump.next_pc_offset();
         }
@@ -1347,9 +1346,8 @@ TEST(BytecodeInstruction, compact_register_forms_are_normalized)
     ASSERT_EQ(1, instruction.destinations().size());
     EXPECT_EQ(BytecodeValueLocationKind::StackSlot,
               instruction.destinations()[0].kind);
-    EXPECT_EQ(
-        code_object->frame_offset_for_register(instruction.operands()[0].value),
-        instruction.destinations()[0].frame_offset);
+    EXPECT_EQ(instruction.operands()[0].value,
+              instruction.destinations()[0].frame_offset);
     EXPECT_LT(instruction.destinations()[0].frame_offset, 0);
 }
 
@@ -1467,7 +1465,7 @@ TEST(CallTargetGuard, matches_exact_identity_or_shape_with_a_valid_cell)
     EXPECT_FALSE(shape.matches_shape(first, 1, 1));
 }
 
-TEST(KeywordCallInlineCache, copy_clones_keyword_destination_registers)
+TEST(KeywordCallInlineCache, copy_clones_keyword_destination_indices)
 {
     test::VmTestContext context;
     ThreadState::ActivationScope activation(context.thread());
@@ -1480,32 +1478,36 @@ TEST(KeywordCallInlineCache, copy_clones_keyword_destination_registers)
     InlineCacheTables live_tables;
     live_tables.keyword_call_caches.emplace_back();
     KeywordCallInlineCache &live = live_tables.keyword_call_caches[0];
+    live.adaptation_entry =
+        keyword_adaptation_entry(FunctionCallAdaptation::Full);
     live.receiver_binding = ReceiverBinding::PrependCallable;
     live.guard = CallTargetGuard::receiver_shape(
         target.value().get_ptr()->get_shape(), cell.get());
     live.n_kw_args = 3;
-    live.keyword_dest_regs = std::make_unique<int32_t[]>(live.n_kw_args);
-    live.keyword_dest_regs[0] = -1;
-    live.keyword_dest_regs[1] = -2;
-    live.keyword_dest_regs[2] = 129;
+    live.keyword_destinations = std::make_unique<int32_t[]>(live.n_kw_args);
+    live.keyword_destinations[0] = 0;
+    live.keyword_destinations[1] = UnmatchedKeyword;
+    live.keyword_destinations[2] = 129;
 
     InlineCacheTables snapshot_tables = live_tables;
     ASSERT_EQ(1, snapshot_tables.keyword_call_caches.size());
     const KeywordCallInlineCache &snapshot =
         snapshot_tables.keyword_call_caches[0];
+    EXPECT_EQ(live.adaptation_entry, snapshot.adaptation_entry);
     EXPECT_EQ(live.receiver_binding, snapshot.receiver_binding);
     EXPECT_EQ(live.guard.kind, snapshot.guard.kind);
     EXPECT_EQ(live.guard.identity, snapshot.guard.identity);
     EXPECT_EQ(live.guard.validity_cell, snapshot.guard.validity_cell);
     EXPECT_EQ(live.n_kw_args, snapshot.n_kw_args);
-    ASSERT_NE(nullptr, snapshot.keyword_dest_regs);
-    EXPECT_NE(live.keyword_dest_regs.get(), snapshot.keyword_dest_regs.get());
-    EXPECT_EQ(-1, snapshot.keyword_dest_regs[0]);
-    EXPECT_EQ(-2, snapshot.keyword_dest_regs[1]);
-    EXPECT_EQ(129, snapshot.keyword_dest_regs[2]);
+    ASSERT_NE(nullptr, snapshot.keyword_destinations);
+    EXPECT_NE(live.keyword_destinations.get(),
+              snapshot.keyword_destinations.get());
+    EXPECT_EQ(0, snapshot.keyword_destinations[0]);
+    EXPECT_EQ(UnmatchedKeyword, snapshot.keyword_destinations[1]);
+    EXPECT_EQ(129, snapshot.keyword_destinations[2]);
 
-    live.keyword_dest_regs[1] = -4;
-    EXPECT_EQ(-2, snapshot.keyword_dest_regs[1]);
+    live.keyword_destinations[1] = 4;
+    EXPECT_EQ(UnmatchedKeyword, snapshot.keyword_destinations[1]);
 }
 
 TEST(BytecodeDecoder, mixed_width_blocks_use_prefix_pcs)
@@ -1607,7 +1609,7 @@ TEST(BytecodeDecoder, wide_method_registers_and_continuation_effects)
     test::VmTestContext context;
     CodeObject *code = context.compile_file(L"pass\n");
     code->n_temporaries = 40002;
-    code->interpreter_below_fp_slots = 40002;
+    code->interpreter_below_fp_slots = 40002 + FrameBelowFpSlots;
     constexpr uint8_t wide = uint8_t(Bytecode::Wide32);
     code->code = {wide, uint8_t(Bytecode::LoadMethod),
                   0x7f, 0xff,
@@ -1626,12 +1628,10 @@ TEST(BytecodeDecoder, wide_method_registers_and_continuation_effects)
     EXPECT_EQ(14u, method.continuation_pc_offset());
     EXPECT_EQ(20u, method.next_pc_offset());
     ASSERT_EQ(4u, method.operands().size());
-    EXPECT_EQ(code->register_for_frame_offset(-129),
-              method.operands()[0].value);
+    EXPECT_EQ(-129, method.operands()[0].value);
     EXPECT_EQ(0x80000000u, method.operands()[1].value);
     EXPECT_EQ(65536, method.operands()[2].value);
-    EXPECT_EQ(code->register_for_frame_offset(-40000),
-              method.operands()[3].value);
+    EXPECT_EQ(-40000, method.operands()[3].value);
     EXPECT_EQ(-129, method.sources().front().frame_offset);
     EXPECT_EQ(-40000, method.destinations()[0].frame_offset);
     EXPECT_EQ(-40001, method.destinations()[1].frame_offset);
@@ -1644,13 +1644,13 @@ TEST(BytecodeDecoder, wide_method_registers_and_continuation_effects)
 
     EXPECT_EQ(
         "Code object:\n"
-        "    0 Wide32 LoadMethod r128, c[2147483648], read_ic[65536], r39999\n",
+        "    0 Wide32 LoadMethod r124, c[2147483648], read_ic[65536], r39995\n",
         fmt::to_string(*code));
     fmt::memory_buffer buffer;
     auto out = std::back_inserter(buffer);
     fmt::formatter<CodeObject> formatter;
     EXPECT_EQ(20u, formatter.disassemble_instruction(*code, out, finish));
-    EXPECT_EQ("   14 Wide32 FinishLoadMethod r39999\n", fmt::to_string(buffer));
+    EXPECT_EQ("   14 Wide32 FinishLoadMethod r39995\n", fmt::to_string(buffer));
 }
 
 TEST(BytecodeDisassembly, wide_register_spans)
@@ -1658,13 +1658,13 @@ TEST(BytecodeDisassembly, wide_register_spans)
     test::VmTestContext context;
     CodeObject *code = context.compile_file(L"pass\n");
     code->n_temporaries = 600;
-    code->interpreter_below_fp_slots = 600;
+    code->interpreter_below_fp_slots = 600 + FrameBelowFpSlots;
     constexpr uint8_t wide = uint8_t(Bytecode::Wide16);
     code->code = {wide, uint8_t(Bytecode::CreateDict),
                   0x7f, 0xff,
                   0x80, 0,
                   wide, uint8_t(Bytecode::CallPositional),
-                  0xff, 0xff,
+                  0xfb, 0xff,
                   0x7f, 0xff,
                   0,    1,
                   1,    1,
@@ -1674,9 +1674,9 @@ TEST(BytecodeDisassembly, wide_register_spans)
                   2,    1};
     code->source_offsets.resize(code->code.size());
     EXPECT_EQ("Code object:\n"
-              "    0 Wide16 CreateDict {r128..r383}\n"
-              "    6 Wide16 CallPositional r0, {r128..r383}, call_ic[257]\n"
-              "   16 Wide16 CallMethodPositional {r128..r385}, call_ic[258]\n",
+              "    0 Wide16 CreateDict {r124..r379}\n"
+              "    6 Wide16 CallPositional r0, {r124..r379}, call_ic[257]\n"
+              "   16 Wide16 CallMethodPositional {r124..r381}, call_ic[258]\n",
               fmt::to_string(*code));
 }
 
@@ -2404,6 +2404,9 @@ TEST(BytecodeInstruction, call_keyword_builders_and_traversal_effects)
     auto next = find_instruction(*code, Bytecode::DictNextEntry);
     ASSERT_EQ(2u, next.sources().size());
     ASSERT_EQ(5u, next.destinations().size());
+    for(uint32_t i = 0; i < 3; ++i)
+        EXPECT_EQ(local_register(3 + i),
+                  next.destinations()[1 + i].frame_offset);
     auto insert =
         find_instruction(*code, Bytecode::DictTryStringKeyedInsertIfAbsent);
     ASSERT_EQ(3u, insert.sources().size());
@@ -2425,7 +2428,7 @@ TEST(BytecodeBuilder, empty_temporary_range_grows_contiguously)
             context.vm().get_or_create_interned_string_value(L"<call-range>"));
         {
             TemporaryReg prefix(builder, prefix_size);
-            RegisterIndex first_free = prefix[prefix_size - 1] + 1;
+            RegisterIndex first_free = prefix[prefix_size - 1] - 1;
             {
                 TemporaryReg args(builder, 0);
                 {
@@ -2437,13 +2440,13 @@ TEST(BytecodeBuilder, empty_temporary_range_grows_contiguously)
                 EXPECT_EQ(first, args[0]);
                 {
                     TemporaryReg scratch(builder);
-                    EXPECT_EQ(first + 1, scratch[0]);
+                    EXPECT_EQ(first - 1, scratch[0]);
                 }
                 TemporaryReg moved(std::move(args));
-                EXPECT_EQ(first + 1, moved.append());
-                EXPECT_EQ(first + 2, moved.append());
+                EXPECT_EQ(first - 1, moved.append());
+                EXPECT_EQ(first - 2, moved.append());
                 EXPECT_EQ(first, moved[0]);
-                EXPECT_EQ(first + 2, moved[2]);
+                EXPECT_EQ(first - 2, moved[2]);
             }
             TemporaryReg restored(builder);
             EXPECT_EQ(first_free, restored[0]);
@@ -2497,10 +2500,10 @@ TEST(BytecodeBuilder, keyword_values_can_precede_or_follow_call_arguments)
         ASSERT_EQ(count, call.sources().size());
         EXPECT_EQ(keyword_offset, call.sources().back().frame_offset);
     };
-    check(before, 4, -1);
-    check(after, 4, -4);
-    check(keyword_only, 3, -3);
-    check(function, 3, -3);
+    check(before, 4, -5);
+    check(after, 4, -8);
+    check(keyword_only, 3, -7);
+    check(function, 3, -7);
 }
 
 #ifndef NDEBUG
@@ -2539,6 +2542,24 @@ TEST(BytecodeBuilderDeathTest, call_argument_span_must_fit_allocated_registers)
     CodeObjectBuilder::TemporaryReg regs(builder, 2);
     EXPECT_DEATH((void)builder.emit_call_positional(0, regs[0], regs[1], 2),
                  "temporary_reg");
+}
+
+TEST(BytecodeBuilderDeathTest, explicit_ranges_require_temporaries)
+{
+    test::VmTestContext context;
+    ThreadState::ActivationScope activation(context.thread());
+    Scope *scope =
+        context.thread()->make_internal_raw<Scope>(context.thread(), nullptr);
+    CodeObjectBuilder builder(
+        context.thread(), nullptr, context.vm().global_builtins_module(), scope,
+        context.vm().get_or_create_interned_string_value(L"<ranges>"));
+    builder.configure_positional_function(2);
+    scope->reserve_empty_slots(context.thread(), 1);
+    CodeObjectBuilder::TemporaryReg regs(builder, 2);
+    EXPECT_DEATH((void)builder.emit_create_tuple(0, parameter_register(0), 2),
+                 "first_temporary_reg");
+    EXPECT_DEATH((void)builder.emit_create_tuple(0, local_register(0), 2),
+                 "first_temporary_reg");
 }
 
 TEST(BytecodeBuilderDeathTest, append_requires_topmost_range)
@@ -2590,7 +2611,7 @@ TEST(BytecodeInstruction, enter_patches_even_count_without_moving_body_or_jumps)
     EXPECT_TRUE(enter.sources().empty());
     ASSERT_EQ(3u, enter.destinations().size());
     for(uint32_t i = 0; i < 3; ++i)
-        EXPECT_EQ(-int32_t(i) - 1, enter.destinations()[i].frame_offset);
+        EXPECT_EQ(local_register(i), enter.destinations()[i].frame_offset);
     EXPECT_EQ(3u, jump_pc);
     EXPECT_EQ(return_pc,
               decode_instruction(*code, jump_pc).jump_target_pc_offset());

@@ -301,21 +301,24 @@ availability of the compiler itself: other builds may still compile and inspect
 AArch64 code explicitly.
 
 Each `CodeObject` owns a nullable published `JitCodeObject` and a saturating
-countdown initialized to 100 adapted Python calls. After call adaptation has
-constructed the ordinary callee frame, the shared function-entry path follows
-this order:
+countdown initialized to 100. Native entry adapters have a zero budget
+because they run directly in the interpreter.
 
-1. Look for published code, even when automatic tiering is disabled.
-2. If absent and tiering is enabled, decrement the nonzero countdown. A
-   transition from one to zero synchronously invokes compilation exactly
-   once. Success publishes the `JitCodeObject` for use starting with this
-   call. Failure leaves the countdown at zero.
-3. [Enter published code](../src/runtime/interpreter.cpp) for up to eight
-   logical parameters. Otherwise dispatch to the interpreter. Compiled
-   entry skips the interpreter's `Enter` poll.
+1. After binding, `cl_interpreter_call` calls the executable entry on the
+   code object. This enters compatible published code
+   for up to eight logical parameters, even when automatic tiering is
+   disabled. Compiled entry skips the interpreter's `Enter` poll.
+2. Otherwise, `Enter` clears the ordinary slots and continuation pair.
+   With automatic tiering enabled, it decrements the nonzero countdown.
+   A transition from one to zero invokes the compiler synchronously.
+   Success publishes the version for the next call. Failure leaves the
+   budget at zero.
+3. The threshold invocation polls for a safepoint and continues interpreting
+   at the bytecode after `Enter`. A subsequent call can use the new version
+   even before the threshold invocation returns.
 
 Positional, keyword, default, variadic, and method adaptation all converge on
-this decision after producing the same canonical callee frame. Tiering
+this decision after producing the same bound argument vector. Tiering
 therefore does not add separate dispatch policy to individual call opcodes or
 inline caches. Publication is deliberately non-atomic under the current
 single-threaded execution contract, and synchronous compilation needs no
@@ -403,7 +406,7 @@ Core graph through two machine levels.
 
 ```text
 Core        checks, effects, Snapshots and explicit value conversions
-MachineSSA  side-exit owners, recovery operands and link-register preservation
+MachineSSA  side-exit owners and recovery operands
 Machine     original computations, explicit copies and rebuilt branches
 ```
 

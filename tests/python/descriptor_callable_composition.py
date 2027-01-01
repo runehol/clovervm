@@ -82,6 +82,36 @@ assert saved(6) == 42
 assert saved(4, b=2) == 42
 assert saved(*[4], **{"b": 2}) == 42
 
+# A failed one-shot plan must return to the original call site. Reuse the
+# same site with a different signature and check that lookup ran once.
+def positional(f):
+    return f(6)
+
+def keyword(f):
+    return f(4, b=2)
+
+def expanded(f):
+    return f(*(4,), **{"b": 2})
+
+class Reject:
+    def __call__(self):
+        raise AssertionError
+
+accepted = final
+for invoke in (positional, keyword, expanded):
+    events = []
+    final = Reject()
+    try:
+        invoke(target)
+    except TypeError:
+        pass
+    else:
+        raise AssertionError
+    assert events == ["bind"]
+    final = accepted
+    assert invoke(target) == 42
+    assert events == ["bind", "bind", "call"]
+
 class Plain:
     __call__ = final
 

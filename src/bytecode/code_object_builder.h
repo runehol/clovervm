@@ -151,7 +151,7 @@ namespace cl
             RegisterIndex operator[](size_t index) const
             {
                 assert(index < n_regs);
-                return first_reg + RegisterIndex(index);
+                return first_reg - RegisterIndex(index);
             }
 
         private:
@@ -175,10 +175,8 @@ namespace cl
 
         CodeObjectBuilder(CodeObjectBuilder &&other) noexcept
             : thread(other.thread), code_obj(other.code_obj),
-              finalized(other.finalized),
-              has_continuation_slots(other.has_continuation_slots),
-              temporary_reg(other.temporary_reg),
-              max_temporary_reg(other.max_temporary_reg),
+              finalized(other.finalized), temporary_reg(other.temporary_reg),
+              lowest_temporary_reg(other.lowest_temporary_reg),
               constant_indices_by_raw_value(
                   std::move(other.constant_indices_by_raw_value))
         {
@@ -282,14 +280,8 @@ namespace cl
             return code_obj->get_padded_n_parameters();
         }
 
-        int32_t frame_offset_for_register(RegisterIndex reg) const
-        {
-            assert(code_obj != nullptr);
-            return code_obj->frame_offset_for_register(reg);
-        }
-
-        void assert_call_args_in_bounds(RegisterIndex first_arg_reg,
-                                        uint32_t n_call_arg_regs) const;
+        void assert_temporary_range(RegisterIndex first_arg_reg,
+                                    uint32_t n_call_arg_regs) const;
 
         uint32_t size() const
         {
@@ -431,9 +423,6 @@ namespace cl
         Expected<uint32_t> emit_create_ternary_slice(uint32_t source_offset,
                                                      RegisterIndex start_reg,
                                                      RegisterIndex stop_reg);
-        Expected<uint32_t> emit_create_class(uint32_t source_offset,
-                                             uint32_t body_constant_idx,
-                                             RegisterIndex first_arg_reg);
         Expected<uint32_t> emit_load_method(uint32_t source_offset,
                                             RegisterIndex base_reg,
                                             uint32_t name_idx,
@@ -553,10 +542,10 @@ namespace cl
                                                   RegisterIndex hash_idx_reg);
         Expected<uint32_t> emit_to_bool(uint32_t source_offset);
         Expected<uint32_t> emit_to_bool_not(uint32_t source_offset);
-        Expected<uint32_t> emit_call_code_object(uint32_t source_offset,
-                                                 uint32_t code_object_idx,
-                                                 RegisterIndex first_arg_reg,
-                                                 uint32_t argc);
+        Expected<uint32_t> emit_call_prepared(uint32_t source_offset,
+                                              uint32_t function_idx,
+                                              RegisterIndex first_arg_reg,
+                                              uint32_t argc);
         Expected<uint32_t> emit_import_name(uint32_t source_offset,
                                             uint32_t name_idx, uint32_t level);
         Expected<uint32_t> emit_import_from(uint32_t source_offset,
@@ -606,9 +595,10 @@ namespace cl
         Expected<uint32_t>
         add_native_function_target(NativeFunctionTarget target);
 
-        void reserve_parameter_slots_and_frame_header();
+        void reserve_parameter_slots();
         void configure_positional_function(uint32_t n_parameters);
         Expected<CodeObject *> finalize();
+        Expected<TValue<Function>> finalize_function();
         Expected<TValue<Function>>
         finalize_immortal_function(VirtualMachine *vm,
                                    Optional<TValue<String>> docstring =
@@ -630,7 +620,6 @@ namespace cl
         template <typename... Operands>
         Expected<uint32_t> emit_operator(uint32_t source_offset, Bytecode op,
                                          Operands... operands);
-        void record_continuation_slots(Bytecode opcode);
         Expected<uint32_t>
         emit_instruction(uint32_t source_offset, Bytecode opcode,
                          std::initializer_list<int64_t> operands = {});
@@ -657,9 +646,8 @@ namespace cl
         ThreadState *const thread;
         CodeObject *code_obj;
         bool finalized = false;
-        bool has_continuation_slots = false;
-        RegisterIndex temporary_reg = FrameHeaderSize;
-        RegisterIndex max_temporary_reg = FrameHeaderSize;
+        RegisterIndex temporary_reg = local_register(0);
+        RegisterIndex lowest_temporary_reg = local_register(0);
         std::unordered_map<uint64_t, uint32_t> constant_indices_by_raw_value;
     };
 

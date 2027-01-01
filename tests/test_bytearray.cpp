@@ -162,7 +162,7 @@ TEST(ByteArray, ExhaustionReleasesSourceAndItsBackingWhileIteratorStaysAlive)
                 .is_exception_marker());
         thread->clear_pending_exception();
     }
-    ASSERT_EQ(thread->clover_frame_sentinel(), thread->clover_frame_frontier());
+    ASSERT_EQ(0u, thread->managed_entry_depth());
     context.vm().request_collection(cl::CollectionKind::Full);
     ASSERT_TRUE(thread->call_clovervm_method(iterator.raw_value(), next_name)
                     .is_exception_marker());

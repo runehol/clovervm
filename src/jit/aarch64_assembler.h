@@ -246,6 +246,13 @@ namespace cl::jit
         Load = 1u << 22,
     };
 
+    enum class PairMode : uint32_t
+    {
+        PostIndex = 1u << 23,
+        Offset = 2u << 23,
+        PreIndex = 3u << 23,
+    };
+
     enum class InvertMode : uint32_t
     {
         Normal = 0,
@@ -1088,14 +1095,22 @@ namespace cl::jit
                  std::is_same_v<Register, DRegister>)
         void emit_load_store_pair(LoadStoreOp operation, Register first,
                                   Register second, XRegisterOrSP base,
-                                  int32_t byte_offset)
+                                  int32_t byte_offset,
+                                  PairMode mode = PairMode::Offset)
         {
             constexpr uint32_t opcode =
-                std::is_same_v<Register, XRegister> ? 0xa9000000u : 0x6d000000u;
+                std::is_same_v<Register, XRegister> ? 0xa8000000u : 0x6c000000u;
+            if constexpr(std::is_same_v<Register, XRegister>)
+            {
+                assert(mode == PairMode::Offset ||
+                       (base.encoding() != first.encoding() &&
+                        base.encoding() != second.encoding()));
+            }
             assert(operation != LoadStoreOp::Load ||
                    first.encoding() != second.encoding());
             write_instruction(
-                opcode | aarch64_detail::encoding_bits(operation) |
+                opcode | aarch64_detail::encoding_bits(mode) |
+                aarch64_detail::encoding_bits(operation) |
                 (aarch64_detail::signed_immediate(byte_offset, 7, 3) << 15) |
                 aarch64_detail::register_field(second.encoding(), 10) |
                 aarch64_detail::register_field(base.encoding(), 5) |
@@ -1133,6 +1148,20 @@ namespace cl::jit
         {
             write_instruction(0xd63f0000 | aarch64_detail::register_field(
                                                target.encoding(), 5));
+        }
+
+        void push_frame_record()
+        {
+            emit_load_store_pair(LoadStoreOp::Store, XRegister(29),
+                                 XRegister(30), xsp, -16, PairMode::PreIndex);
+            emit_arithmetic_imm12(ArithmeticOp::Add, XRegister(29), xsp, 0);
+        }
+
+        void pop_frame_record()
+        {
+            emit_arithmetic_imm12(ArithmeticOp::Add, xsp, XRegister(29), 0);
+            emit_load_store_pair(LoadStoreOp::Load, XRegister(29),
+                                 XRegister(30), xsp, 16, PairMode::PostIndex);
         }
 
         void emit_ret(XRegister target = XRegister(30))

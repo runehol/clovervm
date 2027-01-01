@@ -458,7 +458,7 @@ namespace cl::jit
         builder.emplace_instruction<BareReturnInstruction>(entry, none);
         ControlFlowGraph *graph = builder.finalize();
 
-        EXPECT_EQ("graph state(acc, thread, fp[3..-3]) {\n"
+        EXPECT_EQ("graph state(acc, thread, fp[1..0], fp[-5..-7]) {\n"
                   "bb0:\n"
                   "  %0 = const {constant = none}\n"
                   "  bare_return %0\n"

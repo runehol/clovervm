@@ -100,7 +100,6 @@ namespace cl
 
             AnalysisState *parent;
             ScopeAnalysis result;
-            std::vector<bool> expression_assigned_bindings;
             std::unordered_map<TValue<String>, int32_t, StringNameHash,
                                StringNameEq>
                 binding_indices;
@@ -349,9 +348,12 @@ namespace cl
                     return;
                 }
 
-                RegisterIndex next_slot = 0;
+                uint32_t next_slot = 0;
                 auto assign = [&](uint32_t index) {
-                    scope.bindings[index].local_slot_idx = next_slot++;
+                    BindingInfo &binding = scope.bindings[index];
+                    binding.local_slot_idx = next_slot++;
+                    binding.reg = register_for_scope_slot(
+                        binding.local_slot_idx, n_parameters);
                     scope.named_bindings_in_slot_order.push_back(index);
                 };
                 for(size_t idx = 0; idx < parameter_binding_end; ++idx)
@@ -368,9 +370,6 @@ namespace cl
                     n_parameters = ClassBodyParameterCount;
                     next_slot = n_parameters;
                 }
-                next_slot += int32_t(round_up_to_abi_alignment(n_parameters) -
-                                     n_parameters) +
-                             FrameHeaderSize;
                 for(const auto &free: scope.free_bindings)
                 {
                     assign(free.binding_index);
@@ -386,17 +385,6 @@ namespace cl
                     }
                 }
                 scope.n_slots = next_slot;
-                scope.expression_assigned_locals.resize(next_slot, false);
-                for(size_t idx = 0;
-                    idx < analysis.expression_assigned_bindings.size(); ++idx)
-                {
-                    if(analysis.expression_assigned_bindings[idx])
-                    {
-                        scope.expression_assigned_locals[scope.bindings[idx]
-                                                             .local_slot_idx] =
-                            true;
-                    }
-                }
             }
 
             static Presence merge_presence(Presence left, Presence right)
@@ -512,7 +500,8 @@ namespace cl
                    binding.scope == BindingScope::Free)
                 {
                     return NameAccessAnalysis{binding.scope, Presence::Maybe,
-                                              binding.local_slot_idx};
+                                              binding.reg,
+                                              binding.expression_assigned};
                 }
                 if(binding.scope == BindingScope::Local)
                 {
@@ -531,8 +520,8 @@ namespace cl
                     }
                     return NameAccessAnalysis{
                         BindingScope::Local,
-                        state.local_presence[size_t(binding_idx)],
-                        binding.local_slot_idx};
+                        state.local_presence[size_t(binding_idx)], binding.reg,
+                        binding.expression_assigned};
                 }
 
                 return NameAccessAnalysis{BindingScope::Global, Presence::Maybe,
@@ -1087,16 +1076,7 @@ namespace cl
                                    binding != nullptr &&
                                    binding->scope == BindingScope::Local)
                                 {
-                                    auto &assigned =
-                                        analysis.expression_assigned_bindings;
-                                    size_t binding_idx =
-                                        binding -
-                                        analysis.result.bindings.data();
-                                    if(assigned.size() <= binding_idx)
-                                    {
-                                        assigned.resize(binding_idx + 1, false);
-                                    }
-                                    assigned[binding_idx] = true;
+                                    binding->expression_assigned = true;
                                 }
                             }
                             break;

@@ -256,23 +256,19 @@ namespace cl::jit
                   output.assignments.input(ret, 0));
     }
 
-    TEST(JitAllocationDriver, LoadsBothPointerArgumentsBeforeReturn)
+    TEST(JitAllocationDriver, LoadsCallerFramePointerBeforeReturn)
     {
         CompilationSession session{test::compiler_thread()};
         auto builder = GraphBuilder::machine_ssa(session);
         Block *entry = builder.emplace_block();
         auto value = builder.emplace_parameter<ParameterInstruction>(entry);
         auto fp = builder.emplace_parameter<ParameterPointerInstruction>(entry);
-        auto pc = builder.emplace_parameter<ParameterPointerInstruction>(entry);
         auto ret = builder.emplace_instruction<ReturnInstruction>(
-            entry, TaggedValueRef(value), PointerRef(fp), TaggedValueRef(value),
-            PointerRef(pc));
+            entry, TaggedValueRef(value), PointerRef(fp));
         ControlFlowGraph *graph = builder.finalize();
 
         constexpr StackLocation fp_slot(StackLocationKind::IncomingParameter,
-                                        32);
-        constexpr StackLocation pc_slot(StackLocationKind::IncomingParameter,
-                                        40);
+                                        16);
         auto from_stack = [](Instruction parameter, StackLocation slot) {
             return InstructionAllocationConstraints(
                 parameter, {},
@@ -280,7 +276,6 @@ namespace cl::jit
                     AccessTiming::Late,
                     LocationRequirement::fixed(PhysicalLocation::stack(slot))});
         };
-        // Allow a register per operand even when two operands share a value.
         constexpr auto gpr = RegisterClass::GPR;
         constexpr std::array registers{x0, x1, x2, PhysicalRegister(gpr, 3)};
         const AllocationTarget target(
@@ -289,47 +284,28 @@ namespace cl::jit
         const AllocationConstraints constraints(
             target,
             {fixed_result(value, x0), from_stack(fp, fp_slot),
-             from_stack(pc, pc_slot),
              InstructionAllocationConstraints(
                  ret, {{ReturnInstruction::previous_frame_pointer_operand_index,
-                        AccessTiming::Early, fixed(x1)},
-                       {ReturnInstruction::return_pc_operand_index,
-                        AccessTiming::Early, fixed(x2)}})},
-            2);
+                        AccessTiming::Early, fixed(x1)}})},
+            1);
         auto result =
             regalloc::allocate_and_materialize(session, *graph, constraints);
         ASSERT_TRUE(result);
         const auto &output = result.value();
         const Block *rebuilt = output.graph->normal_entry_block();
-        ASSERT_EQ(3u, rebuilt->instructions().size());
-        EXPECT_EQ(ret.id(), rebuilt->instruction_at(2).id());
+        ASSERT_EQ(2u, rebuilt->instructions().size());
+        EXPECT_EQ(ret.id(), rebuilt->instruction_at(1).id());
         const auto &assignments = output.assignments;
         EXPECT_EQ(
             ResolvedLocation::reg(x1),
             assignments.input(
                 ret, ReturnInstruction::previous_frame_pointer_operand_index));
-        EXPECT_EQ(
-            ResolvedLocation::reg(x2),
-            assignments.input(ret, ReturnInstruction::return_pc_operand_index));
-        EXPECT_EQ(ResolvedLocation::stack(StackOffset(32)),
+        EXPECT_EQ(ResolvedLocation::stack(StackOffset(16)),
                   assignments.result(fp.id()));
-        EXPECT_EQ(ResolvedLocation::stack(StackOffset(40)),
-                  assignments.result(pc.id()));
-        bool loaded_fp = false;
-        bool loaded_pc = false;
-        for(size_t i = 0; i < 2; ++i)
-        {
-            Instruction instruction = rebuilt->instruction_at(i);
-            ASSERT_EQ(InstructionKind::RegisterLoadStack, instruction.kind());
-            RegisterLoadStackInstruction load =
-                instruction.as<RegisterLoadStackInstruction>();
-            loaded_fp |= load.source().byte_offset() == fp_slot.byte_offset() &&
-                         load.destination() == x1;
-            loaded_pc |= load.source().byte_offset() == pc_slot.byte_offset() &&
-                         load.destination() == x2;
-        }
-        EXPECT_TRUE(loaded_fp);
-        EXPECT_TRUE(loaded_pc);
+        auto load =
+            rebuilt->instruction_at(0).as<RegisterLoadStackInstruction>();
+        EXPECT_EQ(load.source().byte_offset(), fp_slot.byte_offset());
+        EXPECT_EQ(load.destination(), x1);
     }
 
     TEST(JitAllocationDriver, RebuiltBranchUsesOriginalOperandAndTemporary)

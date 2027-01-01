@@ -15,12 +15,14 @@
 #include "object_model/typed_value.h"
 #include "object_model/value.h"
 #include "object_model/vm_array.h"
+#include "runtime/call_adaptation.h"
 #include "runtime/call_target.h"
 #include "runtime/operator_dispatch.h"
 #include "runtime/trusted_handler.h"
 #include <algorithm>
 #include <cassert>
 #include <clovervm/native_module.h>
+#include <cstddef>
 #include <cstdint>
 #include <memory>
 #include <type_traits>
@@ -35,7 +37,7 @@ namespace cl
         class JitCodeObject;
     }
 
-    enum class FunctionParameterFlags : uint32_t
+    enum class FunctionParameterFlags : uint8_t
     {
         None = 0,
         HasVarArgs = 1U << 0,
@@ -72,6 +74,8 @@ namespace cl
         uint64_t default_presence_mask = 0;
         bool has_required_keyword_only_parameters = false;
         FunctionParameterFlags parameter_flags = FunctionParameterFlags::None;
+        // Includes ABI padding. Set when the code object is finalized.
+        uint32_t argument_bytes = 0;
 
         bool has_varargs() const
         {
@@ -85,6 +89,8 @@ namespace cl
                 parameter_flags, FunctionParameterFlags::HasKwArgs);
         }
     };
+
+    static_assert(sizeof(FunctionSignature) == 40);
 
     struct FunctionCallSignature
     {
@@ -237,20 +243,13 @@ namespace cl
     {
         CallTargetGuard guard;
         Function *function = nullptr;
-        CodeObject *code_object = nullptr;
+        AdaptationEntry adaptation_entry = nullptr;
         uint32_t n_args = UINT32_MAX;
-        FunctionCallAdaptation adaptation = FunctionCallAdaptation::FixedArity;
         ReceiverBinding receiver_binding = ReceiverBinding::None;
     };
 
     static_assert(sizeof(FunctionCallInlineCache) == 48,
                   "FunctionCallInlineCache should stay compact");
-
-    enum class ExpandedCallMode : uint8_t
-    {
-        General,
-        PureCollector,
-    };
 
     struct ExpandedCallCachedPlan;
 
@@ -266,12 +265,14 @@ namespace cl
 
         CallTargetGuard guard;
         Function *function = nullptr;
+        AdaptationEntry adaptation_entry = nullptr;
         ReceiverBinding receiver_binding = ReceiverBinding::None;
-        ExpandedCallMode mode = ExpandedCallMode::General;
+        // LoadMethod can yield the same function with or without a receiver.
+        bool has_method_receiver = false;
         std::unique_ptr<ExpandedCallCachedPlan> binding_plan;
     };
 
-    static_assert(sizeof(ExpandedCallInlineCache) == 48,
+    static_assert(sizeof(ExpandedCallInlineCache) == 56,
                   "ExpandedCallInlineCache should stay compact");
 
     struct OperatorInlineCache
@@ -440,24 +441,23 @@ namespace cl
                 return *this;
             }
 
-            std::unique_ptr<int32_t[]> cloned_keyword_dest_regs;
-            if(other.keyword_dest_regs != nullptr)
+            std::unique_ptr<int32_t[]> cloned_keyword_destinations;
+            if(other.keyword_destinations != nullptr)
             {
-                cloned_keyword_dest_regs =
+                cloned_keyword_destinations =
                     std::make_unique<int32_t[]>(other.n_kw_args);
-                std::copy_n(other.keyword_dest_regs.get(), other.n_kw_args,
-                            cloned_keyword_dest_regs.get());
+                std::copy_n(other.keyword_destinations.get(), other.n_kw_args,
+                            cloned_keyword_destinations.get());
             }
 
             guard = other.guard;
             function = other.function;
-            code_object = other.code_object;
+            adaptation_entry = other.adaptation_entry;
             receiver_binding = other.receiver_binding;
-            keyword_dest_regs = std::move(cloned_keyword_dest_regs);
+            keyword_destinations = std::move(cloned_keyword_destinations);
             default_fill_start_slot = other.default_fill_start_slot;
             n_pos_args = other.n_pos_args;
             n_kw_args = other.n_kw_args;
-            adaptation = other.adaptation;
             return *this;
         }
 
@@ -467,12 +467,11 @@ namespace cl
 
         CallTargetGuard guard;
         Function *function = nullptr;
-        CodeObject *code_object = nullptr;
-        std::unique_ptr<int32_t[]> keyword_dest_regs;
+        AdaptationEntry adaptation_entry = nullptr;
+        std::unique_ptr<int32_t[]> keyword_destinations;
         uint16_t default_fill_start_slot = 0;
         uint16_t n_pos_args = UINT16_MAX;
         uint16_t n_kw_args = 0;
-        FunctionCallAdaptation adaptation = FunctionCallAdaptation::FixedArity;
         ReceiverBinding receiver_binding = ReceiverBinding::None;
     };
 
@@ -504,11 +503,32 @@ namespace cl
 
     static constexpr int32_t FrameHeaderPreviousFpOffset = 0;
     static constexpr int32_t FrameHeaderCompiledReturnPcOffset = 1;
-    static constexpr int32_t FrameHeaderReturnCodeObjectOffset = 2;
-    static constexpr int32_t FrameHeaderReturnPcOffset = 3;
-    static constexpr int32_t FrameHeaderSize = 4;
-    static_assert(FrameHeaderSize ==
-                  FrameHeaderReturnPcOffset - FrameHeaderPreviousFpOffset + 1);
+    static constexpr int32_t FrameHeaderSavedPcOffset = -1;
+    static constexpr int32_t FrameHeaderCodeObjectOffset = -2;
+    static constexpr int32_t FrameHeaderContinuationOffset = -3;
+    static constexpr int32_t FrameHeaderSavedOperandOffset = -4;
+    static constexpr int32_t FrameAboveFpSlots = 2;
+    static constexpr int32_t FrameBelowFpSlots = 4;
+    static constexpr int32_t FrameHeaderSize =
+        FrameAboveFpSlots + FrameBelowFpSlots;
+
+    constexpr RegisterIndex parameter_register(uint32_t index)
+    {
+        return FrameAboveFpSlots + int32_t(index);
+    }
+
+    constexpr RegisterIndex local_register(uint32_t index)
+    {
+        return -FrameBelowFpSlots - 1 - int32_t(index);
+    }
+
+    constexpr RegisterIndex register_for_scope_slot(uint32_t slot,
+                                                    uint32_t n_parameters)
+    {
+        return slot < n_parameters ? parameter_register(slot)
+                                   : local_register(slot - n_parameters);
+    }
+
     static constexpr uint32_t ClassBodyParameterCount = 2;
 
     static constexpr uintptr_t FrameAlignmentBytes = 16;
@@ -572,6 +592,8 @@ namespace cl
         Member<Optional<TValue<String>>> lexical_qualname;
         Member<Optional<TValue<String>>> docstring;
         const CompilationUnit *compilation_unit;
+        // Set at finalization on ports with native interpreter stubs.
+        InterpreterEntry interpreter_call_entry = nullptr;
         MemberHeapPtr<jit::JitCodeObject> jit_code;
         uint32_t jit_tiering_budget = jit::InitialJitTieringBudget;
 
@@ -581,8 +603,8 @@ namespace cl
         // Free variables occupy the first named local slots after the header.
         uint32_t n_freevars = 0;
         uint32_t n_temporaries = 0;
-        uint32_t interpreter_above_fp_slots = FrameHeaderSize;
-        uint16_t interpreter_below_fp_slots = 0;
+        uint32_t interpreter_above_fp_slots = FrameAboveFpSlots;
+        uint32_t interpreter_below_fp_slots = FrameBelowFpSlots;
 
         Scope *get_local_scope_ptr() const { return local_scope.extract(); }
         TValue<ModuleObject> get_defining_module() const
@@ -623,23 +645,17 @@ namespace cl
             return fp - get_interpreter_below_fp_slots();
         }
 
-        bool has_continuation_slots() const
-        {
-            return interpreter_below_fp_slots >
-                   get_padded_n_ordinary_below_frame_slots();
-        }
-
         Value *interpreter_frame_pointer(Value *caller_low) const
         {
             return caller_low - interpreter_above_fp_slots;
         }
 
-        void clear_interpreter_parameter_padding(Value *fp) const
+        // An empty argument vector still identifies the top of the caller's
+        // frame. Invocation can adopt it without a special case for zero arity.
+        [[nodiscard]] Value *reserve_arguments(Value *caller_low) const
         {
-            if((function_signature.n_parameters & 1u) != 0)
-            {
-                fp[FrameHeaderSize] = Value::not_present();
-            }
+            return caller_low -
+                   function_signature.argument_bytes / sizeof(Value);
         }
 
         bool has_jit_code() const { return jit_code != nullptr; }
@@ -655,31 +671,19 @@ namespace cl
             return jit_tiering_budget-- == 1;
         }
 
-        int32_t frame_offset_for_register(RegisterIndex reg) const
+        RegisterIndex register_for_scope_slot(uint32_t slot) const
         {
-            assert(reg >= 0);
-            return int32_t(get_padded_n_parameters()) - 1 + FrameHeaderSize -
-                   reg;
+            return cl::register_for_scope_slot(slot,
+                                               function_signature.n_parameters);
         }
 
-        RegisterIndex register_for_frame_offset(int32_t offset) const
+        uint32_t scope_slot_for_register(RegisterIndex reg) const
         {
-            RegisterIndex reg = int32_t(get_padded_n_parameters()) - 1 +
-                                FrameHeaderSize - offset;
-            assert(reg >= 0);
-            assert(uint32_t(reg) <
-                   get_padded_n_parameters() + FrameHeaderSize +
-                       get_padded_n_ordinary_below_frame_slots());
-            return reg;
-        }
-
-        int32_t highest_parameter_offset() const
-        {
-            if(function_signature.n_parameters == 0)
-            {
-                return 0;
-            }
-            return int32_t(FrameHeaderSize + get_padded_n_parameters() - 1);
+            assert(reg >= parameter_register(0) || reg <= local_register(0));
+            return reg >= parameter_register(0)
+                       ? uint32_t(reg - parameter_register(0))
+                       : function_signature.n_parameters +
+                             uint32_t(local_register(0) - reg);
         }
 
         size_t size() const

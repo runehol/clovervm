@@ -54,7 +54,7 @@ namespace cl::jit
     private:
         friend SideExitBindings
         build_aarch64_side_exit_bindings(const ControlFlowGraph &,
-                                         const EffectiveAssignments &);
+                                         const EffectiveAssignments &, int32_t);
 
         std::vector<SideExitBinding> bindings_;
         absl::flat_hash_map<InstructionId, SideExitBindingId> owners_;

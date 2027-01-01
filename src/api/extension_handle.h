@@ -1,5 +1,6 @@
 #ifndef CL_EXTENSION_HANDLE_H
 #define CL_EXTENSION_HANDLE_H
+#include "bytecode/code_object.h"
 
 #include "gc/write_barrier.h"
 #include "memory/root.h"
@@ -103,8 +104,8 @@ namespace cl
     inline clover_context make_extension_context(ThreadState *thread, Value *fp)
     {
         assert(thread != nullptr);
-        Value *begin =
-            fp - int32_t(native_handle_detail::frame_handle_cell_count);
+        Value *begin = fp - FrameBelowFpSlots -
+                       int32_t(native_handle_detail::frame_handle_cell_count);
         for(size_t idx = 0; idx < native_handle_detail::frame_handle_cell_count;
             ++idx)
         {
