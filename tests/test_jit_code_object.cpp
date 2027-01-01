@@ -119,6 +119,8 @@ namespace cl::jit
         ThreadState::ActivationScope activation(thread);
         PublishedCode published =
             publish_test_code(thread->code_cache(), Value::None());
+        const uint32_t *header =
+            published.reference_maps().lookup(published.entry());
         StackHeapRoot<JitCodeObject> root(
             thread,
             thread->make_internal_raw<JitCodeObject>(
@@ -127,8 +129,8 @@ namespace cl::jit
                 published.encoded_code_size(), published.frame_layout(),
                 published.take_reference_maps()));
         ASSERT_TRUE(context.collect_at_safepoint());
-        const ReferenceMapView map =
-            root->reference_maps().lookup(root->entry());
+        ASSERT_EQ(header, root->reference_maps().lookup(root->entry()));
+        const ReferenceMapView map = decode_reference_map(header);
         EXPECT_EQ(4, map.highest_slot);
         EXPECT_EQ(1u << 2, map.register_mask);
         ASSERT_EQ(1u, map.stack_bitmap.size());

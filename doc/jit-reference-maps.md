@@ -725,9 +725,9 @@ completeness or exercise collector relocation.
 
 Each [`JitCodeObject`](../src/jit/jit_code_object.h) owns one
 `ReferenceMapTable` and exposes it through `reference_maps()` as a const
-reference. The table combines a sorted array of fixed-size entries
-with a common pool of 32-bit words. The table is specific to the final
-executable placement. Moving code requires rebinding its absolute PCs.
+reference. A sorted index maps absolute return PCs to self-contained
+records in an array of 32-bit words. Moving code requires rebinding
+the absolute PCs.
 
 ### Registering continuations
 
@@ -738,11 +738,11 @@ graph's map ID. A retry with far addressing discards the first attempt's
 labels. Both attempts read the same immutable graph.
 
 After [machine code finalization](../src/jit/machine_code_emitter.h),
-`ReferenceMapBindings::finalize` adds each label's final byte offset to the
-executable base address. For example, a direct `bl` at `0x1000` writes
+`ReferenceMapBindings::finalize` adds each label's final byte offset to
+the executable base once. For example, a direct `bl` at `0x1000` writes
 `0x1004` to LR. If the call expands to four address-building instructions
-and a `blr`, LR contains `0x1014`. The table key is the exact address in
-LR. There is no adjustment to find the calling instruction.
+and a `blr`, LR contains `0x1014`. The table stores the exact address in
+LR, so lookup needs no adjustment.
 
 Each binding produces one entry, even for an empty map. An unused map ID
 produces none. The [binding test](../tests/test_jit_reference_map_table.cpp)
@@ -750,26 +750,25 @@ forces a retry and checks three continuations at byte offsets 4, 24 and 28.
 
 ### Entry format
 
-The [table](../src/jit/reference_map_table.h) stores 16-byte entries
+The [table](../src/jit/reference_map_table.h) stores 16-byte index entries
 sorted by absolute PC. The ID and opcode stay in the compiler.
 
 | Field | Storage | Meaning |
 |---|---|---|
-| `pc` | `MachineAddress` (8 bytes) | Exact return address |
-| `pool_offset` | `uint32_t` | Index of the first 32-bit payload word |
-| `highest_slot` | `int16_t` | Highest stack root address in eight-byte slots relative to FP |
-| `bitmap_words_and_flags` | `uint16_t` | Bit 15 selects a leading GPR mask. Bits 0–14 count stack bitmap words. |
+| `pc` | `MachineAddress` | Exact return address |
+| `map` | `const uint32_t *` | Pointer to the record's header in the table's fixed array |
 
-`lookup(return_pc)` uses binary search and returns a `ReferenceMapView`
-with the highest slot, a register mask and a borrowed span of bitmap words.
-A missing key is fatal.
+`lookup(return_pc)` uses binary search and returns a borrowed pointer to
+the header. A missing key is fatal. Given that pointer alone,
+`decode_reference_map` returns a `ReferenceMapView` with the highest slot,
+a register mask and a borrowed span of bitmap words.
 
 ### Payload and scanning
 
-When present, the first word is the GPR mask. Bit r selects the writable
-save cell for `xr`. Only polls can have register roots. A poll with none
-omits the mask, just like a suspended call. Lookup returns zero for an
-absent mask and a borrowed span over just the stack words.
+Header bits 0–15 encode the signed highest slot. Bits 16–30 count stack
+bitmap words. Bit 31 indicates that a GPR mask follows the header.
+Bit r of the mask selects the writable save cell for `xr`. Only polls can
+have register roots. An absent mask decodes to zero.
 
 The [materializer resolves outgoing arguments](#resolving-stack-locations)
 before encoding. One contiguous bitmap covers incoming parameters,
@@ -779,16 +778,14 @@ arithmetic. Bit i is bit `i % 32` of word `i / 32`, counting from the
 least significant bit. Header slots, holes, padding and unused high
 bits stay clear. The scanner needs no frame size or stack area tags.
 
-For example, a poll with roots in `x2`, `fp[4]` and `fp[-1]` has
-`highest_slot = 4` and `bitmap_words_and_flags = 0x8001`. Its two
-pool words are `0x00000004` and `0x00000021`. Stack bits 0 and 5
-select the incoming parameter and spill. Bits 1 through 4 skip the
-entire frame header. A call with the same stack roots appends just
-`0x00000021` and records a length of one with the flag clear.
+For example, a poll with roots in `x2`, `fp[4]` and `fp[-1]` has three
+words. The header is `0x80010004`, the mask is `0x00000004` and the bitmap
+is `0x00000021`. Stack bits 0 and 5 select the incoming parameter and
+spill. A call with the same stack roots stores `0x00010004` followed by
+`0x00000021`.
 
 With no stack roots the length and highest slot are zero. A register-only
-poll still consumes one mask word. A completely empty map consumes no
-pool words. The builder appends each payload independently.
+poll consumes a header and a mask. An empty map occupies one zero word.
 
 ### Storage and lifetime
 
@@ -796,14 +793,20 @@ Given a continuation PC and a Machine map,
 [`add_aarch64_reference_map`](../src/jit/aarch64_cfg_emitter.cpp) converts
 aligned FP-relative byte offsets to signed eight-byte slot indices and
 GPR numbers to mask bits. The [table builder](../src/jit/reference_map_table.cpp)
-appends the optional mask and stack bitmap to the pool. It returns
-`JitCodeError::ReferenceMapTooLarge` if the highest slot, bitmap length
-or pool size exceeds the format limits. Finalization sorts the entries
-by PC and rejects duplicate keys.
+returns `JitCodeError::ReferenceMapTooLarge` before appending a record if
+the highest slot, bitmap length or total word count exceeds
+the format limits. While the word vector can grow, the builder tracks
+each record by its word offset.
 
-At publication the compiler moves the table into the stable code object.
+Finalization sorts the pending entries and rejects duplicate PCs. It copies
+the words once into a single fixed array and resolves each offset to a
+header pointer. An empty table needs no allocation. The builder can then
+be reused independently.
+
+The move-only table owns the array through `std::unique_ptr<const uint32_t[]>`.
+Moving it into the stable code object preserves every header address.
 The [existing destruction hook](../src/jit/jit_code_object.cpp) runs
-its C++ destructor, releasing both vectors. Neither buffer contains
+its C++ destructor, releasing the index and array. Neither buffer contains
 managed references. The lookup view borrows the table while its owner
 is rooted. The mask and bitmap describe writable roots elsewhere and
 remain unchanged during collection.

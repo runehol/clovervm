@@ -5,6 +5,7 @@
 #include "util/result.h"
 
 #include <cstdint>
+#include <memory>
 #include <span>
 #include <vector>
 
@@ -17,11 +18,31 @@ namespace cl::jit
         std::span<const uint32_t> stack_bitmap;
     };
 
+    namespace reference_map_detail
+    {
+        // Header bits 0-15 hold the signed highest slot, 16-30 the bitmap
+        // word count and 31 the presence of a register mask after the header.
+        inline constexpr uint32_t HasRegisters = 1u << 31;
+        inline constexpr uint32_t MaxBitmapWords = (HasRegisters - 1) >> 16;
+    }  // namespace reference_map_detail
+
+    // The view borrows the record starting at map. Bit i selects
+    // fp[highest_slot - i].
+    inline ReferenceMapView decode_reference_map(const uint32_t *map)
+    {
+        const uint32_t header = *map++;
+        const uint32_t mask =
+            (header & reference_map_detail::HasRegisters) ? *map++ : 0;
+        const uint32_t count =
+            (header >> 16) & reference_map_detail::MaxBitmapWords;
+        return {static_cast<int16_t>(header), mask, {map, count}};
+    }
+
     class ReferenceMapTable
     {
     public:
-        // The view borrows this table. Bit i selects fp[highest_slot - i].
-        ReferenceMapView lookup(MachineAddress return_pc) const;
+        // The returned header and its following words belong to this table.
+        const uint32_t *lookup(MachineAddress return_pc) const;
         bool empty() const { return entries_.empty(); }
 
     private:
@@ -29,16 +50,12 @@ namespace cl::jit
         struct Entry
         {
             MachineAddress pc;
-            uint32_t pool_offset;
-            int16_t highest_slot;
-            uint16_t bitmap_words_and_flags;
+            const uint32_t *map;  // Borrows a header in maps_.
         };
         static_assert(sizeof(Entry) == 16);
 
+        std::unique_ptr<const uint32_t[]> maps_;
         std::vector<Entry> entries_;
-        // Offsets and lengths count words. An optional mask precedes the
-        // bitmap.
-        std::vector<uint32_t> pool_;
     };
 
     class ReferenceMapTableBuilder
@@ -50,7 +67,14 @@ namespace cl::jit
         ReferenceMapTable finalize();
 
     private:
-        ReferenceMapTable table_;
+        struct PendingEntry
+        {
+            MachineAddress pc;
+            uint32_t map_offset;
+        };
+
+        std::vector<PendingEntry> entries_;
+        std::vector<uint32_t> maps_;
     };
 }  // namespace cl::jit
 
