@@ -22,6 +22,11 @@ namespace cl::jit
     compile_jit_code(ThreadState &thread, const CodeObject &code_object,
                      const JitCompilerOptions &options)
     {
+        // Native adapters have no Enter instruction or bytecode blocks.
+        if(code_object.code.empty())
+            return Result<JitCodeObject *, JitCompilationError>::error(
+                JitCodeError::NoBytecode);
+
         // A binary side exit can carry the entire bytecode state after its
         // two inputs.
         constexpr size_t max_state =

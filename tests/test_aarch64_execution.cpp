@@ -2606,6 +2606,31 @@ def augmented_xor_immediate(a):
         EXPECT_FALSE(adapter->has_jit_code());
     }
 
+    TEST(AArch64Execution, DeclinesNativeFunctionsWithoutBytecode)
+    {
+        test::VmTestContext context;
+        ThreadState *thread = context.thread();
+        ThreadState::ActivationScope active(thread);
+        TValue<Function> intrinsic =
+            make_intrinsic_function(
+                &context.vm(), +[](ThreadState *) { return Value::None(); })
+                .value();
+        TValue<Function> extension =
+            make_extension_function(
+                &context.vm(), interned_string(thread, L"identity"),
+                +[](clover_context *, clover_handle arg) { return arg; },
+                Optional<TValue<String>>::none())
+                .value();
+        for(TValue<Function> fn: {intrinsic, extension})
+        {
+            CodeObject *code = fn.extract()->code_object.extract();
+            auto result = compile_jit_code(*thread, *code);
+            ASSERT_FALSE(result);
+            EXPECT_EQ(JitCodeError::NoBytecode,
+                      std::get<JitCodeError>(result.error()));
+        }
+    }
+
     TEST(AArch64Execution, DeclinesUnencodableRecoveryFrame)
     {
         cl::test::VmTestContext context;
