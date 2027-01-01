@@ -193,21 +193,68 @@ HIDDEN(SYM(cl_interpreter_marker))
 SYM(cl_interpreter_marker):
     ud2
 
-// Empty range until the x86-64 native adapter is implemented.
-.globl SYM(cl_native_adapters_begin)
-HIDDEN(SYM(cl_native_adapters_begin))
-SYM(cl_native_adapters_begin):
-.macro intrinsic_labels entry, resume
+// System V passes the thread in rdi and the first five values in registers.
+// Preserve the thread in r12 for both interpreter resume and unwinding.
+.macro intrinsic_adapter entry, resume, arity
     .globl \entry
     HIDDEN(\entry)
 \entry:
+    pushq %rbp
+    movq %rsp, %rbp
+    movq CL_CODE_NATIVE_FUNCTION_TARGETS(%rdi), %r11
+    movq %rsi, %r12
+    movq %rsi, %rdi
+    .if \arity >= 1
+    movq 16(%rbp), %rsi
+    .endif
+    .if \arity >= 2
+    movq 24(%rbp), %rdx
+    .endif
+    .if \arity >= 3
+    movq 32(%rbp), %rcx
+    .endif
+    .if \arity >= 4
+    movq 40(%rbp), %r8
+    .endif
+    .if \arity >= 5
+    movq 48(%rbp), %r9
+    .endif
+    // Keep rsp aligned for call. Only the original vector is live on return.
+    .if \arity == 7
+    pushq 64(%rbp)
+    .elseif \arity == 6
+    leaq -8(%rsp), %rsp
+    .endif
+    .if \arity >= 6
+    pushq 56(%rbp)
+    .endif
+    call *%r11
     .globl \resume
     HIDDEN(\resume)
 \resume:
+    movq %r12, %rsi
+    cmpq $3, %rax                // Value::exception_marker()
+    je Lintrinsic_exception
+    .if \arity >= 6
+    movq %rbp, %rsp
+    .endif
+    popq %rbp
+    ret
 .endm
-#define CL_INTRINSIC_ADAPTER(n) intrinsic_labels SYM(cl_interpreter_to_intrinsic##n), SYM(cl_resume_interpreter_from_intrinsic##n)
+
+.globl SYM(cl_native_adapters_begin)
+HIDDEN(SYM(cl_native_adapters_begin))
+SYM(cl_native_adapters_begin):
+#define CL_INTRINSIC_ADAPTER(n) intrinsic_adapter SYM(cl_interpreter_to_intrinsic##n), SYM(cl_resume_interpreter_from_intrinsic##n), n
 #include "runtime/intrinsic_adapter.def"
 #undef CL_INTRINSIC_ADAPTER
+
+Lintrinsic_exception:
+    movq %rbp, %r13
+    // Restore C++ entry alignment without disturbing the FP/return PC pair.
+    // The handler tail-transfers to catch and never returns through this slot.
+    leaq -8(%rbp), %rsp
+    jmp SYM(cl_propagate_adapter_exception)
 .globl SYM(cl_native_adapters_end)
 HIDDEN(SYM(cl_native_adapters_end))
 SYM(cl_native_adapters_end):

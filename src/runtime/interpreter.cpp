@@ -6825,7 +6825,6 @@ namespace cl
         }
     }
 
-#if defined(__aarch64__)
     static_assert(parameter_register(0) * sizeof(Value) == 16 &&
                   value_exception == 3);
 
@@ -6843,7 +6842,6 @@ namespace cl
             target.interpreted_pc, thread->active_dispatch(),
             target.code_object, thread);
     }
-#endif
 
     NOINLINE static INTERP_CC Value op_return_or_raise_exception_slow(PARAMS)
     {
