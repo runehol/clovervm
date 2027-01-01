@@ -458,8 +458,7 @@ TEST(NativeModuleBuild, ImportingNativeExtensionPopulatesModuleGlobals)
     ASSERT_TRUE(has_native_layout<Function>(answer_func));
     CodeObject *answer_code =
         answer_func.get_ptr<Function>()->code_object.extract();
-    EXPECT_EQ(native_handle_detail::frame_handle_cell_count,
-              answer_code->get_padded_n_ordinary_below_frame_slots());
+    EXPECT_TRUE(answer_code->code.empty());
     Optional<TValue<String>> answer_func_docstring =
         native_cast<Function>(answer_func)->docstring.value();
     ASSERT_TRUE(answer_func_docstring.has_value());

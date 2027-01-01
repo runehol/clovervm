@@ -21,7 +21,6 @@ namespace cl
                 L"TypeError", L"generation must be an integer");
         }
 
-        // The intrinsic's ReturnOrRaiseException polls before resuming Python.
         SmiViewStorage storage;
         auto sign = intlike_value_bigint_view(generation, &storage).signum;
         if(sign >= 0)

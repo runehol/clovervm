@@ -8236,12 +8236,9 @@ TEST(Interpreter, call_non_callable_unwinds_nested_frames)
 
 static TValue<Function> make_native_test_thunk(VirtualMachine *vm,
                                                TValue<Function> original,
-                                               uint32_t index)
+                                               Bytecode opcode, uint32_t index)
 {
     CodeObject *source = original.extract()->code_object.extract();
-    Bytecode opcode =
-        decode_instruction(*source, bytecode_length(Bytecode::Enter))
-            .encoded_opcode();
     CodeObjectBuilder builder(
         vm, nullptr, vm->global_builtins_module(), nullptr,
         vm->get_or_create_interned_string_value(L"<native test>"));
@@ -8301,6 +8298,13 @@ TEST(Interpreter, native_target_slots_preserve_argument_order)
             make_extension_function(&context.vm(), name, extension,
                                     Optional<TValue<String>>::none())
                 .value();
+        for(TValue<Function> function: {native, ext})
+        {
+            CodeObject *code = function.extract()->code_object.extract();
+            EXPECT_TRUE(code->code.empty());
+            EXPECT_TRUE(code->source_offsets.empty());
+            EXPECT_EQ(0u, code->n_temporaries);
+        }
         static constexpr InterpreterEntry entries[]{
 #define CL_NATIVE_ADAPTER_ARITY(n) cl_interpreter_to_extension##n,
 #include "runtime/native_adapter_arity.def"
@@ -8311,18 +8315,20 @@ TEST(Interpreter, native_target_slots_preserve_argument_order)
         EXPECT_EQ(
             Value::from_smi(expected),
             thread->call_clovervm_function(ext, Value::from_smi(args)...));
-        for(TValue<Function> original: {native, ext})
-        {
+        auto check_slots = [&](TValue<Function> original, Bytecode first) {
+            const Bytecode opcode = Bytecode(uint32_t(first) + sizeof...(args));
             for(uint32_t index: {0u, 1u})
             {
                 SCOPED_TRACE(index);
-                TValue<Function> function =
-                    make_native_test_thunk(&context.vm(), original, index);
+                TValue<Function> function = make_native_test_thunk(
+                    &context.vm(), original, opcode, index);
                 EXPECT_EQ(Value::from_smi(expected),
                           thread->call_clovervm_function(
                               function, Value::from_smi(args)...));
             }
-        }
+        };
+        check_slots(native, Bytecode::CallIntrinsic0);
+        check_slots(ext, Bytecode::CallExtension0);
     };
     check(static_cast<IntrinsicFunction0>(native_digits),
           static_cast<clover_extension_fn_0>(extension_digits), 0);
@@ -8629,23 +8635,6 @@ TEST(HeavyInterpreter,
 {
     check_dict_literal_retains_builder_across_reclamation_callbacks(
         test::ReclamationMode::EverySafepoint);
-}
-
-TEST(Interpreter, intrinsic_function_thunk_uses_return_or_raise_adapter)
-{
-    test::VmTestContext test_context;
-    ThreadState::ActivationScope activation_scope(test_context.thread());
-
-    TValue<Function> native =
-        make_intrinsic_function(&test_context.vm(), native_zero).value();
-
-    std::string actual =
-        fmt::to_string(*native.extract()->code_object.extract());
-    std::string expected = "Code object:\n"
-                           "    0 Enter #0\n"
-                           "    3 CallIntrinsic0 0\n"
-                           "    5 ReturnOrRaiseException\n";
-    EXPECT_EQ(expected, actual);
 }
 
 TEST(Interpreter, native_entry_links_survive_nested_reentry)
