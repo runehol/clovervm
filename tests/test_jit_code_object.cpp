@@ -11,8 +11,10 @@
 #include "memory/managed_frame_roots.h"
 #include "memory/native_layout_descriptor.h"
 #include "memory/root.h"
+#include "runtime/exception_handling.h"
 #include "runtime/fatal.h"
 #include "runtime/machine_address_internal.h"
+#include "runtime/native_stack.h"
 #include "runtime/thread_state.h"
 #include "test_helpers.h"
 
@@ -23,6 +25,7 @@
 #include <bit>
 #include <cstddef>
 #include <cstdint>
+#include <iterator>
 #include <new>
 #include <utility>
 
@@ -239,6 +242,50 @@ namespace cl::jit
         ASSERT_EQ(1u, map.stack_bitmap.size());
         EXPECT_EQ(0x21u, map.stack_bitmap[0]);
     }
+
+#if defined(__aarch64__)
+    TEST(JitCodeObject, ExceptionSearchCountsCompiledCallsAndAdapters)
+    {
+        test::VmTestContext context;
+        ThreadState *thread = context.thread();
+        ThreadState::ActivationScope activation(thread);
+        CodeObject *code = context.compile_file(L"pass\n");
+        ASSERT_GE(code->code.size(), 3u);
+        code->exception_table = {{0, 1, 2}};
+        const uint8_t *base = code->code.data();
+        JitCodeObject *compiled = make_test_code(thread);
+        const char *resume = reinterpret_cast<const char *>(
+            compiled->entry().offset_by(8).bits());
+
+        // An interpreted handler surrounds two compiled activations.
+        // The innermost interpreter was called or recovered by a side exit.
+        for(const char *bridge:
+            {&cl_resume_jit_from_interpreter, &cl_resume_jit_from_side_exit})
+        {
+            const char *returns[] = {bridge, resume, resume,
+                                     &cl_resume_interpreter_from_jit,
+                                     &cl_interpreter_resume};
+            alignas(FrameAlignmentBytes) Value frames[6][FrameHeaderSize]{};
+            for(size_t i = 0; i < std::size(returns); ++i)
+            {
+                Value *fp = frames[i] + FrameBelowFpSlots;
+                fp[FrameHeaderPreviousFpOffset] =
+                    encode_frame_payload_ptr(frames[i + 1] + FrameBelowFpSlots);
+                fp[FrameHeaderCompiledReturnPcOffset] =
+                    encode_frame_payload_ptr(returns[i]);
+            }
+            Value *outer = frames[5] + FrameBelowFpSlots;
+            outer[FrameHeaderCodeObjectOffset] = Value::from_oop(code);
+            outer[FrameHeaderSavedPcOffset] =
+                encode_frame_payload_ptr(base + 1);
+            ExceptionalTarget target = resolve_exceptional_frame_exit(
+                &context.vm(), frames[0] + FrameBelowFpSlots, base + 1, code);
+            EXPECT_EQ(outer, target.fp);
+            EXPECT_EQ(base + 2, target.interpreted_pc);
+            EXPECT_EQ(std::size(returns), target.discarded_frames);
+        }
+    }
+#endif
 
     TEST(JitCodeObject, StackWalkTracesBothOwnersAcrossAnUnmappedFrame)
     {

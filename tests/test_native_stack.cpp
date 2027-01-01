@@ -220,8 +220,10 @@ TEST(NativeStack, CountsOnlyCallsDiscardedBeforeTheCatchingFrame)
         if(i != 0)
             fp[FrameHeaderPreviousFpOffset] = encode_frame_payload_ptr(
                 frames[depth - i + 1] + FrameBelowFpSlots);
-        ExceptionalTarget target =
-            resolve_exceptional_frame_exit(fp, i == 0 ? base : base + 1, code);
+        fp[FrameHeaderCompiledReturnPcOffset] =
+            encode_frame_payload_ptr(&cl_interpreter_resume);
+        ExceptionalTarget target = resolve_exceptional_frame_exit(
+            &context.vm(), fp, i == 0 ? base : base + 1, code);
         ASSERT_EQ(target.discarded_frames, i);
         ASSERT_EQ(target.fp, outer);
         ASSERT_EQ(target.interpreted_pc, base + 2);

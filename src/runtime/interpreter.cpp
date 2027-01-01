@@ -38,6 +38,7 @@
 #include "runtime/call_target.h"
 #include "runtime/exception_handling.h"
 #include "runtime/exception_object.h"
+#include "runtime/fatal.h"
 #include "runtime/method_call.h"
 #include "runtime/native_stack.h"
 #include "runtime/operator_frame.h"
@@ -168,8 +169,8 @@ namespace cl
     NOINLINE INTERP_CC Value propagate_pending_exception(PARAMS)
     {
         assert(thread->has_pending_exception());
-        ExceptionalTarget target =
-            resolve_exceptional_frame_exit(fp, pc, code_object);
+        ExceptionalTarget target = resolve_exceptional_frame_exit(
+            thread->get_machine(), fp, pc, code_object);
         MUSTTAIL return cl_interpreter_catch(
             std::bit_cast<Value>(target.discarded_frames), target.fp,
             target.interpreted_pc, dispatch, target.code_object, thread);
@@ -430,14 +431,6 @@ namespace cl
         }
     }
 
-    static ALWAYSINLINE void restore_frame_header(Value *&fp,
-                                                  const uint8_t *&pc,
-                                                  CodeObject *&code_object)
-    {
-        fp = previous_interpreter_frame(fp);
-        load_bytecode_state(fp, pc, code_object);
-    }
-
     static ALWAYSINLINE Value *continuation_slots(Value *fp)
     {
         return fp + FrameHeaderContinuationOffset;
@@ -547,8 +540,9 @@ namespace cl
         COMPLETE();
     }
 
-    NOINLINE ExceptionalTarget resolve_exceptional_frame_exit(
-        Value *fp, const uint8_t *pc, CodeObject *code_object)
+    NOINLINE ExceptionalTarget
+    resolve_exceptional_frame_exit(const VirtualMachine *vm, Value *fp,
+                                   const uint8_t *pc, CodeObject *code_object)
     {
         uintptr_t discarded_frames = 0;
         const uint8_t *continuation_pc = pc + 1;
@@ -575,8 +569,22 @@ namespace cl
                     discarded_frames};
             }
 
-            restore_frame_header(fp, continuation_pc, code_object);
-            ++discarded_frames;
+            // Compiled calls with local handlers must side-exit before
+            // calling until we support exceptional recovery in JIT frames.
+            FrameKind caller;
+            do
+            {
+                const char *return_pc = decode_frame_payload_ptr<const char *>(
+                    fp[FrameHeaderCompiledReturnPcOffset]);
+                fp = decode_frame_payload_ptr<Value *>(
+                    fp[FrameHeaderPreviousFpOffset]);
+                ++discarded_frames;
+                caller = classify_frame(vm, return_pc);
+                if(caller == FrameKind::Native)
+                    fatal("exception escaped the native entry adapter");
+            }
+            while(caller != FrameKind::Interpreter);
+            load_bytecode_state(fp, continuation_pc, code_object);
         }
     }
 
