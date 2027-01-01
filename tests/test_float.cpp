@@ -164,7 +164,7 @@ namespace cl
                     erase_trusted_handler_target(resolution.binary));
                 ASSERT_TRUE(metadata.has_value());
                 EXPECT_EQ(TrustedHandlerEffects::Allocate |
-                              TrustedHandlerEffects::Raise,
+                              TrustedHandlerEffects::MayRaise,
                           metadata->effects);
                 EXPECT_EQ(operation.semantics, metadata->semantics);
                 StackRoot<TValue<Function>> function(
@@ -241,9 +241,10 @@ namespace cl
                 auto metadata = context.vm().trusted_handler_metadata(
                     erase_trusted_handler_target(resolution.binary));
                 ASSERT_TRUE(metadata.has_value());
-                EXPECT_EQ(operation.raises_without_heap_integer,
-                          has_trusted_handler_effects(
-                              metadata->effects, TrustedHandlerEffects::Raise));
+                EXPECT_EQ(
+                    operation.raises_without_heap_integer,
+                    has_trusted_handler_effects(
+                        metadata->effects, TrustedHandlerEffects::MayRaise));
             }
         }
     }

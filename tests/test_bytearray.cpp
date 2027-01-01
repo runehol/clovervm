@@ -317,9 +317,9 @@ TEST(ByteArray, SliceSetterCacheCopiesStoredPayloadWithoutAllocating)
         auto metadata = context.vm().trusted_handler_metadata(
             cache.trusted_handler.target(TrustedHandlerArity::Ternary));
         ASSERT_TRUE(metadata.has_value());
-        EXPECT_EQ(TrustedHandlerEffects::Raise |
+        EXPECT_EQ(TrustedHandlerEffects::MayRaise |
                       TrustedHandlerEffects::Allocate |
-                      TrustedHandlerEffects::Safepoint |
+                      TrustedHandlerEffects::MayEnterSafepoint |
                       TrustedHandlerEffects::CallPython,
                   metadata->effects);
         target.extract()->items.resize(thread, target.extract(), 2);

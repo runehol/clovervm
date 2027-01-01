@@ -1140,23 +1140,12 @@ Each instruction kind declares two immutable effect bounds in
 - `MayEffects` is the upper bound: every effect that any instance of that kind
   may perform without changing instruction kind.
 
-[`EffectProfile`](../src/jit/instruction.h) uses independent flags.
-
-```cpp
-enum class EffectProfile : uint16_t
-{
-    None = 0,
-    SideExit = 1 << 0,
-    Allocate = 1 << 1,
-    MutateExistingObjects = 1 << 2,
-    MayRaise = 1 << 3,
-    CallPython = 1 << 4,
-    MayEnterSafepoint = 1 << 5,
-    ControlFlow = 1 << 6,
-    TerminateBlock = 1 << 7,
-    MachineState = 1 << 8,
-};
-```
+[`EffectProfile`](../src/jit/instruction.h) is a 16-bit mask. Its low
+byte takes its flag values from the runtime's eight-bit
+[`TrustedHandlerEffects`](../src/runtime/trusted_handler.h). The JIT
+converts a handler mask with `to_effect_profile`. The upper byte is
+reserved for `SideExit`, `ControlFlow`, `TerminateBlock` and `MachineState`.
+The runtime can declare a handler’s effects without depending on the JIT.
 
 `has_all_effects(profile, mask)` requires every bit in the mask.
 `has_any_effects(profile, mask)` requires at least one. For an empty

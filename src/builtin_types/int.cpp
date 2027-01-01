@@ -2149,12 +2149,12 @@ namespace cl
     using SMIAbsHandler =
         TrustedHandlerDefinition<trusted_intlike_unary_operator<SMIAbsOperator>,
                                  TrustedHandlerEffects::Allocate |
-                                     TrustedHandlerEffects::Raise,
+                                     TrustedHandlerEffects::MayRaise,
                                  TrustedHandlerSemantics::Generic>;
     using BigIntAbsHandler =
         TrustedHandlerDefinition<trusted_bigint_abs,
                                  TrustedHandlerEffects::Allocate |
-                                     TrustedHandlerEffects::Raise,
+                                     TrustedHandlerEffects::MayRaise,
                                  TrustedHandlerSemantics::Generic>;
 
     static TrustedResolution resolve_trusted_int_abs_handler(
@@ -2320,22 +2320,22 @@ namespace cl
               TrustedHandlerDefinition<
                   trusted_intlike_intlike_operator<SMITrueDivOperator>,
                   TrustedHandlerEffects::Allocate |
-                      TrustedHandlerEffects::Raise,
+                      TrustedHandlerEffects::MayRaise,
                   TrustedHandlerSemantics::TrueDiv>,
               TrustedHandlerDefinition<
                   trusted_intlike_intlike_operator<SMIRTrueDivOperator>,
                   TrustedHandlerEffects::Allocate |
-                      TrustedHandlerEffects::Raise,
+                      TrustedHandlerEffects::MayRaise,
                   TrustedHandlerSemantics::RTrueDiv>,
               TrustedHandlerDefinition<
                   trusted_intlike_bigint_operator<IntTrueDivOperator>,
                   TrustedHandlerEffects::Allocate |
-                      TrustedHandlerEffects::Raise,
+                      TrustedHandlerEffects::MayRaise,
                   TrustedHandlerSemantics::TrueDiv>,
               TrustedHandlerDefinition<
                   trusted_intlike_bigint_operator<IntRTrueDivOperator>,
                   TrustedHandlerEffects::Allocate |
-                      TrustedHandlerEffects::Raise,
+                      TrustedHandlerEffects::MayRaise,
                   TrustedHandlerSemantics::RTrueDiv>>
     {
     public:

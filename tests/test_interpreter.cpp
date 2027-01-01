@@ -15615,10 +15615,11 @@ TEST(Interpreter, sequence_ordering_caches_trusted_handlers)
                 cache.trusted_handler.target(TrustedHandlerArity::Binary));
             ASSERT_TRUE(metadata.has_value());
             EXPECT_TRUE(has_trusted_handler_effects(
-                metadata->effects, TrustedHandlerEffects::CallPython |
-                                       TrustedHandlerEffects::Raise |
-                                       TrustedHandlerEffects::Allocate |
-                                       TrustedHandlerEffects::Safepoint));
+                metadata->effects,
+                TrustedHandlerEffects::CallPython |
+                    TrustedHandlerEffects::MayRaise |
+                    TrustedHandlerEffects::Allocate |
+                    TrustedHandlerEffects::MayEnterSafepoint));
         }
     }
 }

@@ -137,19 +137,27 @@ namespace cl::jit
         }
     }
 
+    // The low byte belongs to the runtime. JIT-only effects use the high byte.
     enum class EffectProfile : uint16_t
     {
-        None = 0,
-        SideExit = 1 << 0,
-        Allocate = 1 << 1,
-        MutateExistingObjects = 1 << 2,
-        MayRaise = 1 << 3,
-        CallPython = 1 << 4,
-        MayEnterSafepoint = 1 << 5,
-        ControlFlow = 1 << 6,
-        TerminateBlock = 1 << 7,
-        MachineState = 1 << 8,
+        None = uint16_t(TrustedHandlerEffects::None),
+        Allocate = uint16_t(TrustedHandlerEffects::Allocate),
+        MutateExistingObjects =
+            uint16_t(TrustedHandlerEffects::MutateExistingObjects),
+        MayRaise = uint16_t(TrustedHandlerEffects::MayRaise),
+        CallPython = uint16_t(TrustedHandlerEffects::CallPython),
+        MayEnterSafepoint = uint16_t(TrustedHandlerEffects::MayEnterSafepoint),
+
+        SideExit = 1 << 8,
+        ControlFlow = 1 << 9,
+        TerminateBlock = 1 << 10,
+        MachineState = 1 << 11,
     };
+
+    constexpr EffectProfile to_effect_profile(TrustedHandlerEffects effects)
+    {
+        return static_cast<EffectProfile>(effects);
+    }
 
     constexpr EffectProfile operator|(EffectProfile lhs, EffectProfile rhs)
     {

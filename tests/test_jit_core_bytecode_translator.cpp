@@ -1271,7 +1271,7 @@ namespace cl::jit
         fixture.code_builder.emit_return(0).value();
         CodeObject *code = fixture.code_builder.finalize().value();
         fixture.context.vm().register_trusted_handler(
-            test_translated_unary_handler, TrustedHandlerEffects::Raise,
+            test_translated_unary_handler, TrustedHandlerEffects::MayRaise,
             TrustedHandlerSemantics::Neg);
         code->inline_caches.operator_caches[0] =
             OperatorInlineCache::trusted_handler_call(

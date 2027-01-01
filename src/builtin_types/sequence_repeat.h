@@ -66,8 +66,8 @@ namespace cl
     using RepeatHandler =
         TrustedHandlerDefinition<trusted_sequence_repeat<Sequence, Order>,
                                  TrustedHandlerEffects::Allocate |
-                                     TrustedHandlerEffects::Safepoint |
-                                     TrustedHandlerEffects::Raise>;
+                                     TrustedHandlerEffects::MayEnterSafepoint |
+                                     TrustedHandlerEffects::MayRaise>;
 
     template <class Sequence>
     class RepeatResolver final

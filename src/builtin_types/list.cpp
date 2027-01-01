@@ -134,10 +134,12 @@ namespace cl
         return trusted_list_contains(thread, self, needle);
     }
 
-    using ListContainsHandler = TrustedHandlerDefinition<
-        trusted_list_contains,
-        TrustedHandlerEffects::Allocate | TrustedHandlerEffects::Safepoint |
-            TrustedHandlerEffects::Raise | TrustedHandlerEffects::CallPython>;
+    using ListContainsHandler =
+        TrustedHandlerDefinition<trusted_list_contains,
+                                 TrustedHandlerEffects::Allocate |
+                                     TrustedHandlerEffects::MayEnterSafepoint |
+                                     TrustedHandlerEffects::MayRaise |
+                                     TrustedHandlerEffects::CallPython>;
 
     class ListContainsResolver final
         : public TrustedHandlerResolverBase<ListContainsHandler>
@@ -235,10 +237,12 @@ namespace cl
     }
 
     template <OrderingOp Operation, bool Reflected>
-    using ListOrderHandler = TrustedHandlerDefinition<
-        trusted_list_order<Operation, Reflected>,
-        TrustedHandlerEffects::Allocate | TrustedHandlerEffects::Safepoint |
-            TrustedHandlerEffects::Raise | TrustedHandlerEffects::CallPython>;
+    using ListOrderHandler =
+        TrustedHandlerDefinition<trusted_list_order<Operation, Reflected>,
+                                 TrustedHandlerEffects::Allocate |
+                                     TrustedHandlerEffects::MayEnterSafepoint |
+                                     TrustedHandlerEffects::MayRaise |
+                                     TrustedHandlerEffects::CallPython>;
 
     template <OrderingOp Operation>
     class ListOrderResolver final
@@ -621,9 +625,9 @@ namespace cl
     {
         vm->register_trusted_handler(
             trusted_list_setitem_nonstrided_slice_handler,
-            TrustedHandlerEffects::Raise | TrustedHandlerEffects::Allocate);
+            TrustedHandlerEffects::MayRaise | TrustedHandlerEffects::Allocate);
         vm->register_trusted_handler(trusted_list_setitem_general_slice_handler,
-                                     TrustedHandlerEffects::Raise |
+                                     TrustedHandlerEffects::MayRaise |
                                          TrustedHandlerEffects::Allocate);
         ThreadState *thread = vm->get_default_thread();
         StackRoot<TValue<Tuple>> pop_defaults(

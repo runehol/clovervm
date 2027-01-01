@@ -23,6 +23,25 @@ namespace cl::jit
 {
     static_assert(std::ranges::random_access_range<InstructionRange>);
 
+    TEST(JitInstructionSchema, RuntimeEffectsOccupyOnlyTheLowByte)
+    {
+        constexpr TrustedHandlerEffects runtime =
+            TrustedHandlerEffects::Allocate |
+            TrustedHandlerEffects::MutateExistingObjects |
+            TrustedHandlerEffects::MayRaise |
+            TrustedHandlerEffects::CallPython |
+            TrustedHandlerEffects::MayEnterSafepoint;
+        constexpr EffectProfile jit_only =
+            EffectProfile::SideExit | EffectProfile::ControlFlow |
+            EffectProfile::TerminateBlock | EffectProfile::MachineState;
+        EXPECT_EQ(EffectProfile::Allocate |
+                      EffectProfile::MutateExistingObjects |
+                      EffectProfile::MayRaise | EffectProfile::CallPython |
+                      EffectProfile::MayEnterSafepoint,
+                  to_effect_profile(runtime));
+        EXPECT_EQ(0u, uint16_t(jit_only) & 0xffu);
+    }
+
     TEST(JitInstructionSchema, EffectMasksDistinguishAnyFromAll)
     {
         constexpr EffectProfile effects =

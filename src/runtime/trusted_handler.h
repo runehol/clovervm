@@ -29,9 +29,10 @@ namespace cl
     {
         None = 0,
         Allocate = 1 << 0,
-        Safepoint = 1 << 1,
-        Raise = 1 << 2,
+        MutateExistingObjects = 1 << 1,
+        MayRaise = 1 << 2,
         CallPython = 1 << 3,
+        MayEnterSafepoint = 1 << 4,
     };
 
     constexpr TrustedHandlerEffects operator|(TrustedHandlerEffects lhs,

@@ -35,18 +35,12 @@ The declaration mechanism must establish these invariants:
 
 ## Effects
 
-Trusted-handler effects describe the body that will actually execute. They are
-independent facts. In particular:
-
-```text
-Allocate does not imply Safepoint.
-Safepoint does not imply Allocate.
-```
-
-The initial vocabulary needs to distinguish at least allocation, safepoints,
-raising, and calls into Python. A safepoint permits reclamation; reclamation does
-not need a separate capability bit. No safepoint implication should be encoded
-merely as a consequence of declaring `Allocate`.
+[`TrustedHandlerEffects`](../src/runtime/trusted_handler.h) is an eight-bit
+mask describing the selected native target. Its flags are `Allocate`,
+`MutateExistingObjects`, `MayRaise`, `CallPython` and `MayEnterSafepoint`.
+Initializing a fresh object counts as allocation. Mutation refers to
+objects that existed before the call. Allocation and safepoint entry
+are independent.
 
 Effects describe execution under the trusted-entry preconditions established
 by the resolver result and reproduced as call-site guards. They do not describe
@@ -517,9 +511,8 @@ The bytecode-to-Core frontend consumes warmed unary, binary, and ternary
 operator-cache entries without rerunning their resolver. It obtains the cached
 concrete target, queries registry metadata by that target, and requires the
 registered arity to match the bytecode operation. The current native-call
-boundary accepts only handlers that do not declare `Safepoint`, `Raise`, or
-`CallPython`; `Allocate` alone is permitted because allocation and safepointing
-are independent effects.
+boundary excludes targets with any of `MayEnterSafepoint`, `MayRaise`
+or `CallPython`. Allocation alone is permitted.
 
 Eligible lowering emits one pre-operation Snapshot, then the cached shape and
 lookup-validity guards in cache-match order. Unary calls guard operand zero;
