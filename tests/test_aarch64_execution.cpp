@@ -2535,34 +2535,31 @@ def augmented_xor_immediate(a):
                   std::get<RegisterAllocationError>(result.error()));
     }
 
-    TEST(AArch64Execution, UnsupportedEntryArityStaysInterpreted)
+    TEST(AArch64Execution, DeclinesOversizedCombinedRecoveryState)
+    {
+        cl::test::VmTestContext context;
+        CodeObject *code = context.compile_file(L"pass\n");
+        // Both FP displacements fit, but a binary exit needs two more inputs.
+        code->function_signature.n_parameters = 16382;
+        code->n_temporaries = 16382;
+        auto result = compile_jit_code(*context.thread(), *code);
+        ASSERT_FALSE(result);
+        EXPECT_EQ(RegisterAllocationError::UnsupportedRecoveryFrame,
+                  std::get<RegisterAllocationError>(result.error()));
+    }
+
+    TEST(AArch64Execution, TiersWideFunctionWithBoundStackArgument)
     {
         PythonJitExecutionFixture fixture;
         fixture.execute_module(LR"(
-def wide(a, b, c, d, e, f, g, h, i): return i
-def caller(): return wide(1, 2, 3, 4, 5, 6, 7, 8, 9)
+def wide(a, b, c, d, e, f, g, h, i=9): return i
+def caller(): return wide(1, 2, 3, 4, 5, 6, 7, 8)
 )");
         CodeObject *target = fixture.code_object(L"wide");
-        const InterpreterEntry original = target->interpreter_call_entry;
         target->jit_tiering_budget = 1;
-        auto wide = fixture.jit_compile(L"wide");
-        ASSERT_FALSE(wide);
-        EXPECT_EQ(RegisterAllocationError::UnsupportedEntryArity,
-                  std::get<RegisterAllocationError>(wide.error()));
-
-        ThreadState *thread = fixture.thread();
-        thread->set_trace_interpreter_instructions(true);
-        testing::internal::CaptureStderr();
-        Value result = fixture.call(L"caller");
-        std::string trace = testing::internal::GetCapturedStderr();
-        thread->set_trace_interpreter_instructions(false);
-        EXPECT_EQ(Value::from_smi(9), result);
-        EXPECT_NE(std::string::npos, trace.find(">>> enter wide\n"));
         EXPECT_EQ(Value::from_smi(9), fixture.call(L"caller"));
-        EXPECT_FALSE(target->has_jit_code());
-        EXPECT_EQ(original, target->interpreter_call_entry);
-        EXPECT_EQ(MachineAddress::null(), target->jit_call_entry);
-        EXPECT_EQ(JitTieringEnabled ? 0u : 1u, target->jit_tiering_budget);
+        EXPECT_EQ(JitTieringEnabled, target->has_jit_code());
+        EXPECT_EQ(Value::from_smi(9), fixture.call(L"caller"));
     }
 
     TEST(AArch64Execution, CallsPublishedLambdaWithDefaultsAndClosure)
@@ -4118,7 +4115,7 @@ def replace_equal():
 
     TEST(AArch64Execution, EntersJitThroughCachedArityThunk)
     {
-        for(uint32_t arity = 0; arity <= 8; ++arity)
+        for(uint32_t arity = 0; arity <= 16; ++arity)
         {
             PythonJitExecutionFixture fixture;
             std::wstring source = L"def f(";

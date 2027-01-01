@@ -3,13 +3,16 @@
 #include "bytecode/code_object.h"
 #include "jit/aarch64_backend.h"
 #include "jit/aarch64_jit_entry.h"
+#include "jit/bytecode_state.h"
 #include "jit/compilation_session.h"
 #include "jit/core_bytecode_translator.h"
 #include "jit/core_ir_optimization.h"
 #include "jit/graph_builder.h"
+#include "jit/instruction.h"
 #include "jit/jit_code_object.h"
 #include "runtime/thread_state.h"
 
+#include <cstddef>
 #include <utility>
 
 namespace cl::jit
@@ -18,15 +21,12 @@ namespace cl::jit
     compile_jit_code(ThreadState &thread, const CodeObject &code_object,
                      const JitCompilerOptions &options)
     {
-        if(code_object.function_signature.n_parameters >
-           MaxRegisterEntryParameters)
-        {
-            return Result<JitCodeObject *, JitCompilationError>::error(
-                RegisterAllocationError::UnsupportedEntryArity);
-        }
-        // A side exit must be able to address every ordinary interpreter slot.
-        if(code_object.n_locals + code_object.n_temporaries >
-           uint32_t(-INT16_MIN - FrameBelowFpSlots))
+        // A binary side exit can carry the entire bytecode state after its
+        // two inputs. This bound also keeps both FP displacements in int16_t.
+        constexpr size_t max_state =
+            Instruction::OperandCountMask -
+            AddSMIWithSideExitInstruction::side_exit_arguments_operand_index;
+        if(BytecodeStateOrder(code_object).size() > max_state)
         {
             return Result<JitCodeObject *, JitCompilationError>::error(
                 RegisterAllocationError::UnsupportedRecoveryFrame);

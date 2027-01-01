@@ -8,7 +8,6 @@ namespace cl::jit
     enum class RegisterAllocationError : uint8_t
     {
         UnsupportedSnapshotConsumer,
-        UnsupportedEntryArity,
         UnsupportedRecoveryFrame,
         UnsupportedNativeCallArity,
         UnsatisfiableRegisterConstraints,
