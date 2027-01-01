@@ -557,6 +557,23 @@ namespace cl::jit
                   instruction_at(allocation.writable_code().data(), 1));
     }
 
+    TEST(AArch64Assembler, AdrUsesFinalLabelAfterBranchRelaxation)
+    {
+        CacheAndPlatform fixture(16);
+        AArch64MacroAssembler a(AArch64ValuePoolMode::FarPageRelative);
+        Label resume = a.emitter().make_label();
+        Label success = a.emitter().make_label();
+        a.emitter().resolve(resume);
+        a.cmp(XRegister(0), 3);
+        a.b(AArch64Condition::NotEqual, success);
+        a.adr(XRegister(22), resume);
+        a.emitter().resolve(success);
+        a.emit_ret();
+        auto allocation = take_allocation(a.emitter().finalize(*fixture.cache));
+        EXPECT_EQ(0x10ffffd6u, instruction_at(allocation.writable_code().data(),
+                                              2));  // adr x22, -8
+    }
+
     TEST(AArch64Assembler, RelocatesNearConstantPoolAddress)
     {
         CacheAndPlatform fixture(16);

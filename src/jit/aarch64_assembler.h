@@ -685,7 +685,7 @@ namespace cl::jit
     class AArch64Relocation
     {
     public:
-        AArch64Relocation(ConstantPoolEntry target, AArch64RelocationKind kind)
+        AArch64Relocation(RelocationTarget target, AArch64RelocationKind kind)
             : target_(target), kind_(kind)
         {
         }
@@ -695,7 +695,7 @@ namespace cl::jit
                    MachineAddress target) const;
 
     private:
-        ConstantPoolEntry target_;
+        RelocationTarget target_;
         AArch64RelocationKind kind_;
     };
 
@@ -1314,6 +1314,8 @@ namespace cl::jit
         }
         void ldr(XRegister destination, Value value);
         void ldr(XRegister destination, HeapObject *object);
+        // The local label must be within ADR's signed 21-bit byte range.
+        void adr(XRegister destination, Label target);
         void adr(XRegister destination, ConstantPoolEntry target);
         // Materialize the 4 KiB architectural page containing target.
         void load_page_address(XRegister destination, MachineAddress target);
