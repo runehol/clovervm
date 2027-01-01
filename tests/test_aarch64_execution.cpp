@@ -1,3 +1,4 @@
+#include "api/extension_handle.h"
 #include "builtin_types/float.h"
 #include "builtin_types/module_object.h"
 #include "builtin_types/tuple.h"
@@ -5277,6 +5278,126 @@ def invoke(fn):
         EXPECT_EQ(held.raw_value(), result);
         EXPECT_EQ(Value::True(), fixture.call(L"invoke", fn.raw_value()));
         EXPECT_FALSE(thread->has_pending_exception());
+    }
+
+    template <typename... Args>
+    static clover_handle extension_digits(clover_context *ctx, Args... args)
+    {
+        static constexpr const char *labels[][2] = {
+#define CL_NATIVE_ADAPTER_ARITY(n)                                             \
+    {&cl_resume_interpreter_from_extension##n,                                 \
+     &cl_resume_jit_from_extension##n},
+#include "runtime/native_adapter_arity.def"
+#undef CL_NATIVE_ADAPTER_ARITY
+        };
+        const auto &[interpreted, compiled] = labels[sizeof...(Args)];
+        int entry = 0;
+        NativeStackWalk::from_native_safepoint().visit_frames(
+            [&](Value *, const char *pc, const Value *, const Value *) {
+                if(pc == interpreted)
+                    entry = 1;
+                if(pc == compiled)
+                    entry = 2;
+            });
+        // The leading digit distinguishes both adapters and bytecode fallback.
+        int64_t digits = entry;
+        ((digits = digits * 10 + resolve_handle(args).get_smi()), ...);
+        return allocate_handle(ctx, Value::from_smi(digits));
+    }
+
+    TEST(AArch64Execution, ExtensionAdaptersPassHandlesAtEveryArity)
+    {
+        auto check = []<typename... Args>(
+                         clover_handle (*target)(clover_context *, Args...)) {
+            SCOPED_TRACE(sizeof...(Args));
+            PythonJitExecutionFixture fixture;
+            std::wstring source = L"def caller(fn): return fn(";
+            int interpreted = 1, compiled = 2;
+            for(size_t i = 1; i <= sizeof...(Args); ++i)
+            {
+                if(i > 1)
+                    source += L", ";
+                source += std::to_wstring(i);
+                interpreted = interpreted * 10 + int(i);
+                compiled = compiled * 10 + int(i);
+            }
+            source += L")\n";
+            fixture.execute_module(source.c_str());
+            ThreadState *thread = fixture.thread();
+            TValue<Function> fn =
+                make_extension_function(
+                    thread->get_machine(), interned_string(thread, L"digits"),
+                    target, Optional<TValue<String>>::none())
+                    .value();
+            EXPECT_EQ(Value::from_smi(interpreted),
+                      fixture.call(L"caller", fn.raw_value()));
+            ASSERT_TRUE(fixture.jit_compile(L"caller"));
+            EXPECT_EQ(Value::from_smi(compiled),
+                      fixture.call(L"caller", fn.raw_value()));
+        };
+#define CL_NATIVE_ADAPTER_ARITY(n)                                             \
+    check(static_cast<clover_extension_fn_##n>(extension_digits));
+#include "runtime/native_adapter_arity.def"
+#undef CL_NATIVE_ADAPTER_ARITY
+    }
+
+    TEST(AArch64Execution, ExtensionHandlesSurviveCollectionAndExceptions)
+    {
+        PythonJitExecutionFixture fixture;
+        fixture.execute_module(LR"(
+import gc
+def caller(fn, callback, arg): return fn(callback, arg)
+def collect(): gc.collect()
+error = ValueError("from extension callback")
+def fail():
+    gc.collect()
+    raise error
+def invoke(fn):
+    try:
+        caller(fn, fail, None)
+    except ValueError as caught:
+        return caught is error
+    return False
+)");
+        auto reenter = [](clover_context *ctx, clover_handle callback,
+                          clover_handle arg) {
+            clover_handle local = allocate_handle(ctx, resolve_handle(arg));
+            while(!ctx->current_chunk)
+                allocate_handle(ctx, Value::None());
+            clover_handle overflow = allocate_handle(ctx, resolve_handle(arg));
+
+            Value result = ctx->thread->call_clovervm_function(
+                TValue<Function>::from_value_assumed(resolve_handle(callback)));
+            if(result.is_exception_marker())
+                return allocate_handle(ctx, result);
+            EXPECT_EQ(resolve_handle(arg), resolve_handle(local));
+            EXPECT_EQ(resolve_handle(arg), resolve_handle(overflow));
+            return arg;
+        };
+        ThreadState *thread = fixture.thread();
+        TValue<Function> fn =
+            make_extension_function(thread->get_machine(),
+                                    interned_string(thread, L"reenter"),
+                                    +reenter, Optional<TValue<String>>::none())
+                .value();
+        auto check = [&] {
+            StackRoot<TValue<Float>> held(
+                thread, thread->make_object_value<Float>(42.0));
+            const int64_t before = held.raw_value().as.integer;
+            Value result = fixture.call(
+                L"caller", fn.raw_value(),
+                fixture.function(L"collect").raw_value(), held.raw_value());
+            ASSERT_NE(before, held.raw_value().as.integer);
+            EXPECT_EQ(held.raw_value(), result);
+            EXPECT_EQ(Value::True(), fixture.call(L"invoke", fn.raw_value()));
+            EXPECT_FALSE(thread->has_pending_exception());
+        };
+        check();
+        ManagedCallObserver observer;
+        ASSERT_TRUE(
+            fixture.jit_compile(L"caller", JitCompilerOptions{&observer}));
+        ASSERT_EQ(1u, observer.indirect_calls);
+        check();
     }
 
     TEST(AArch64Execution, ExceptionCrossesDirectAndIndirectManagedCalls)
