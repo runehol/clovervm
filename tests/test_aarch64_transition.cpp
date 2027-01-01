@@ -107,7 +107,7 @@ namespace cl::jit
 
         const int32_t delta = aarch64_recovery_delta_slots(11);
         EXPECT_EQ(14, delta);
-        auto recovered = [delta](int32_t slot) {
+        auto recovered = [](int32_t slot) {
             return aarch64_transition_location(
                 ResolvedLocation::stack(
                     StackOffset(slot * int32_t(sizeof(Value)))),
