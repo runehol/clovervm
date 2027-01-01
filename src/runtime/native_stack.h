@@ -19,6 +19,7 @@ namespace cl
 #if defined(__aarch64__)
         extern const char cl_resume_interpreter_from_jit;
         extern const char cl_resume_jit_from_interpreter;
+        extern const char cl_resume_jit_from_side_exit;
         const char *cl_strip_return_pc(const char *pc);
 #endif
     }
@@ -49,7 +50,8 @@ namespace cl
 #if defined(__aarch64__)
         if(pc == &cl_resume_interpreter_from_jit)
             return StaticFrameKind::InterpreterToJit;
-        if(pc == &cl_resume_jit_from_interpreter)
+        if(pc == &cl_resume_jit_from_interpreter ||
+           pc == &cl_resume_jit_from_side_exit)
             return StaticFrameKind::JitToInterpreter;
 #endif
         return StaticFrameKind::NativeOrJit;

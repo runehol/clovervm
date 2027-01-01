@@ -28,6 +28,8 @@ TEST(NativeStack, ResolvesFrameKindsWithVm)
               classify_frame(vm, &cl_resume_interpreter_from_jit));
     EXPECT_EQ(FrameKind::JitToInterpreter,
               classify_frame(vm, &cl_resume_jit_from_interpreter));
+    EXPECT_EQ(FrameKind::JitToInterpreter,
+              classify_frame(vm, &cl_resume_jit_from_side_exit));
 #endif
 }
 

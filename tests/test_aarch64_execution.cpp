@@ -2977,7 +2977,7 @@ def run(fail):
                 }
                 Value *bridge = decode_frame_payload_ptr<Value *>(
                     fp[FrameHeaderPreviousFpOffset]);
-                ASSERT_EQ(&cl_resume_jit_from_interpreter,
+                ASSERT_EQ(&cl_resume_jit_from_side_exit,
                           decode_frame_payload_ptr<const char *>(
                               fp[FrameHeaderCompiledReturnPcOffset]));
                 Value *adapter = decode_frame_payload_ptr<Value *>(
@@ -4271,7 +4271,7 @@ def caller():
                     ++state.exits;
                     Value *bridge = decode_frame_payload_ptr<Value *>(
                         fp[FrameHeaderPreviousFpOffset]);
-                    ASSERT_EQ(&cl_resume_jit_from_interpreter,
+                    ASSERT_EQ(&cl_resume_jit_from_side_exit,
                               decode_frame_payload_ptr<const char *>(
                                   fp[FrameHeaderCompiledReturnPcOffset]));
                     Value *adapter = decode_frame_payload_ptr<Value *>(

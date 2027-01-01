@@ -192,10 +192,17 @@ CL_ASM_SYMBOL(cl_aarch64_jit_side_exit):
     mov x2, x21  // Value * for the destination interpreter frame
     bl CL_ASM_SYMBOL(cl_execute_transition_program)
 
-    // Spills overlapping the new record have now been consumed. Link to
-    // the compiled record as if the adapter had called cl_interpreter_enter.
-    adr x9, CL_ASM_SYMBOL(cl_resume_jit_from_interpreter)
-    stp x29, x9, [x21]
+    // Pair the interpreter's eventual ret with a real call so the return
+    // predictor and guarded control stack see the same link as the frame.
+    bl Lresume_recovered_interpreter
+.globl CL_ASM_SYMBOL(cl_resume_jit_from_side_exit)
+CL_ASM_HIDDEN(cl_resume_jit_from_side_exit)
+CL_ASM_SYMBOL(cl_resume_jit_from_side_exit):
+    b CL_ASM_SYMBOL(cl_resume_jit_from_interpreter)
+
+Lresume_recovered_interpreter:
+    // The executor has consumed any spills overlapping the new record.
+    stp x29, x30, [x21]
     mov x29, x21
     b CL_ASM_SYMBOL(cl_interpreter_resume)
 
