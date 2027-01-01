@@ -1510,20 +1510,21 @@ prohibition on inferring purity from `MustEffects` alone are specified in
 Specialization that selects a different semantic operation constructs a
 replacement instruction and therefore adopts the new kind's bounds.
 
-The current implementation uses a deliberately coarse ordered flag vocabulary:
-`SideExit`, `Allocate`, the `PythonVisibleEffects` boundary (`CallPython`),
-`ControlFlow`, `TerminateBlock`, and `MachineState`. Global DCE may discard a
-dead result only when the kind's conservative `MayEffects` profile is below the
-Python-visible boundary. This already permits removal of dead allocations and
-dead side exits while retaining instructions that can alter control flow or
-explicit target-machine state. The finer dependency taxonomy and per-instance
-proven-absence analysis described here remain future precision work.
+[`Instruction::effects()`](../src/jit/instruction.h) currently returns
+the kind's `MayEffects`. [Dead-code elimination](../src/jit/dead_code_elimination.cpp)
+keeps instructions with no result and those with any effect in
+`NonEliminableEffects`. An unused result can disappear when the only
+possible effects are `Allocate` and `SideExit`, alone or together.
+A required validity guard also carries `ControlFlow`. If its cell is
+invalid, the interpreter must repeat the lookup even when the value
+is unused. That lookup can raise `NameError`.
 
-Effect implications are centralized. `MayCallPython`, for example, implies
-broad heap access, possible shape mutation, validity invalidation, raising, and
-safepoint behavior. A surviving call that can enter a safepoint must
-carry a reference map ID in MachineSSA and Machine IR. A certified
-`NoSafepointCall` has no map. Omitting a required effect breaks correctness.
+[MachineSSA lowering](../src/jit/machine_ssa_lowering.cpp) inserts an
+entry poll when a single instruction has both `CallPython` and
+`MayEnterSafepoint`. Each instruction that can reach a safepoint needs
+a reference map ID in MachineSSA and Machine IR. A certified
+`NoSafepointCall` has no map. Both native call kinds retain `MachineState`
+until the compiler can distinguish the effects of individual targets.
 
 Core defines motion in terms of one directional adjacent-swap predicate. Given
 two consecutive instructions `A` then `B`, `can_swap(A, B)` asks whether their

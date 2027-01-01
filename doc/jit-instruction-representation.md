@@ -1140,34 +1140,44 @@ Each instruction kind declares two immutable effect bounds in
 - `MayEffects` is the upper bound: every effect that any instance of that kind
   may perform without changing instruction kind.
 
-The currently implemented coarse vocabulary is:
+[`EffectProfile`](../src/jit/instruction.h) uses independent flags.
 
 ```cpp
-enum class EffectProfile : uint8_t
+enum class EffectProfile : uint16_t
 {
     None = 0,
     SideExit = 1 << 0,
     Allocate = 1 << 1,
-
-    PythonVisibleEffects = 1 << 2,
-    CallPython = PythonVisibleEffects,
-    ControlFlow = 1 << 3,
-    TerminateBlock = 1 << 4,
-    MachineState = 1 << 5,
+    MutateExistingObjects = 1 << 2,
+    MayRaise = 1 << 3,
+    CallPython = 1 << 4,
+    MayEnterSafepoint = 1 << 5,
+    ControlFlow = 1 << 6,
+    TerminateBlock = 1 << 7,
+    MachineState = 1 << 8,
 };
 ```
 
-These are composable flags, but their powers-of-two ordering also establishes
-the initial DCE boundary: any complete profile numerically below
-`PythonVisibleEffects` is discardable when its result is dead. Thus allocation
-and a side exit are not by themselves Python-visible effects. An instruction
-that can change control flow is not discarded merely because the exit itself
-is invisible to Python. `TerminateBlock` is used together with `ControlFlow`.
-`MachineState` orders explicit target-machine state changes, such as saving or
-restoring the link register around a native call. It lies outside the
-Python-visible DCE range even though it is not itself a Python semantic effect.
-This coarse boundary is implemented; the refined dependency and
-proven-absence analyses below remain later work.
+`has_all_effects(profile, mask)` requires every bit in the mask.
+`has_any_effects(profile, mask)` requires at least one. For an empty
+mask these return true and false respectively. Bit positions carry
+no ordering or priority.
+
+`Allocate` covers creating and initializing fresh objects.
+`MutateExistingObjects` describes writes to objects that existed before
+the operation began. `MayRaise` describes a possible exception from the
+operation itself. A guard that transfers to the interpreter for a lookup
+uses `SideExit` and, when required even for a dead result, `ControlFlow`.
+`TerminateBlock` always accompanies `ControlFlow`.
+
+`Instruction::effects()` currently returns the kind's full `MayEffects`.
+[Dead-code elimination](../src/jit/dead_code_elimination.cpp) keeps any
+instruction with `MutateExistingObjects`, `MayRaise`, `CallPython`,
+`MayEnterSafepoint`, `ControlFlow`, `TerminateBlock` or `MachineState`.
+It also keeps instructions without a result. `MachineState` covers
+physical register moves, spills and reloads. Both native call kinds
+also retain this flag conservatively. Per-target mutation and exception
+effects remain future work.
 
 Examples of must-effects include a return terminating its block or an operation
 performing an inherently visible write. A generic call's may-effects include
