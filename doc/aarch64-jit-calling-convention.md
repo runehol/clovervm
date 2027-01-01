@@ -196,6 +196,15 @@ their map at the exact return PC of the native call, including when a
 distant target requires an indirect branch. The native handler must root
 any argument it needs after a safepoint.
 
+For either native call form, `MayRaise` makes the first instruction
+after the call compare `x0` with the exception marker. On failure, `adr`
+recovers that instruction's address in `x22`. The callee may have
+clobbered `x30`, so the emitter also copies the recovered address into
+`x30` for the runtime frame record. A tail branch passes the compiled
+frame pointer in `x21` and the thread in `x25` to `cl_propagate_jit_exception`.
+The runtime normalizes the pending exception and starts unwinding at the
+compiled frame. The native helper has already returned.
+
 The [emitter](../src/jit/aarch64_cfg_emitter.cpp) decides whether to
 build a frame while validating the allocated Machine graph. A nonempty
 stack area, explicit stack access, managed call, helper call

@@ -5034,7 +5034,8 @@ target = make(42)
             +[](ThreadState *, Value input) { return input; });
         builder.emplace_instruction<NativeCallInstruction>(
             entry, args,
-            NativeCallTarget{target, TrustedHandlerEffects::MayEnterSafepoint});
+            NativeCallTarget{target, TrustedHandlerEffects::MayEnterSafepoint |
+                                         TrustedHandlerEffects::MayRaise});
         builder.emplace_instruction<BareReturnInstruction>(
             entry, TaggedValueRef(value));
         auto *graph = builder.finalize();
@@ -5051,12 +5052,18 @@ target = make(42)
         ASSERT_FALSE(roots.front().is_register());
         EXPECT_EQ(StackOffset(-8), roots.front().stack());
 
-        CodeCache cache;
-        auto emission = emit_aarch64_from_cfg(machine, output.assignments,
-                                              cache, no_runtime_targets());
+        test_support::CacheAndPlatform fixture(16);
+        auto emission = emit_aarch64_from_cfg(
+            machine, output.assignments, *fixture.cache, no_runtime_targets());
         ASSERT_TRUE(emission);
         const auto maps = emission.value().reference_maps().entries();
         ASSERT_EQ(1u, maps.size());
+        const auto offset =
+            emission.value().entry().displacement_to(maps.front().pc);
+        const void *resume =
+            fixture.platform->last_slab->write_pointer_at(offset);
+        EXPECT_EQ(0xf1000c1fu, instruction_at(resume, 0));  // cmp x0, #3
+        EXPECT_EQ(0x10ffffd6u, instruction_at(resume, 2));  // adr x22, -8
         const ReferenceMapView map = decode_reference_map(maps.front().map);
         EXPECT_EQ(0u, map.register_mask);
         EXPECT_EQ(-1, map.highest_slot);

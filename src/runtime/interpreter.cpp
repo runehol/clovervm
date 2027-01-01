@@ -39,6 +39,7 @@
 #include "runtime/exception_handling.h"
 #include "runtime/exception_object.h"
 #include "runtime/fatal.h"
+#include "runtime/machine_address_internal.h"
 #include "runtime/method_call.h"
 #include "runtime/native_stack.h"
 #include "runtime/operator_frame.h"
@@ -6681,6 +6682,18 @@ namespace cl
     static_assert(CL_CODE_NATIVE_FUNCTION_TARGETS ==
                   offsetof(CodeObject, native_function_targets));
     static_assert(sizeof(NativeFunctionTarget) == sizeof(uintptr_t));
+
+    extern "C" NOINLINE INTERP_CC Value cl_propagate_jit_exception(PARAMS)
+    {
+        accumulator = normalize_native_exception_marker(thread);
+        ExceptionalTarget target = resolve_exception_from_jit(
+            thread->get_machine(), fp,
+            detail::MachineAddressAccess::from_pointer(pc));
+        MUSTTAIL return cl_interpreter_catch(
+            std::bit_cast<Value>(target.discarded_frames), target.fp,
+            target.interpreted_pc, thread->active_dispatch(),
+            target.code_object, thread);
+    }
 
     extern "C" NOINLINE INTERP_CC Value cl_propagate_adapter_exception(PARAMS)
     {
