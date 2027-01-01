@@ -1,4 +1,5 @@
 #include "builtin_types/float.h"
+#include "builtin_types/module_object.h"
 #include "builtin_types/tuple.h"
 #include "bytecode/code_object_builder.h"
 #include "compiler/scope.h"
@@ -2617,6 +2618,119 @@ def augmented_xor_immediate(a):
                   std::get<RegisterAllocationError>(result.error()));
     }
 
+    TEST(AArch64Execution, GlobalReadReloadsOverflowAfterCollectionAndRebinding)
+    {
+        PythonJitExecutionFixture fixture;
+        std::wstring source;
+        for(uint32_t i = 0; i < ModuleObject::module_inline_storage_slot_count;
+            ++i)
+            source += L"padding" + std::to_wstring(i) + L" = 0\n";
+        source += LR"(
+x = [42]
+def read(): return x
+def collect(): pass
+def replace():
+    global x
+    x = 73
+read()
+)";
+        fixture.execute_module(source.c_str());
+        ThreadState *thread = fixture.thread();
+        ASSERT_FALSE(thread->has_pending_exception());
+        ASSERT_TRUE(fixture.jit_compile(L"read"));
+        StackRoot<> original(thread, fixture.call(L"read"));
+        ASSERT_TRUE(original.raw_value().is_collectible_ptr());
+        const int64_t before = original.raw_value().as.integer;
+        thread->get_machine()->request_collection(CollectionKind::Full);
+        ASSERT_EQ(Value::None(), fixture.call(L"collect"));
+        ASSERT_NE(before, original.raw_value().as.integer);
+        EXPECT_EQ(original.raw_value(), fixture.call(L"read"));
+        ASSERT_EQ(Value::None(), fixture.call(L"replace"));
+        const auto &cache = fixture.code_object(L"read")
+                                ->inline_caches.module_global_read_caches[0];
+        ASSERT_EQ(StorageKind::Overflow, cache.slot.storage_location.kind);
+        ASSERT_TRUE(cache.matches());
+        EXPECT_EQ(Value::from_smi(73), fixture.call(L"read"));
+    }
+
+    TEST(AArch64Execution, GlobalReadRaisesAfterDeletionEvenWhenUnused)
+    {
+        PythonJitExecutionFixture fixture;
+        fixture.execute_module(LR"(
+x = 1
+def discard():
+    unused = x
+    return 42
+def remove():
+    global x
+    del x
+def probe():
+    try:
+        return discard()
+    except NameError:
+        return 73
+discard()
+)");
+        ASSERT_FALSE(fixture.thread()->has_pending_exception());
+        ASSERT_TRUE(fixture.jit_compile(L"discard"));
+        EXPECT_EQ(Value::from_smi(42), fixture.call(L"probe"));
+        ASSERT_EQ(Value::None(), fixture.call(L"remove"));
+        EXPECT_EQ(Value::from_smi(73), fixture.call(L"probe"));
+        EXPECT_FALSE(fixture.thread()->has_pending_exception());
+    }
+
+    TEST(AArch64Execution, GlobalReadResolvesShadowedBuiltin)
+    {
+        PythonJitExecutionFixture fixture;
+        fixture.execute_module(LR"(
+def read(): return len
+def shadow():
+    global len
+    len = 42
+read()
+)");
+        ASSERT_FALSE(fixture.thread()->has_pending_exception());
+        StackRoot<> builtin(fixture.thread(), fixture.call(L"read"));
+        ASSERT_TRUE(fixture.jit_compile(L"read"));
+        EXPECT_EQ(builtin.raw_value(), fixture.call(L"read"));
+        ASSERT_EQ(Value::None(), fixture.call(L"shadow"));
+        EXPECT_EQ(Value::from_smi(42), fixture.call(L"read"));
+    }
+
+    TEST(AArch64Execution, GlobalReadFeedsBothRecursiveFibonacciCalls)
+    {
+        struct Observer : JitCompilationObserver
+        {
+            size_t calls = 0;
+            void on_machine_ssa_ir(const ControlFlowGraph &graph) override
+            {
+                for(const Block *block: graph.blocks())
+                    for(Instruction instruction: block->instructions())
+                    {
+                        EXPECT_NE(
+                            InstructionKind::ResumeInInterpreterWithSideExit,
+                            instruction.kind());
+                        if(instruction.kind() ==
+                           InstructionKind::IndirectManagedCallWithRefMap)
+                            ++calls;
+                    }
+            }
+        } observer;
+        PythonJitExecutionFixture fixture;
+        fixture.execute_module(LR"(
+def fib(n):
+    if n <= 1:
+        return n
+    return fib(n - 1) + fib(n - 2)
+fib(4)
+)");
+        ASSERT_FALSE(fixture.thread()->has_pending_exception());
+        ASSERT_TRUE(fixture.jit_compile(L"fib", JitCompilerOptions{&observer}));
+        EXPECT_EQ(2u, observer.calls);
+        EXPECT_EQ(Value::from_smi(144),
+                  fixture.call(L"fib", Value::from_smi(12)));
+    }
+
     TEST(AArch64Execution, TiersWideFunctionWithBoundStackArgument)
     {
         PythonJitExecutionFixture fixture;
@@ -3630,6 +3744,10 @@ def invoke(n, value):
 
 invoke(2, None)
 )");
+        // Keep the loop feedback but force recovery at the global read.
+        fixture.code_object(L"loop")
+            ->inline_caches.module_global_read_caches[0]
+            .clear();
         ASSERT_TRUE(fixture.jit_compile(L"loop"));
         // The last argument is the only incoming stack value. Its padding
         // neighbour must never be part of the roots.
