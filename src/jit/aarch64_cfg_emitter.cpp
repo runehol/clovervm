@@ -599,6 +599,25 @@ namespace cl::jit
                     break;
                 }
 
+                CL_JIT_MACHINE_INSTRUCTION_CASE(LoadTaggedValue, load)
+                {
+                    XRegister base =
+                        gpr(assignments.input(load, load.base_operand_index));
+                    XRegister result = gpr(assignments.result(load.id()));
+                    int64_t offset = load.byte_offset();
+                    if(!aarch64_detail::try_encode_load_store_address(
+                           base, offset, sizeof(Value)))
+                    {
+                        assembler.mov(Scratch0, static_cast<uint64_t>(offset));
+                        assembler.emit_arithmetic_reg(ArithmeticOp::Add,
+                                                      Scratch0, base, Scratch0);
+                        base = Scratch0;
+                        offset = 0;
+                    }
+                    assembler.ldr(result, base, offset);
+                    break;
+                }
+
                 CL_JIT_MACHINE_INSTRUCTION_CASE(UnboxF64, unbox_instruction)
                 {
                     assembler.ldr(

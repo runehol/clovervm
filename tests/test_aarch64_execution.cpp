@@ -806,6 +806,37 @@ def delete_equality():
                   execute_published_jit(code, {0x12345678, 0xabcdef00}));
     }
 
+    TEST(AArch64Execution, LoadsTaggedValuesAcrossScaledOffsetLimit)
+    {
+        std::vector<Value> slots(4097, Value::None());
+        for(size_t index: {4095u, 4096u})
+        {
+            slots[index] = Value::from_smi(index);
+            CompilationSession session{test::compiler_thread()};
+            auto builder = GraphBuilder::machine(session, {});
+            Block *entry = builder.emplace_block();
+            ParameterInstruction base =
+                builder.emplace_parameter<ParameterInstruction>(entry);
+            LoadTaggedValueInstruction load =
+                builder.emplace_instruction<LoadTaggedValueInstruction>(
+                    entry, TaggedValueRef(base),
+                    static_cast<int64_t>(index * sizeof(Value)));
+            builder.emplace_instruction<BareReturnInstruction>(
+                entry, TaggedValueRef(load));
+            ControlFlowGraph *graph = builder.finalize();
+            const EffectiveAssignments locations =
+                assign_program_values_to_x0(*graph).finish(*graph);
+            CodeCache cache;
+            auto emission = emit_aarch64_from_cfg(*graph, locations, cache,
+                                                  no_runtime_targets());
+            ASSERT_TRUE(emission);
+            PublishedCode code = std::move(emission).value();
+            EXPECT_EQ(static_cast<uint64_t>(slots[index].as.integer),
+                      execute_published_jit(
+                          code, {reinterpret_cast<uintptr_t>(slots.data())}));
+        }
+    }
+
     TEST(AArch64Execution, ExecutesBinaryLogicalSMIFamily)
     {
         auto execute = []<typename Operation>(Value lhs, Value rhs) {

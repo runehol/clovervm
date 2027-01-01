@@ -253,6 +253,17 @@ CL_JIT_INSTRUCTION(BoxF64, CL_JIT_IR_LEVELS(CoreMachineSSAMachineTransition),
 #undef CL_JIT_BoxF64_ATTRIBUTES
 #undef CL_JIT_BoxF64_OPERANDS
 
+#define CL_JIT_LoadTaggedValue_OPERANDS(fixed, variadic, snapshot_values)     \
+    fixed(base, ProgramValue, TaggedValue)
+#define CL_JIT_LoadTaggedValue_ATTRIBUTES(attribute) attribute(byte_offset, ByteOffset)
+CL_JIT_INSTRUCTION(LoadTaggedValue, CL_JIT_IR_LEVELS(MachineSSAMachine),
+                   CL_JIT_RESULT(ProgramValue, TaggedValue, Def),
+                   CL_JIT_EFFECT_BOUNDS(None, None),
+                   CL_JIT_LoadTaggedValue_OPERANDS,
+                   CL_JIT_LoadTaggedValue_ATTRIBUTES)
+#undef CL_JIT_LoadTaggedValue_ATTRIBUTES
+#undef CL_JIT_LoadTaggedValue_OPERANDS
+
 #define CL_JIT_UnboxF64_OPERANDS(fixed, variadic, snapshot_values)            \
     fixed(source, ProgramValue, TaggedValue)
 #define CL_JIT_UnboxF64_ATTRIBUTES(attribute)
