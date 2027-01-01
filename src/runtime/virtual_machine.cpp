@@ -68,6 +68,7 @@
 #include "object_model/slot_dict.h"
 #include "object_model/static_method.h"
 #include "object_model/typed_value.h"
+#include "platform/virtual_memory.h"
 #include "runtime/exception_object.h"
 #include "runtime/exception_propagation.h"
 #include "runtime/fatal.h"
@@ -82,6 +83,7 @@
 #include <cerrno>
 #include <cstdint>
 #include <initializer_list>
+#include <memory>
 #include <string>
 
 #include "builtins.inc"
@@ -491,8 +493,26 @@ namespace cl
                           ->get_item_for_str(thread, top_name));
     }
 
+    static SafepointRequests *allocate_safepoint_requests()
+    {
+        void *storage = platform::allocate_virtual_memory(
+            sizeof(SafepointRequests), alignof(SafepointRequests));
+        if(!storage)
+            fatal("failed to allocate safepoint requests");
+        return std::construct_at(static_cast<SafepointRequests *>(storage));
+    }
+
+    void VirtualMachine::SafepointRequestsDeleter::operator()(
+        SafepointRequests *requests) const noexcept
+    {
+        std::destroy_at(requests);
+        platform::deallocate_virtual_memory(requests,
+                                            sizeof(SafepointRequests));
+    }
+
     VirtualMachine::VirtualMachine(std::span<const std::wstring> argv)
-        : range_builtin(Value::None()),
+        : safepoint_requests_(allocate_safepoint_requests()),
+          range_builtin(Value::None()),
           hash_value_helper_function_(Optional<TValue<Function>>::none()),
           test_equal_helper_function_(Optional<TValue<Function>>::none()),
           membership_iter_fallback_function_(
@@ -909,11 +929,11 @@ namespace cl
         switch(kind)
         {
             case CollectionKind::Minor:
-                safepoint_requests_.request(
+                safepoint_requests_->request(
                     SafepointAction::ExplicitMinorCollection);
                 break;
             case CollectionKind::Full:
-                safepoint_requests_.request(
+                safepoint_requests_->request(
                     SafepointAction::ExplicitFullCollection);
                 break;
         }
@@ -966,14 +986,14 @@ namespace cl
 
     void VirtualMachine::complete_safepoint()
     {
-        auto kind = collection_policy_.select(safepoint_requests_);
+        auto kind = collection_policy_.select(*safepoint_requests_);
         // Consume this poll's reasons before any new requests can be posted.
         clear_safepoint_request();
         if(kind)
             collect(*kind);
         if(forced_safepoint_action_)
         {
-            safepoint_requests_.request(*forced_safepoint_action_);
+            safepoint_requests_->request(*forced_safepoint_action_);
         }
     }
 

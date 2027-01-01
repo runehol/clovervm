@@ -165,13 +165,13 @@ namespace cl
         std::optional<TrustedHandlerMetadata>
         trusted_handler_metadata(TrustedHandlerTarget target) const;
 
-        SafepointRequests &safepoint_requests() { return safepoint_requests_; }
+        SafepointRequests &safepoint_requests() { return *safepoint_requests_; }
         void request_collection(CollectionKind kind);
-        void clear_safepoint_request() { safepoint_requests_.clear(); }
+        void clear_safepoint_request() { safepoint_requests_->clear(); }
         void start_forcing_safepoints(SafepointAction action)
         {
             forced_safepoint_action_ = action;
-            safepoint_requests_.request(action);
+            safepoint_requests_->request(action);
         }
         void stop_forcing_safepoints() { forced_safepoint_action_.reset(); }
         std::optional<SafepointAction> forced_safepoint_action() const
@@ -610,6 +610,16 @@ namespace cl
         void initialize_builtins(std::span<const std::wstring> argv);
         char *allocate_immortal(size_t n_bytes);
 
+        struct SafepointRequestsDeleter
+        {
+            void operator()(SafepointRequests *requests) const noexcept;
+        };
+
+        // Keep the mapped poll flag alive through thread and JIT cache
+        // teardown.
+        std::unique_ptr<SafepointRequests, SafepointRequestsDeleter>
+            safepoint_requests_;
+
         // Slabs unregister before this index is destroyed.
         jit::CodeCacheSlabIndex code_cache_slabs_;
         DirectMappedPcCache<ReferenceMapLookup, 1024> reference_map_cache_;
@@ -622,10 +632,9 @@ namespace cl
         std::vector<std::unique_ptr<jit::CodeCache>> jit_code_caches;
         // The slab pool outlives the allocators that use it.
         SlabPool slab_pool;
-        SafepointRequests safepoint_requests_;
         std::mutex immortal_allocator_mutex;
         std::unique_ptr<BumpHeap> immortal_allocator;
-        gc::CollectionPolicy collection_policy_{safepoint_requests_};
+        gc::CollectionPolicy collection_policy_{*safepoint_requests_};
         CollectionClock::time_point mutator_start_ = CollectionClock::now();
         BumpHeap old_heap{slab_pool, value_collectible_ptr_tag};
         // Thread exit leaves its allocations available to future collections.
