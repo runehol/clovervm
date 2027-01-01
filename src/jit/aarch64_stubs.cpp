@@ -18,29 +18,26 @@ namespace cl::jit
             return CodeCache(std::move(memory), page_size);
         }
 
-        // The transition register file is idle in managed code. box_float
-        // can request collection but cannot poll, collect or reenter the VM.
-        // These are untraced saves, valid only across that leaf runtime call.
+        // LR, X1-X15, D0-D7 and D16-D29. box_float can request collection
+        // but cannot poll, collect or reenter while these saves are untraced.
+        constexpr int BoxSaveBytes = (16 + 8 + 14) * 8;
+        static_assert(BoxSaveBytes % 16 == 0);
+
         void transfer_callers(AArch64MacroAssembler &a, LoadStoreOp op)
         {
-            static_assert(ThreadState::transition_execution_context_offset() ==
-                          0);
-            static_assert(TransitionExecutionContext::register_file_offset() ==
-                          0);
-            static_assert(TransitionExecutionContext::RegisterFileSlotCount >=
-                          62);
-            constexpr XRegister thread = AArch64ThreadStateRegister;
-            // Slot zero is free since X0 is the result. Use it for the stub LR.
-            a.emit_load_store_pair(op, XRegister(30), XRegister(1), thread, 0);
+            // X0 carries the result. Save LR in its place.
+            a.emit_load_store_pair(op, XRegister(30), XRegister(1), xsp, 0);
             for(int i = 2; i < 16; i += 2)
-                a.emit_load_store_pair(op, XRegister(i), XRegister(i + 1),
-                                       thread, i * 8);
+                a.emit_load_store_pair(op, XRegister(i), XRegister(i + 1), xsp,
+                                       i * 8);
+            int offset = 16 * 8;
             for(int i = 0; i < 30; i += 2)
             {
                 if(i >= 8 && i < 16)
                     continue;  // D8-D15 are callee-saved.
-                a.emit_load_store_pair(op, DRegister(i), DRegister(i + 1),
-                                       thread, (32 + i) * 8);
+                a.emit_load_store_pair(op, DRegister(i), DRegister(i + 1), xsp,
+                                       offset);
+                offset += 16;
             }
         }
 
@@ -99,11 +96,13 @@ namespace cl::jit
             a.emitter().emit_bytes(words, sizeof(words));
 
             a.emitter().resolve(slow);
+            a.emit_arithmetic_imm12(ArithmeticOp::Sub, xsp, xsp, BoxSaveBytes);
             transfer_callers(a, LoadStoreOp::Store);
             a.mov(result, ts);
             a.bl(cl::detail::MachineAddressAccess::from_pointer(
                 reinterpret_cast<const void *>(&box_float)));
             transfer_callers(a, LoadStoreOp::Load);
+            a.emit_arithmetic_imm12(ArithmeticOp::Add, xsp, xsp, BoxSaveBytes);
             a.emit_ret();
         }
     }  // namespace

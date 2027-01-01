@@ -497,7 +497,10 @@ def delete_equality():
 
         registers[32] = 0x7ff8000000001234ULL;
         expected = registers;
+        auto saved = thread->transition_execution_context().register_file();
+        const std::vector<uint64_t> before(saved.begin(), saved.end());
         StackRoot<Value> refill(thread, call(thread, registers.data()));
+        EXPECT_TRUE(std::ranges::equal(before, saved));
         EXPECT_EQ(expected, registers);
         EXPECT_EQ(used + 2 * sizeof(Float), young.bytes_used());
         EXPECT_EQ(slabs + 1, young.space().ordinary_slab_count());
