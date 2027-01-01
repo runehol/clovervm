@@ -595,7 +595,8 @@ namespace cl
         const CompilationUnit *compilation_unit;
         // Set at finalization on ports with native interpreter stubs.
         InterpreterEntry interpreter_call_entry = nullptr;
-        // The executable address borrows its lifetime from jit_code.
+        // AArch64 starts with a static interpreter adapter. Publication
+        // replaces it with an executable address borrowed from jit_code.
         MachineAddress jit_call_entry = MachineAddress::null();
         MemberHeapPtr<jit::JitCodeObject> jit_code;
         uint32_t jit_tiering_budget = jit::InitialJitTieringBudget;

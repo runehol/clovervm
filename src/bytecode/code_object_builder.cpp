@@ -1,6 +1,7 @@
 #include "bytecode/code_object_builder.h"
 
 #include "bytecode/bytecode_operands.h"
+#include "jit/aarch64_jit_entry.h"
 #include "object_model/function.h"
 #include "runtime/thread_state.h"
 #include "runtime/virtual_machine.h"
@@ -1408,6 +1409,11 @@ namespace cl
                       n_slots);
 #ifdef CL_HAS_INTERPRETER_STUBS
         code_obj->interpreter_call_entry = cl_interpreter_enter;
+#if defined(__aarch64__)
+        code_obj->jit_call_entry =
+            jit::select_aarch64_jit_tail_interpreter_entry_thunk(
+                code_obj->function_signature.n_parameters);
+#endif
 #endif
         finalized = true;
         return Expected<CodeObject *>::ok(code_obj);

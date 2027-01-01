@@ -2,6 +2,7 @@
 #include "bytecode/code_object.h"
 #include "gc/clover_heap_adapter.h"
 #include "gc_test_helpers.h"
+#include "jit/aarch64_jit_entry.h"
 #include "jit/code_cache.h"
 #include "jit/code_cache_slab.h"
 #include "jit/jit_code_object.h"
@@ -384,9 +385,21 @@ namespace cl::jit
             published.frame_layout(), published.take_reference_maps());
 
         EXPECT_FALSE(code_object->has_jit_code());
+#if defined(__aarch64__)
+        EXPECT_EQ(select_aarch64_jit_tail_interpreter_entry_thunk(0),
+                  code_object->jit_call_entry);
+        EXPECT_NE(MachineAddress::null(), code_object->jit_call_entry);
+#else
         EXPECT_EQ(MachineAddress::null(), code_object->jit_call_entry);
+#endif
 
         code_object->publish_jit_code(jit_code);
+
+#if defined(__aarch64__)
+        EXPECT_EQ(jit_code->entry(), code_object->jit_call_entry);
+#else
+        EXPECT_EQ(MachineAddress::null(), code_object->jit_call_entry);
+#endif
 
         EXPECT_TRUE(code_object->has_jit_code());
         EXPECT_EQ(jit_code, code_object->get_jit_code());
