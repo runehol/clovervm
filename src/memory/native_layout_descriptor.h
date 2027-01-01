@@ -20,6 +20,8 @@
 
 namespace cl
 {
+    class VirtualMachine;
+
     struct ReferenceDescriptor
     {
         ReferenceKind kind;
@@ -164,7 +166,7 @@ namespace cl
         ObjectSizeDescriptor object_size;
         // Null means preserve the complete object extent as opaque bytes.
         size_t (*custom_copy_size_in_bytes)(const HeapObject *);
-        void (*destroy)(HeapObject *);
+        void (*destroy)(VirtualMachine *, HeapObject *);
     };
 
     static_assert(sizeof(NativeLayoutDescriptor) ==
@@ -284,7 +286,8 @@ namespace cl
         }
 
         template <typename T>
-        constexpr auto native_destroy_function() -> void (*)(HeapObject *)
+        constexpr auto native_destroy_function()
+            -> void (*)(VirtualMachine *, HeapObject *)
         {
             if constexpr(requires { T::native_destroy; })
             {

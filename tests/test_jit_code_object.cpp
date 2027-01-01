@@ -84,7 +84,7 @@ namespace cl::jit
         const auto &descriptor =
             native_layout_descriptor_for(JitCodeObject::native_layout);
         ASSERT_EQ(JitCodeObject::destroy, descriptor.destroy);
-        descriptor.destroy(jit_code);
+        descriptor.destroy(&context.vm(), jit_code);
         EXPECT_EQ(child.raw_value(), published.tagged_values()[0]);
     }
 

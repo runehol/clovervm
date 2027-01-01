@@ -720,7 +720,7 @@ namespace cl
             return nullptr;
         }
 
-        static void destroy(HeapObject *obj);
+        static void destroy(VirtualMachine *vm, HeapObject *obj);
         template <typename Visitor>
         void visit_custom_strong_slots(Visitor &&visitor);
 

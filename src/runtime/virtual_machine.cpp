@@ -723,7 +723,8 @@ namespace cl
         reset_remembered_sets();
         // No survivors at shutdown. Only invoke native destruction.
         gc::StableSpaces spaces(stable_heap_inventory());
-        spaces.sweep(gc::destroy_stable_object);
+        spaces.sweep(
+            [this](char *slot) { gc::destroy_stable_object(this, slot); });
     }
 
     ThreadState *VirtualMachine::make_new_thread()
@@ -854,7 +855,8 @@ namespace cl
                 [&](HeapReferenceSlot slot) { collector.add_root(slot); });
             collector.finish();
             observe_collection(adapter, start);
-            selected.sweep(gc::destroy_stable_object);
+            selected.sweep(
+                [this](char *slot) { gc::destroy_stable_object(this, slot); });
         }
 
         // The source flags are clear and all source borrows have ended.

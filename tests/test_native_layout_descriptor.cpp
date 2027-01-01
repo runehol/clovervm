@@ -64,7 +64,7 @@ namespace
     class StaticSpanWithDestroyTestObject : public HeapObject
     {
     public:
-        static void destroy(HeapObject *) {}
+        static void destroy(VirtualMachine *, HeapObject *) {}
         template <typename Visitor> void visit_custom_strong_slots(Visitor &&)
         {
         }

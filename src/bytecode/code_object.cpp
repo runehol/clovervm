@@ -154,7 +154,7 @@ namespace cl
         }
     }
 
-    void CodeObject::destroy(HeapObject *obj)
+    void CodeObject::destroy(VirtualMachine *, HeapObject *obj)
     {
         assert(obj->native_layout_id() == native_layout);
         CodeObject *code_object = static_cast<CodeObject *>(obj);

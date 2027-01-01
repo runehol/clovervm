@@ -38,7 +38,7 @@ namespace cl::jit
         // stable object because its tagged pool can contain young values.
     }
 
-    void JitCodeObject::destroy(HeapObject *obj)
+    void JitCodeObject::destroy(VirtualMachine *, HeapObject *obj)
     {
         assert(obj->native_layout_id() == native_layout);
         JitCodeObject *jit_code = static_cast<JitCodeObject *>(obj);
