@@ -39,6 +39,7 @@
 #include "runtime/exception_handling.h"
 #include "runtime/exception_object.h"
 #include "runtime/method_call.h"
+#include "runtime/native_stack.h"
 #include "runtime/operator_frame.h"
 #include "runtime/operator_walk.h"
 #include "runtime/os_error.h"
@@ -413,11 +414,23 @@ namespace cl
         code_object = fp[FrameHeaderCodeObjectOffset].get_ptr<CodeObject>();
     }
 
+    static Value *previous_interpreter_frame(Value *fp)
+    {
+        Value *caller =
+            decode_frame_payload_ptr<Value *>(fp[FrameHeaderPreviousFpOffset]);
+        const char *pc = decode_frame_payload_ptr<const char *>(
+            fp[FrameHeaderCompiledReturnPcOffset]);
+        if(classify_frame(pc) == StaticFrameKind::InterpreterToJit)
+            caller = decode_frame_payload_ptr<Value *>(
+                caller[FrameHeaderPreviousFpOffset]);
+        return caller;
+    }
+
     static ALWAYSINLINE void restore_frame_header(Value *&fp,
                                                   const uint8_t *&pc,
                                                   CodeObject *&code_object)
     {
-        fp = decode_frame_payload_ptr<Value *>(fp[FrameHeaderPreviousFpOffset]);
+        fp = previous_interpreter_frame(fp);
         load_bytecode_state(fp, pc, code_object);
     }
 
@@ -6880,18 +6893,12 @@ namespace cl
         Switch,
     };
 
-    Value *trace_previous_frame(Value *fp)
-    {
-        return decode_frame_payload_ptr<Value *>(
-            fp[FrameHeaderPreviousFpOffset]);
-    }
-
     TraceFrameTransition classify_trace_frame_transition(ThreadState *thread,
                                                          Value *previous_fp,
                                                          Value *current_fp)
     {
         if(previous_fp == nullptr ||
-           trace_previous_frame(current_fp) == previous_fp)
+           previous_interpreter_frame(current_fp) == previous_fp)
         {
             return TraceFrameTransition::Enter;
         }
@@ -6919,7 +6926,7 @@ namespace cl
 
         TraceFrameTransition transition =
             classify_trace_frame_transition(thread, previous_fp, fp);
-        thread->set_trace_interpreter_frame(fp, trace_previous_frame(fp));
+        thread->set_trace_interpreter_frame(fp, previous_interpreter_frame(fp));
 
         fmt::memory_buffer buffer;
         auto out = std::back_inserter(buffer);

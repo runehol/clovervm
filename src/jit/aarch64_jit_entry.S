@@ -28,8 +28,8 @@
 .p2align 2
 
 // The interpreter calls the vector entry with the function in x20 and
-// its CodeObject in x24. Pop the register pairs, leave any stack arguments in place, and
-// preserve the original link to cl_interpreter_resume.
+// its CodeObject in x24. Keep the original vector above our frame record.
+// Only the register prefix and the outgoing overflow copy are live in JIT code.
 .macro vector_entry name, count
     .globl \name
 #if defined(__APPLE__)
@@ -51,10 +51,23 @@
     .if \count >= 8
     ldp x6, x7, [sp, #48]
     .endif
-    .if \count
-    add sp, sp, #(\count * 8)
+    stp x29, x30, [sp, #-16]!
+    mov x29, sp
+    .if \count == 8
+    // Push padded argument pairs from the end, leaving argument 8 at SP.
+    ldr w9, [x24, #CL_CODE_ARGUMENT_BYTES]
+    subs w9, w9, #64
+    b.ls Lcall_jit
+    add x10, x29, #80  // frame record + eight register arguments
+    add x10, x10, x9
+1:
+    ldp x11, x12, [x10, #-16]!
+    stp x11, x12, [sp, #-16]!
+    subs w9, w9, #16
+    b.ne 1b
+    .else
+    b Lcall_jit
     .endif
-    br x16
 .endm
 
 vector_entry CL_ASM_SYMBOL(cl_aarch64_interpreter_tail_enter_jit_0), 0
@@ -62,6 +75,15 @@ vector_entry CL_ASM_SYMBOL(cl_aarch64_interpreter_tail_enter_jit_2), 2
 vector_entry CL_ASM_SYMBOL(cl_aarch64_interpreter_tail_enter_jit_4), 4
 vector_entry CL_ASM_SYMBOL(cl_aarch64_interpreter_tail_enter_jit_6), 6
 vector_entry CL_ASM_SYMBOL(cl_aarch64_interpreter_tail_enter_jit_8), 8
+
+Lcall_jit:
+    blr x16
+.globl CL_ASM_SYMBOL(cl_interpreter_jit_resume)
+CL_ASM_HIDDEN(cl_interpreter_jit_resume)
+CL_ASM_SYMBOL(cl_interpreter_jit_resume):
+    mov sp, x29
+    ldp x29, x30, [sp], #16
+    ret
 
 // x20 is the function. Rebuild the bound vector below any overflow
 // arguments and forward the compiled caller's link to interpreter entry.

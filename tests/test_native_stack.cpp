@@ -16,6 +16,19 @@
 
 using namespace cl;
 
+TEST(NativeStack, ResolvesFrameKindsWithVm)
+{
+    test::VmTestContext context;
+    const VirtualMachine *vm = &context.vm();
+    EXPECT_EQ(FrameKind::Interpreter,
+              classify_frame(vm, &cl_interpreter_resume));
+    EXPECT_EQ(FrameKind::Native, classify_frame(vm, &cl_recursive_return));
+#if defined(__aarch64__)
+    EXPECT_EQ(FrameKind::InterpreterToJit,
+              classify_frame(vm, &cl_interpreter_jit_resume));
+#endif
+}
+
 TEST(NativeStack, ReferenceMapRewritesOnlySelectedCells)
 {
     test::VmTestContext context;
@@ -153,7 +166,9 @@ TEST(NativeStack, AssociatesEachReturnPcWithItsCaller)
             ASSERT_LT(count, std::size(sites));
             EXPECT_EQ(inner + 4 * count, fp);
             EXPECT_EQ(sites[count], site);
-            EXPECT_EQ(fp != middle, NativeStackWalk::is_interpreter_pc(site));
+            EXPECT_EQ(fp == middle ? StaticFrameKind::NativeOrJit
+                                   : StaticFrameKind::Interpreter,
+                      classify_frame(site));
             EXPECT_EQ(fp - 2, lower);
             EXPECT_EQ(fp == outer ? std::end(stack) : fp + 4, previous);
             ++count;

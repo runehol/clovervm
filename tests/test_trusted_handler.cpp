@@ -200,7 +200,7 @@ namespace
         Value code = Value::not_present();
         NativeStackWalk::from_native_safepoint().visit_frames(
             [&](Value *fp, const char *site, const Value *, const Value *) {
-                if(!NativeStackWalk::is_interpreter_pc(site))
+                if(classify_frame(site) != StaticFrameKind::Interpreter)
                     return;
                 if(code.is_not_present())
                     code = fp[FrameHeaderCodeObjectOffset];

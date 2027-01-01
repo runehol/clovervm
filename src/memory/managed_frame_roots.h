@@ -79,10 +79,16 @@ namespace cl
         auto saved_gprs = thread.transition_execution_context().saved_gprs();
         walk.visit_frames([&](Value *fp, const char *pc, const Value *lower,
                               const Value *upper) {
-            if(NativeStackWalk::is_interpreter_pc(pc))
+            switch(classify_frame(pc))
             {
-                visit_interpreted_frame_root_slots(fp, lower, upper, visitor);
-                return;
+                case StaticFrameKind::Interpreter:
+                    visit_interpreted_frame_root_slots(fp, lower, upper,
+                                                       visitor);
+                    return;
+                case StaticFrameKind::InterpreterToJit:
+                    return;
+                case StaticFrameKind::NativeOrJit:
+                    break;
             }
 
             ReferenceMapLookup entry = vm.lookup_reference_map(

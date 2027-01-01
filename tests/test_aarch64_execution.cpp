@@ -33,6 +33,7 @@
 #include "object_model/native_function.h"
 #include "object_model/validity_cell.h"
 #include "runtime/machine_address_internal.h"
+#include "runtime/native_stack.h"
 #include "runtime/runtime_helpers.h"
 #include "test_helpers.h"
 #include "thread_roots.h"
@@ -2961,8 +2962,13 @@ def run(fail):
                 {
                     EXPECT_EQ(Value::not_present(), *slot);
                 }
-                Value *caller_fp = decode_frame_payload_ptr<Value *>(
+                Value *adapter = decode_frame_payload_ptr<Value *>(
                     fp[FrameHeaderPreviousFpOffset]);
+                ASSERT_EQ(&cl_interpreter_jit_resume,
+                          decode_frame_payload_ptr<const char *>(
+                              fp[FrameHeaderCompiledReturnPcOffset]));
+                Value *caller_fp = decode_frame_payload_ptr<Value *>(
+                    adapter[FrameHeaderPreviousFpOffset]);
                 auto *caller = caller_fp[FrameHeaderCodeObjectOffset]
                                    .get_ptr<CodeObject>();
                 ASSERT_EQ(observation.caller, caller);
@@ -2973,8 +2979,8 @@ def run(fail):
                           Bytecode(*return_pc));
                 Value *caller_low =
                     caller_fp - caller->get_interpreter_below_fp_slots();
-                EXPECT_EQ(caller_low, fp + FrameAboveFpSlots +
-                                          code->get_padded_n_parameters());
+                EXPECT_EQ(code->interpreter_frame_pointer(caller_low), adapter);
+                EXPECT_EQ(code->interpreter_frame_pointer(adapter), fp);
                 EXPECT_TRUE(caller_fp[FrameHeaderContinuationOffset].is_smi());
                 EXPECT_EQ(caller_fp[parameter_register(0)],
                           caller_fp[FrameHeaderSavedOperandOffset]);
@@ -3510,11 +3516,15 @@ def check_errors():
                 const NativeStackWalk *walk = state.thread->published_walk();
                 ASSERT_NE(nullptr, walk);
                 const int64_t current = state.value.raw_value().as.integer;
+                const VirtualMachine *vm = state.thread->get_machine();
                 walk->visit_frames(
                     [&](Value *, const char *pc, const Value *, const Value *) {
                         if(cl::detail::MachineAddressAccess::from_pointer(pc) ==
                            state.continuation)
                         {
+                            EXPECT_EQ(StaticFrameKind::NativeOrJit,
+                                      classify_frame(pc));
+                            EXPECT_EQ(FrameKind::Jit, classify_frame(vm, pc));
                             EXPECT_NE(state.previous, current);
                             ++state.polls;
                         }
@@ -4240,13 +4250,19 @@ def caller():
                        Bytecode(code->code[offset]) != Bytecode::LdaGlobalTo)
                         return;
                     ++state.exits;
-                    Value *caller_fp = decode_frame_payload_ptr<Value *>(
+                    Value *adapter = decode_frame_payload_ptr<Value *>(
                         fp[FrameHeaderPreviousFpOffset]);
+                    ASSERT_EQ(&cl_interpreter_jit_resume,
+                              decode_frame_payload_ptr<const char *>(
+                                  fp[FrameHeaderCompiledReturnPcOffset]));
+                    Value *caller_fp = decode_frame_payload_ptr<Value *>(
+                        adapter[FrameHeaderPreviousFpOffset]);
                     ASSERT_EQ(state.caller,
                               caller_fp[FrameHeaderCodeObjectOffset]
                                   .get_ptr<CodeObject>());
                     Value *low = state.caller->interpreter_frame_low(caller_fp);
-                    EXPECT_EQ(code->interpreter_frame_pointer(low), fp);
+                    EXPECT_EQ(code->interpreter_frame_pointer(low), adapter);
+                    EXPECT_EQ(code->interpreter_frame_pointer(adapter), fp);
                     EXPECT_EQ(code->interpreter_frame_low(fp),
                               frame.frame_low());
                     // A cycle between stack arguments and an exchange across
