@@ -57,14 +57,12 @@ namespace cl
         [[nodiscard]] PRESERVE_NONE Value cl_recursive_entry(
             Value callable, const Value *args, uintptr_t n_args, void *dispatch,
             CodeObject *adapter, ThreadState *thread);
-#if defined(__aarch64__)
         extern const char cl_native_adapters_begin;
         [[nodiscard]] PRESERVE_NONE Value cl_interpreter_to_intrinsic1(
             Value callable, Value *arguments, const uint8_t *pc, void *dispatch,
             CodeObject *code, ThreadState *thread);
         extern const char cl_resume_interpreter_from_intrinsic1;
         extern const char cl_native_adapters_end;
-#endif
         extern const char cl_outermost_return;
         extern const char cl_recursive_return;
     }

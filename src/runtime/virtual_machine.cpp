@@ -512,6 +512,16 @@ namespace cl
                                             sizeof(SafepointRequests));
     }
 
+    static bool in_native_adapter_range(MachineAddress pc)
+    {
+        using detail::MachineAddressAccess;
+        const MachineAddress begin =
+            MachineAddressAccess::from_pointer(&cl_native_adapters_begin);
+        const MachineAddress end =
+            MachineAddressAccess::from_pointer(&cl_native_adapters_end);
+        return begin <= pc && pc < end;
+    }
+
     VirtualMachine::VirtualMachine(std::span<const std::wstring> argv)
         : safepoint_requests_(allocate_safepoint_requests()),
           range_builtin(Value::None()),
@@ -570,6 +580,19 @@ namespace cl
                 }
             }
         } bootstrap_cleanup{this};
+
+        // Ports with only placeholder labels have an empty adapter range.
+        const MachineAddress resume =
+            detail::MachineAddressAccess::from_pointer(
+                &cl_resume_interpreter_from_intrinsic1);
+        if(in_native_adapter_range(resume))
+        {
+            ReferenceMapTableBuilder adapters;
+            if(!adapters.add(resume, std::array{parameter_register(0)}))
+                fatal("native adapter reference map too large");
+            native_adapter_maps_ = adapters.finalize();
+            publish_reference_maps(native_adapter_maps_, nullptr);
+        }
 
         // make the main thread
         ThreadState *default_thread = make_new_thread();
@@ -721,6 +744,8 @@ namespace cl
     ReferenceMapLookup
     VirtualMachine::lookup_reference_map_uncached(MachineAddress pc) const
     {
+        if(in_native_adapter_range(pc))
+            return {native_adapter_maps_.lookup(pc), nullptr};
         const jit::JitCodeObject *code = lookup_jit_code_object(pc);
         if(!code)
             return {};

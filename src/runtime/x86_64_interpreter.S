@@ -193,6 +193,20 @@ HIDDEN(SYM(cl_interpreter_marker))
 SYM(cl_interpreter_marker):
     ud2
 
+// Empty range until the x86-64 native adapter is implemented.
+.globl SYM(cl_native_adapters_begin)
+HIDDEN(SYM(cl_native_adapters_begin))
+SYM(cl_native_adapters_begin):
+.globl SYM(cl_interpreter_to_intrinsic1)
+HIDDEN(SYM(cl_interpreter_to_intrinsic1))
+SYM(cl_interpreter_to_intrinsic1):
+.globl SYM(cl_resume_interpreter_from_intrinsic1)
+HIDDEN(SYM(cl_resume_interpreter_from_intrinsic1))
+SYM(cl_resume_interpreter_from_intrinsic1):
+.globl SYM(cl_native_adapters_end)
+HIDDEN(SYM(cl_native_adapters_end))
+SYM(cl_native_adapters_end):
+
 #if defined(__ELF__)
 .section .note.GNU-stack,"",%progbits
 #endif

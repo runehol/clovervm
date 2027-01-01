@@ -39,6 +39,7 @@
 #include "runtime/direct_mapped_pc_cache.h"
 #include "runtime/operator_dispatch.h"
 #include "runtime/ordering_op.h"
+#include "runtime/reference_map_table.h"
 #include "runtime/thread_state.h"
 #include "runtime/trusted_handler.h"
 #include "util/result.h"
@@ -61,7 +62,6 @@ namespace cl
     class Dict;
     class Function;
     class List;
-    class ReferenceMapTable;
     struct NativeLibraryHandleCache;
     struct PublishedFrameState;
 
@@ -623,6 +623,7 @@ namespace cl
 
         // Slabs unregister before this index is destroyed.
         jit::CodeCacheSlabIndex code_cache_slabs_;
+        ReferenceMapTable native_adapter_maps_;
         DirectMappedPcCache<ReferenceMapLookup, 1024> reference_map_cache_;
 
         // Declared before the slab pool so immortal JIT mappings are destroyed
