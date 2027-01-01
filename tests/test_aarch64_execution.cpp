@@ -5223,10 +5223,10 @@ probe()
             EXPECT_EQ(Value::from_smi(expected),
                       fixture.call(L"caller", fn.raw_value()));
         };
-#define CL_INTRINSIC_ADAPTER(n)                                                \
+#define CL_NATIVE_ADAPTER_ARITY(n)                                             \
     check(static_cast<IntrinsicFunction##n>(intrinsic_digits));
-#include "runtime/intrinsic_adapter.def"
-#undef CL_INTRINSIC_ADAPTER
+#include "runtime/native_adapter_arity.def"
+#undef CL_NATIVE_ADAPTER_ARITY
     }
 
     TEST(AArch64Execution,

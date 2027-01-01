@@ -393,9 +393,9 @@ namespace cl::jit
 #if defined(__aarch64__)
             &cl_resume_jit_from_intrinsic,
 #endif
-#define CL_INTRINSIC_ADAPTER(n) &cl_resume_interpreter_from_intrinsic##n,
-#include "runtime/intrinsic_adapter.def"
-#undef CL_INTRINSIC_ADAPTER
+#define CL_NATIVE_ADAPTER_ARITY(n) &cl_resume_interpreter_from_intrinsic##n,
+#include "runtime/native_adapter_arity.def"
+#undef CL_NATIVE_ADAPTER_ARITY
         };
         for(const char *label: labels)
         {

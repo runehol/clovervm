@@ -14,9 +14,9 @@ namespace cl::jit
     static_assert(parameter_register(0) * sizeof(Value) == 16);
 
 #if defined(__aarch64__)
-#define CL_INTRINSIC_ADAPTER(n) extern "C" void cl_jit_to_intrinsic##n();
-#include "runtime/intrinsic_adapter.def"
-#undef CL_INTRINSIC_ADAPTER
+#define CL_NATIVE_ADAPTER_ARITY(n) extern "C" void cl_jit_to_intrinsic##n();
+#include "runtime/native_adapter_arity.def"
+#undef CL_NATIVE_ADAPTER_ARITY
 
     extern "C" void cl_aarch64_jit_side_exit();
 
@@ -97,9 +97,9 @@ namespace cl::jit
     {
 #if defined(__aarch64__)
         static constexpr auto entries = std::array{
-#define CL_INTRINSIC_ADAPTER(n) &cl_jit_to_intrinsic##n,
-#include "runtime/intrinsic_adapter.def"
-#undef CL_INTRINSIC_ADAPTER
+#define CL_NATIVE_ADAPTER_ARITY(n) &cl_jit_to_intrinsic##n,
+#include "runtime/native_adapter_arity.def"
+#undef CL_NATIVE_ADAPTER_ARITY
         };
         assert(arity < entries.size());
         return thunk_address(entries[arity]);

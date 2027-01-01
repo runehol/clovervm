@@ -245,9 +245,9 @@ SYM(cl_interpreter_marker):
 .globl SYM(cl_native_adapters_begin)
 HIDDEN(SYM(cl_native_adapters_begin))
 SYM(cl_native_adapters_begin):
-#define CL_INTRINSIC_ADAPTER(n) intrinsic_adapter SYM(cl_interpreter_to_intrinsic##n), SYM(cl_resume_interpreter_from_intrinsic##n), n
-#include "runtime/intrinsic_adapter.def"
-#undef CL_INTRINSIC_ADAPTER
+#define CL_NATIVE_ADAPTER_ARITY(n) intrinsic_adapter SYM(cl_interpreter_to_intrinsic##n), SYM(cl_resume_interpreter_from_intrinsic##n), n
+#include "runtime/native_adapter_arity.def"
+#undef CL_NATIVE_ADAPTER_ARITY
 
 Lintrinsic_exception:
     movq %rbp, %r13

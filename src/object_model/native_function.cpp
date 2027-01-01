@@ -108,9 +108,9 @@ namespace cl
         if(function_kind == NativeFunctionKind::Intrinsic)
         {
             static constexpr InterpreterEntry entries[]{
-#define CL_INTRINSIC_ADAPTER(n) cl_interpreter_to_intrinsic##n,
-#include "runtime/intrinsic_adapter.def"
-#undef CL_INTRINSIC_ADAPTER
+#define CL_NATIVE_ADAPTER_ARITY(n) cl_interpreter_to_intrinsic##n,
+#include "runtime/native_adapter_arity.def"
+#undef CL_NATIVE_ADAPTER_ARITY
             };
             assert(n_parameters < std::size(entries));
             code.extract()->interpreter_call_entry = entries[n_parameters];

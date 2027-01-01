@@ -6828,6 +6828,14 @@ namespace cl
     static_assert(parameter_register(0) * sizeof(Value) == 16 &&
                   value_exception == 3);
 
+#if defined(__aarch64__)
+    static_assert(sizeof(clover_context) == 32);
+    static_assert(offsetof(clover_context, thread) == 0);
+    static_assert(offsetof(clover_context, next) == 8);
+    static_assert(offsetof(clover_context, end) == 16);
+    static_assert(offsetof(clover_context, current_chunk) == 24);
+    static_assert(native_handle_detail::frame_handle_cell_count == 8);
+#endif
     static_assert(CL_CODE_NATIVE_FUNCTION_TARGETS ==
                   offsetof(CodeObject, native_function_targets));
     static_assert(sizeof(NativeFunctionTarget) == sizeof(uintptr_t));
