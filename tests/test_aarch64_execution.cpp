@@ -34,6 +34,7 @@
 #include "object_model/function.h"
 #include "object_model/native_function.h"
 #include "object_model/validity_cell.h"
+#include "runtime/exception_object.h"
 #include "runtime/machine_address_internal.h"
 #include "runtime/native_stack.h"
 #include "runtime/runtime_helpers.h"
@@ -124,6 +125,7 @@ namespace cl::jit
         extern "C" PRESERVE_NONE Value cl_test_call_interpreted(
             Value function, const Value *args, size_t padded_bytes,
             uintptr_t entry, CodeObject *, ThreadState *thread);
+        extern "C" Value cl_test_marker_without_lr(ThreadState *, Value);
         extern "C" void cl_test_guard_exit();
         extern "C" uint64_t cl_test_guard_result()
         {
@@ -5124,6 +5126,76 @@ target = make(42)
         Value result = fixture.call(L"caller", expected.raw_value());
         ASSERT_NE(before, expected.raw_value().as.integer);
         EXPECT_EQ(expected.raw_value(), result);
+    }
+
+    TEST(AArch64Execution, NativeCallPropagatesExceptionsFromCompiledFrame)
+    {
+        PythonJitExecutionFixture fixture;
+        fixture.execute_module(LR"(
+def invoke(arg): return None
+def broken(arg): return None
+def check():
+    error = ValueError("native")
+    try:
+        invoke(error)
+    except ValueError as caught:
+        return caught is error
+    return False
+def stop():
+    try:
+        invoke(None)
+    except StopIteration:
+        return True
+    return False
+def missing():
+    try:
+        broken(None)
+    except SystemError as caught:
+        return str(caught) == "exception marker without pending exception"
+    return False
+)");
+        auto publish = [&](const wchar_t *name, NativeCallTarget target) {
+            CompilationSession session{*fixture.thread()};
+            auto builder = GraphBuilder::core(session);
+            Block *entry = builder.emplace_block();
+            auto arg = builder.emplace_parameter<ParameterInstruction>(entry);
+            auto call = builder.emplace_instruction<NativeCallInstruction>(
+                entry, std::array{TaggedValueRef(arg)}, target);
+            builder.emplace_instruction<BareReturnInstruction>(
+                entry, TaggedValueRef(call));
+            publish_managed_caller(fixture, name, session, *builder.finalize());
+        };
+        auto invoke = +[](ThreadState *thread, Value arg) {
+            if(arg.is_smi())
+                return arg;
+            if(arg == Value::None())
+                return thread->set_pending_stop_iteration_no_value();
+            StackRoot<Value> error(thread, arg);
+            thread->get_machine()->request_collection(CollectionKind::Full);
+            thread->poll_safepoint();
+            return thread->set_pending_exception_object(
+                TValue<Exception>::from_value_assumed(error.value()));
+        };
+        ASSERT_NO_FATAL_FAILURE(
+            publish(L"invoke", {erase_trusted_handler_target(invoke),
+                                TrustedHandlerEffects::MayRaise |
+                                    TrustedHandlerEffects::MayEnterSafepoint}));
+        ASSERT_NO_FATAL_FAILURE(publish(
+            L"broken", {erase_trusted_handler_target(cl_test_marker_without_lr),
+                        TrustedHandlerEffects::MayRaise}));
+
+        EXPECT_EQ(Value::from_smi(42),
+                  fixture.call(L"invoke", Value::from_smi(42)));
+        for(const wchar_t *name: {L"check", L"stop", L"missing"})
+        {
+            SCOPED_TRACE(name);
+            EXPECT_EQ(Value::True(), fixture.call(name));
+            ASSERT_FALSE(fixture.thread()->has_pending_exception());
+        }
+        EXPECT_TRUE(
+            fixture.call(L"broken", Value::None()).is_exception_marker());
+        ASSERT_TRUE(fixture.thread()->has_pending_exception());
+        fixture.thread()->clear_pending_exception();
     }
 
     TEST(AArch64Execution, ValueGuardChecksTaggedIdentityAcrossCollection)
