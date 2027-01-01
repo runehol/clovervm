@@ -245,8 +245,9 @@ namespace cl::jit
             ASSERT_TRUE(thread.code_cache().publish(allocation.value()));
             auto &entry = allocation.value();
             code.publish_jit_code(thread.make_internal_raw<JitCodeObject>(
-                entry.code, compiled.interpreter_tail_entry_thunk(),
-                entry.constant_pool(), assembler.emitter().tagged_value_count(),
+                thread.get_machine(), entry.code,
+                compiled.interpreter_tail_entry_thunk(), entry.constant_pool(),
+                assembler.emitter().tagged_value_count(),
                 entry.encoded_code_size(), compiled.frame_layout(),
                 ReferenceMapTable{}));
         }
@@ -1452,7 +1453,8 @@ def delete_equality():
         ASSERT_TRUE(emission);
         PublishedCode compiled = std::move(emission).value();
         outer->publish_jit_code(thread->make_internal_raw<JitCodeObject>(
-            compiled.code(), select_aarch64_interpreter_tail_jit_entry_thunk(1),
+            thread->get_machine(), compiled.code(),
+            select_aarch64_interpreter_tail_jit_entry_thunk(1),
             compiled.constant_pool(), compiled.tagged_value_count(),
             compiled.encoded_code_size(), compiled.frame_layout(),
             compiled.take_reference_maps()));

@@ -1,4 +1,5 @@
 #include "jit/code_cache.h"
+#include "jit/code_cache_slab.h"
 #include "jit/standard_code_memory.h"
 #include "jit_code_cache_test_support.h"
 #include "runtime/machine_address_internal.h"
@@ -336,6 +337,8 @@ namespace cl::jit
             CodeAllocation allocation = take_allocation(retry.commit(16));
             memory->fail_publication = true;
             EXPECT_FALSE(cache->publish(allocation));
+            EXPECT_EQ(nullptr, slab->lookup_jit_code_object(
+                                   allocation.code.execute_address()));
             EXPECT_EQ(slab, slabs.lookup(allocation.code.execute_address()));
         }
 

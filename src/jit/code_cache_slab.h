@@ -2,6 +2,7 @@
 #define CL_JIT_CODE_CACHE_SLAB_H
 
 #include "jit/code_cache.h"
+#include "runtime/machine_address_range_index.h"
 
 #include <cstddef>
 #include <memory>
@@ -9,6 +10,8 @@
 
 namespace cl::jit
 {
+    class JitCodeObject;
+
     class CodeCacheSlab
     {
     public:
@@ -17,6 +20,14 @@ namespace cl::jit
                       CodeCacheSlabIndex *slab_index);
 
         ~CodeCacheSlab();
+
+        void register_jit_code_object(const JitCodeObject &code);
+        void unregister_jit_code_object(const JitCodeObject &code);
+
+        const JitCodeObject *lookup_jit_code_object(MachineAddress pc) const
+        {
+            return jit_code_objects_.lookup(pc);
+        }
 
         bool can_propose(size_t pessimistic_code_capacity, size_t pool_size,
                          size_t pool_alignment) const
@@ -75,6 +86,9 @@ namespace cl::jit
         size_t code_frontier_ = 0;
         size_t pool_frontier_;
         CodeCacheSlabIndex *slab_index_;
+        // Weak pointers to stable objects. Native destruction removes each
+        // entry.
+        MachineAddressRangeIndex<const JitCodeObject> jit_code_objects_;
     };
 }  // namespace cl::jit
 

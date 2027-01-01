@@ -3,6 +3,7 @@
 #include "gc/clover_heap_adapter.h"
 #include "gc_test_helpers.h"
 #include "jit/code_cache.h"
+#include "jit/code_cache_slab.h"
 #include "jit/jit_code_object.h"
 #include "jit/jit_config.h"
 #include "memory/native_layout_descriptor.h"
@@ -74,18 +75,70 @@ namespace cl::jit
         TValue<String> child(thread->make_object_value<String>(L"pool"));
         PublishedCode published =
             publish_test_code(thread->code_cache(), child.raw_value());
+        const MachineAddress entry = published.entry();
+        CodeCacheSlab *slab = context.vm().lookup_code_cache_slab(entry);
+        ASSERT_NE(nullptr, slab);
+        EXPECT_EQ(nullptr, slab->lookup_jit_code_object(entry));
+
         alignas(JitCodeObject) std::byte storage[sizeof(JitCodeObject)];
         JitCodeObject *jit_code = new(storage) JitCodeObject(
-            published.code(), test_interpreter_tail_entry_thunk(),
-            published.constant_pool(), published.tagged_value_count(),
-            published.encoded_code_size(), published.frame_layout(),
-            published.take_reference_maps());
+            &context.vm(), published.code(),
+            test_interpreter_tail_entry_thunk(), published.constant_pool(),
+            published.tagged_value_count(), published.encoded_code_size(),
+            published.frame_layout(), published.take_reference_maps());
+
+        EXPECT_EQ(jit_code, slab->lookup_jit_code_object(entry));
+        const size_t size = published.encoded_code_size();
+        EXPECT_EQ(jit_code,
+                  slab->lookup_jit_code_object(entry.offset_by(size - 1)));
+        EXPECT_EQ(nullptr, slab->lookup_jit_code_object(entry.offset_by(size)));
+        EXPECT_EQ(nullptr, slab->lookup_jit_code_object(
+                               entry.offset_by(published.code().capacity())));
+        EXPECT_EQ(nullptr, slab->lookup_jit_code_object(
+                               published.constant_pool_address()));
 
         const auto &descriptor =
             native_layout_descriptor_for(JitCodeObject::native_layout);
         ASSERT_EQ(JitCodeObject::destroy, descriptor.destroy);
         descriptor.destroy(&context.vm(), jit_code);
+        EXPECT_EQ(nullptr, slab->lookup_jit_code_object(entry));
         EXPECT_EQ(child.raw_value(), published.tagged_values()[0]);
+    }
+
+    TEST(JitCodeObject, SlabIndexAllowsCollectionInEitherOrder)
+    {
+        test::VmTestContext context;
+        ThreadState *thread = context.thread();
+        ThreadState::ActivationScope activation(thread);
+        auto make_code = [&] {
+            PublishedCode published =
+                publish_test_code(thread->code_cache(), Value::None());
+            return thread->make_internal_raw<JitCodeObject>(
+                thread->get_machine(), published.code(),
+                test_interpreter_tail_entry_thunk(), published.constant_pool(),
+                published.tagged_value_count(), published.encoded_code_size(),
+                published.frame_layout(), published.take_reference_maps());
+        };
+
+        for(int survivor: {0, 1})
+        {
+            JitCodeObject *objects[] = {make_code(), make_code()};
+            const MachineAddress live = objects[survivor]->entry();
+            const MachineAddress dead = objects[1 - survivor]->entry();
+            CodeCacheSlab *slab = context.vm().lookup_code_cache_slab(live);
+            ASSERT_NE(nullptr, slab);
+            ASSERT_EQ(slab, context.vm().lookup_code_cache_slab(dead));
+            EXPECT_EQ(objects[1 - survivor],
+                      slab->lookup_jit_code_object(dead));
+            {
+                StackHeapRoot<JitCodeObject> root(thread, objects[survivor]);
+                ASSERT_TRUE(context.collect_at_safepoint());
+                EXPECT_EQ(nullptr, slab->lookup_jit_code_object(dead));
+                EXPECT_EQ(root.get(), slab->lookup_jit_code_object(live));
+            }
+            ASSERT_TRUE(context.collect_at_safepoint());
+            EXPECT_EQ(nullptr, slab->lookup_jit_code_object(live));
+        }
     }
 
     TEST(JitCodeObject, StackHeapRootKeepsUnpublishedCodeAndConstantsAlive)
@@ -99,10 +152,10 @@ namespace cl::jit
         StackHeapRoot<JitCodeObject> root(
             thread,
             thread->make_internal_raw<JitCodeObject>(
-                published.code(), test_interpreter_tail_entry_thunk(),
-                published.constant_pool(), published.tagged_value_count(),
-                published.encoded_code_size(), published.frame_layout(),
-                published.take_reference_maps()));
+                thread->get_machine(), published.code(),
+                test_interpreter_tail_entry_thunk(), published.constant_pool(),
+                published.tagged_value_count(), published.encoded_code_size(),
+                published.frame_layout(), published.take_reference_maps()));
         ASSERT_TRUE(context.collect_at_safepoint([&](const auto &marks) {
             EXPECT_TRUE(marks.is_marked(root.get()));
             HeapObject *constant = test::trace_survivor(marks, child.extract());
@@ -124,10 +177,10 @@ namespace cl::jit
         StackHeapRoot<JitCodeObject> root(
             thread,
             thread->make_internal_raw<JitCodeObject>(
-                published.code(), test_interpreter_tail_entry_thunk(),
-                published.constant_pool(), published.tagged_value_count(),
-                published.encoded_code_size(), published.frame_layout(),
-                published.take_reference_maps()));
+                thread->get_machine(), published.code(),
+                test_interpreter_tail_entry_thunk(), published.constant_pool(),
+                published.tagged_value_count(), published.encoded_code_size(),
+                published.frame_layout(), published.take_reference_maps()));
         ASSERT_TRUE(context.collect_at_safepoint());
         ASSERT_EQ(header, root->reference_maps().lookup(root->entry()));
         const ReferenceMapView map = decode_reference_map(header);
@@ -147,10 +200,10 @@ namespace cl::jit
         PublishedCode published =
             publish_test_code(thread->code_cache(), Value::None());
         JitCodeObject *jit_code = thread->make_internal_raw<JitCodeObject>(
-            published.code(), test_interpreter_tail_entry_thunk(),
-            published.constant_pool(), published.tagged_value_count(),
-            published.encoded_code_size(), published.frame_layout(),
-            published.take_reference_maps());
+            thread->get_machine(), published.code(),
+            test_interpreter_tail_entry_thunk(), published.constant_pool(),
+            published.tagged_value_count(), published.encoded_code_size(),
+            published.frame_layout(), published.take_reference_maps());
 
         EXPECT_FALSE(code_object->has_jit_code());
 
@@ -189,10 +242,10 @@ namespace cl::jit
         auto published =
             publish_test_code(thread->code_cache(), child.raw_value());
         auto *jit = thread->make_internal_raw<JitCodeObject>(
-            published.code(), test_interpreter_tail_entry_thunk(),
-            published.constant_pool(), published.tagged_value_count(),
-            published.encoded_code_size(), published.frame_layout(),
-            published.take_reference_maps());
+            thread->get_machine(), published.code(),
+            test_interpreter_tail_entry_thunk(), published.constant_pool(),
+            published.tagged_value_count(), published.encoded_code_size(),
+            published.frame_layout(), published.take_reference_maps());
         code->publish_jit_code(jit);
         // The two code objects are stable. Only the tagged pool points young.
         ASSERT_EQ(HeapGenerationState::Old, code->generation_state());
@@ -241,9 +294,10 @@ namespace cl::jit
         StackHeapRoot<JitCodeObject> jit_code(
             thread,
             thread->make_internal_raw<JitCodeObject>(
-                published.code(), test_interpreter_tail_entry_thunk(),
-                published.constant_pool(), 0, published.encoded_code_size(),
-                published.frame_layout(), published.take_reference_maps()));
+                thread->get_machine(), published.code(),
+                test_interpreter_tail_entry_thunk(), published.constant_pool(),
+                0, published.encoded_code_size(), published.frame_layout(),
+                published.take_reference_maps()));
         size_t cells = 0;
         visit_strong_reference_slots(jit_code.get(),
                                      [&](HeapReferenceSlot) { ++cells; });
@@ -280,9 +334,10 @@ namespace cl::jit
         StackHeapRoot<JitCodeObject> jit_code(
             thread,
             thread->make_internal_raw<JitCodeObject>(
-                allocation.code, test_interpreter_tail_entry_thunk(),
-                allocation.constant_pool(), 1, allocation.encoded_code_size(),
-                FrameLayout(0, 0, 0), ReferenceMapTable{}));
+                thread->get_machine(), allocation.code,
+                test_interpreter_tail_entry_thunk(), allocation.constant_pool(),
+                1, allocation.encoded_code_size(), FrameLayout(0, 0, 0),
+                ReferenceMapTable{}));
 
         TValue<String> replacement(
             thread->make_object_value<String>(L"replacement"));

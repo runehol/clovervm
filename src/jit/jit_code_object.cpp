@@ -1,6 +1,8 @@
 #include "jit/jit_code_object.h"
 
+#include "jit/code_cache_slab.h"
 #include "runtime/fatal.h"
+#include "runtime/virtual_machine.h"
 
 #include <cassert>
 #include <cstdint>
@@ -8,7 +10,18 @@
 
 namespace cl::jit
 {
-    JitCodeObject::JitCodeObject(CodeSlice code_slice,
+    namespace
+    {
+        CodeCacheSlab &slab_for(VirtualMachine *vm, MachineAddress entry)
+        {
+            CodeCacheSlab *slab = vm->lookup_code_cache_slab(entry);
+            if(!slab)
+                fatal("JIT code object requires a registered code cache slab");
+            return *slab;
+        }
+    }  // namespace
+
+    JitCodeObject::JitCodeObject(VirtualMachine *vm, CodeSlice code_slice,
                                  MachineAddress interpreter_tail_entry_thunk,
                                  std::span<std::byte> constant_pool,
                                  size_t tagged_value_count,
@@ -34,14 +47,16 @@ namespace cl::jit
         assert(reinterpret_cast<uintptr_t>(constant_pool.data()) %
                    alignof(Value) ==
                0);
+        slab_for(vm, entry()).register_jit_code_object(*this);
         // GC-invariant: Minor GC requires the allocator to remember this
         // stable object because its tagged pool can contain young values.
     }
 
-    void JitCodeObject::destroy(VirtualMachine *, HeapObject *obj)
+    void JitCodeObject::destroy(VirtualMachine *vm, HeapObject *obj)
     {
         assert(obj->native_layout_id() == native_layout);
         JitCodeObject *jit_code = static_cast<JitCodeObject *>(obj);
+        slab_for(vm, jit_code->entry()).unregister_jit_code_object(*jit_code);
         jit_code->~JitCodeObject();
     }
 

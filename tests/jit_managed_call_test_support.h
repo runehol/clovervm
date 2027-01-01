@@ -33,9 +33,10 @@ namespace cl::jit::test_support
 
         return StackHeapRoot<JitCodeObject>(
             &thread, thread.make_internal_raw<JitCodeObject>(
-                         target.code, target.code.execute_address(),
-                         target.constant_pool(), 0, target.encoded_code_size(),
-                         FrameLayout(0, 0, 0), ReferenceMapTable{}));
+                         thread.get_machine(), target.code,
+                         target.code.execute_address(), target.constant_pool(),
+                         0, target.encoded_code_size(), FrameLayout(0, 0, 0),
+                         ReferenceMapTable{}));
     }
 
     inline Block *build_mapped_call_block(GraphBuilder &builder,

@@ -25,7 +25,7 @@ namespace cl::jit
             NativeLayoutId::JitCodeObject;
         static constexpr Mobility mobility = Mobility::Stable;
 
-        JitCodeObject(CodeSlice code_slice,
+        JitCodeObject(VirtualMachine *vm, CodeSlice code_slice,
                       MachineAddress interpreter_tail_entry_thunk,
                       std::span<std::byte> constant_pool,
                       size_t tagged_value_count, size_t encoded_code_size,

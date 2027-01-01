@@ -1,6 +1,7 @@
 #include "jit/code_cache.h"
 
 #include "jit/code_cache_slab.h"
+#include "jit/jit_code_object.h"
 
 #include <algorithm>
 #include <bit>
@@ -49,7 +50,7 @@ namespace cl::jit
     {
         assert(platform_slab_ != nullptr);
         assert(platform_slab_->size() % page_size == 0);
-        // Register the full span once. Only the version index can tell
+        // Register the full span once. Only the per-slab index can tell
         // whether a PC in this slab belongs to published code.
         if(slab_index_)
         {
@@ -63,6 +64,19 @@ namespace cl::jit
     {
         if(slab_index_)
             slab_index_->remove(code_address(0));
+    }
+
+    void CodeCacheSlab::register_jit_code_object(const JitCodeObject &code)
+    {
+        const MachineAddress begin = code.entry();
+        const MachineAddress end = begin.offset_by(code.encoded_code_size());
+        assert(begin >= code_address(0) && end <= code_address(code_frontier_));
+        jit_code_objects_.insert(begin, end, code);
+    }
+
+    void CodeCacheSlab::unregister_jit_code_object(const JitCodeObject &code)
+    {
+        jit_code_objects_.remove(code.entry());
     }
 
     Result<CodeAllocation, JitCodeError>
