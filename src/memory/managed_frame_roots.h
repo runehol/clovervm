@@ -52,31 +52,6 @@ namespace cl
                 visit_interpreted_frame_root_slots(fp, lower, upper, visitor);
             });
     }
-
-    // The record describes this thread's current committed frame or an idle
-    // stack. Frame layout and links stay valid throughout the visit. Visit
-    // the record's accumulator and active code separately.
-    template <typename Visitor>
-    void visit_managed_frame_root_slots(const ThreadState &thread,
-                                        const PublishedFrameState &record,
-                                        Visitor &&visitor)
-    {
-        Value *fp = record.frame_pointer;
-        Value *sentinel = thread.clover_frame_sentinel();
-        assert(sentinel < thread.clover_stack_end());
-        assert(fp != nullptr);
-        while(fp != sentinel)
-        {
-            assert(fp >= thread.clover_stack_begin() && fp < sentinel);
-            Value *caller_fp = decode_frame_payload_ptr<Value *>(
-                fp[FrameHeaderPreviousFpOffset]);
-            assert(caller_fp > fp && caller_fp <= sentinel);
-
-            visit_interpreted_frame_root_slots(fp, thread.clover_stack_begin(),
-                                               caller_fp, visitor);
-            fp = caller_fp;
-        }
-    }
 }  // namespace cl
 
 #endif  // CL_MANAGED_FRAME_ROOTS_H

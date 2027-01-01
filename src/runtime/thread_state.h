@@ -6,7 +6,6 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
-#include <vector>
 
 #include "gc/remembered_set.h"
 #include "jit/transition_executor.h"
@@ -69,28 +68,10 @@ namespace cl
         PendingException();
     };
 
+    // Snapshot for safepoint test callbacks. The collector uses
+    // published_walk_.
     struct PublishedFrameState
     {
-        static PublishedFrameState idle(Value *sentinel)
-        {
-            assert(sentinel != nullptr);
-            PublishedFrameState record;
-            record.frame_pointer = sentinel;
-            return record;
-        }
-
-        static PublishedFrameState native_frame(Value *fp, Value code)
-        {
-            return {.frame_pointer = fp,
-                    .active_code_object_or_not_present = code};
-        }
-
-        static PublishedFrameState
-        interpreter(Value *frame_pointer, const uint8_t *resume_pc,
-                    CodeObject &code, Value accumulator_or_not_present);
-
-        // Idle state starts at the sentinel. Native publications carry only
-        // the frame pointer and code object.
         Value *frame_pointer = nullptr;
         const uint8_t *resume_pc = nullptr;
         Value accumulator_or_not_present = Value::not_present();
@@ -179,11 +160,6 @@ namespace cl
         template <typename Visitor>
         void visit_persistent_root_slots(Visitor &&visitor);
 
-        // Published accumulator and active code only, not the conservative
-        // stack range. Resume must reload a live accumulator after collection.
-        template <typename Visitor>
-        void visit_published_root_slots(Visitor &&visitor);
-
         void refresh_class_for_native_layout_cache();
         void cache_class_for_native_layout(NativeLayoutId id, ClassObject *cls);
         void cache_exact_dict_shapes(Shape *string_key_shape,
@@ -253,26 +229,6 @@ namespace cl
                                                  TValue<String> name,
                                                  Value arg0, Value arg1,
                                                  Value arg2);
-        Value *clover_frame_frontier() const;
-        Value *clover_frame_sentinel() const
-        {
-            return clover_frame_sentinel_ptr;
-        }
-        void publish_native_frame(Value *fp, Value code)
-        {
-            assert(fp >= clover_stack_begin() && fp <= clover_frame_sentinel());
-            assert(fp == clover_frame_sentinel() ? code.is_not_present()
-                                                 : code.is_ptr());
-            published_frame_ = PublishedFrameState::native_frame(fp, code);
-        }
-        void link_native_entry_frame(Value *fp, CodeObject *code) const;
-        void restore_native_caller(Value *fp);
-
-        const Value *clover_stack_begin() const { return stack.data(); }
-        const Value *clover_stack_end() const
-        {
-            return stack.data() + stack.size();
-        }
         ALWAYSINLINE bool safepoint_requested() const
         {
             return safepoint_requests_->pending();
@@ -282,18 +238,11 @@ namespace cl
         ALWAYSINLINE void poll_safepoint()
         {
             assert(get_active_or_null() == this);
-            assert(published_frame_.resume_pc == nullptr);
             if(unlikely(safepoint_requested()))
                 service_safepoint();
         }
-        void publish_safepoint(const PublishedFrameState &record);
         Value handle_safepoint(Value accumulator, Value *fp, const uint8_t *pc,
                                CodeObject *code_object);
-        const PublishedFrameState &published_frame() const
-        {
-            return published_frame_;
-        }
-
         bool has_pending_exception() const
         {
             return pending_exception.kind != PendingExceptionKind::None;
@@ -566,18 +515,13 @@ namespace cl
         Shape *exact_dict_string_key_shape_ = nullptr;
         Shape *exact_dict_general_shape_ = nullptr;
 
-        std::vector<Value> stack;
         uint64_t managed_entry_depth_ = 0;
         const NativeStackWalk *published_walk_ = nullptr;
         PendingException pending_exception;
-        // Current at a native boundary or a committed safepoint.
-        PublishedFrameState published_frame_;
         root_detail::StackOwned *stack_roots_ = nullptr;
         DispatchTable *active_dispatch_;
         Value *trace_interpreter_frame_ptr_ = nullptr;
         Value *trace_interpreter_caller_ = nullptr;
-        // Permanent root frame for this thread's Clover frame chain.
-        Value *clover_frame_sentinel_ptr = nullptr;
 
         absl::flat_hash_map<void *, size_t> registered_roots_;
 
@@ -606,15 +550,6 @@ namespace cl
         visitor(HeapReferenceSlot(&exact_dict_general_shape_));
         visitor(HeapReferenceSlot(&pending_exception.object));
         visitor(HeapReferenceSlot(&pending_exception.stop_iteration_value));
-    }
-
-    template <typename Visitor>
-    void ThreadState::visit_published_root_slots(Visitor &&visitor)
-    {
-        visitor(
-            HeapReferenceSlot(&published_frame_.accumulator_or_not_present));
-        visitor(HeapReferenceSlot(
-            &published_frame_.active_code_object_or_not_present));
     }
 
     inline ThreadState *active_thread() { return ThreadState::get_active(); }
