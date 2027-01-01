@@ -30,9 +30,9 @@ namespace cl::jit
     {
         alignas(16) uint8_t storage[16] = {};
 
-        EXPECT_EQ(reinterpret_cast<uintptr_t>(storage),
-                  cl::detail::MachineAddressAccess::from_pointer(storage)
-                      .bits_for_indirect_target());
+        EXPECT_EQ(
+            reinterpret_cast<uintptr_t>(storage),
+            cl::detail::MachineAddressAccess::from_pointer(storage).bits());
     }
 
     TEST(MachineAddress, AdvancesAndComputesSignedDisplacements)
@@ -56,10 +56,11 @@ namespace cl::jit
         EXPECT_EQ(0u, source.offset_within(0));
     }
 
-    TEST(MachineAddress, ExposesBitsOnlyForIndirectTargets)
+    TEST(MachineAddress, PreservesAllAddressBits)
     {
-        EXPECT_EQ(0u, address(0).bits_for_indirect_target());
-        EXPECT_EQ(0x12345678u, address(0x12345678).bits_for_indirect_target());
+        EXPECT_EQ(0x100001000ull, address(0x100001000ull).bits());
+        EXPECT_EQ(0u, address(0).bits());
+        EXPECT_EQ(0x12345678u, address(0x12345678).bits());
     }
 
     TEST(CodeCacheTypes, DescribesExecutableCode)

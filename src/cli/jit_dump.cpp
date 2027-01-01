@@ -257,8 +257,7 @@ namespace
         {
             return {};
         }
-        const void *bytes = reinterpret_cast<const void *>(
-            code.entry().bits_for_indirect_target());
+        const void *bytes = reinterpret_cast<const void *>(code.entry().bits());
         std::vector<uint32_t> result(code.encoded_code_size() /
                                      sizeof(uint32_t));
         std::memcpy(result.data(), bytes, code.encoded_code_size());

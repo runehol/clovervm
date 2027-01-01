@@ -60,7 +60,7 @@ namespace cl
             return static_cast<size_t>(bits_ & mask);
         }
 
-        uintptr_t bits_for_indirect_target() const { return bits_; }
+        uintptr_t bits() const { return bits_; }
 
         auto operator<=>(const MachineAddress &) const = default;
 

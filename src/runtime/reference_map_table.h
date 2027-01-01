@@ -51,6 +51,7 @@ namespace cl
         // Returns nullptr on a miss. Even a map with no roots has a header.
         // The header and its following words belong to this table.
         const uint32_t *lookup(MachineAddress return_pc) const;
+        std::span<const ReferenceMapEntry> entries() const { return entries_; }
         bool empty() const { return entries_.empty(); }
 
     private:

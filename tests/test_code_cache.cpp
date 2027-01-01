@@ -62,10 +62,8 @@ namespace cl::jit
         CodeAllocationProposal proposal =
             take_proposal(fixture.cache->propose(17, 2, 16));
 
-        EXPECT_EQ(0x10000000u,
-                  proposal.code_address().bits_for_indirect_target());
-        EXPECT_EQ(0x1000fff0u,
-                  proposal.constant_pool_address().bits_for_indirect_target());
+        EXPECT_EQ(0x10000000u, proposal.code_address().bits());
+        EXPECT_EQ(0x1000fff0u, proposal.constant_pool_address().bits());
 
         CodeAllocation allocation = take_allocation(proposal.commit(17));
         EXPECT_EQ(32u, allocation.code.capacity());
@@ -81,7 +79,7 @@ namespace cl::jit
                   fixture.platform->last_slab->write_pointer_at(0));
         EXPECT_NE(
             reinterpret_cast<uintptr_t>(allocation.writable_code().data()),
-            allocation.code.execute_address().bits_for_indirect_target());
+            allocation.code.execute_address().bits());
         MachineAddress execute_address = allocation.code.execute_address();
         EXPECT_TRUE(fixture.platform->last_slab->code_write_active);
         EXPECT_EQ(1u, fixture.platform->last_slab->begin_code_write_count);
@@ -235,8 +233,8 @@ namespace cl::jit
         CodeAllocation second = take_allocation(second_proposal.commit(16));
         ASSERT_TRUE(fixture.cache->publish(second));
 
-        uintptr_t first_pool = first_pool_address.bits_for_indirect_target();
-        uintptr_t second_pool = second_pool_address.bits_for_indirect_target();
+        uintptr_t first_pool = first_pool_address.bits();
+        uintptr_t second_pool = second_pool_address.bits();
         EXPECT_EQ(8u, first_pool - second_pool);
         EXPECT_EQ(first_pool / CacheAndPlatform::PageSize,
                   second_pool / CacheAndPlatform::PageSize);

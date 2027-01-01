@@ -25,6 +25,10 @@ namespace cl
         ASSERT_TRUE(builder.add(pc.offset_by(4), std::array{-33, -1, -32}));
         const ReferenceMapTable table = builder.finalize();
         EXPECT_FALSE(table.empty());
+        ASSERT_EQ(4u, table.entries().size());
+        EXPECT_EQ(pc, table.entries().front().pc);
+        for(const ReferenceMapEntry &entry: table.entries())
+            EXPECT_EQ(table.lookup(entry.pc), entry.map);
         EXPECT_TRUE(builder.finalize().empty());
         ASSERT_TRUE(builder.add(pc, {}, 1));
         const ReferenceMapTable next = builder.finalize();

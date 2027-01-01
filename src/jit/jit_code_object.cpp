@@ -36,7 +36,7 @@ namespace cl::jit
           reference_maps_(std::move(reference_maps))
     {
 #if defined(__aarch64__)
-        if(interpreter_tail_entry_thunk.bits_for_indirect_target() == 0)
+        if(interpreter_tail_entry_thunk.bits() == 0)
         {
             fatal("JIT code object requires an interpreter entry thunk");
         }

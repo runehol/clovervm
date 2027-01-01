@@ -213,7 +213,7 @@ namespace cl::jit
         }
 
         XRegister scratch(kind_data_);
-        uintptr_t address = target.bits_for_indirect_target();
+        uintptr_t address = target.bits();
         assembler.emit_move_wide_imm16(MoveWideOp::Movz, scratch,
                                        static_cast<uint16_t>(address),
                                        MoveWideHalfword::Bits0);

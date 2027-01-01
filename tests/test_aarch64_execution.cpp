@@ -150,8 +150,8 @@ namespace cl::jit
 
         size_t first_conditional_branch_index(const PublishedCode &code)
         {
-            const void *instructions = reinterpret_cast<const void *>(
-                code.entry().bits_for_indirect_target());
+            const void *instructions =
+                reinterpret_cast<const void *>(code.entry().bits());
             size_t instruction_count =
                 code.encoded_code_size() / sizeof(uint32_t);
             for(size_t index = 0; index < instruction_count; ++index)
@@ -168,8 +168,8 @@ namespace cl::jit
         size_t unconditional_branch_count(const PublishedCode &code)
         {
             size_t count = 0;
-            const void *instructions = reinterpret_cast<const void *>(
-                code.entry().bits_for_indirect_target());
+            const void *instructions =
+                reinterpret_cast<const void *>(code.entry().bits());
             size_t instruction_count =
                 code.encoded_code_size() / sizeof(uint32_t);
             for(size_t index = 0; index < instruction_count; ++index)
@@ -236,8 +236,7 @@ namespace cl::jit
             }
             assembler.emit_arithmetic_imm12(ArithmeticOp::Add, xsp, xsp,
                                             reserve);
-            assembler.mov(XRegister(16),
-                          compiled.entry().bits_for_indirect_target());
+            assembler.mov(XRegister(16), compiled.entry().bits());
             assembler.emit_br(XRegister(16));
 
             auto allocation = assembler.emitter().finalize(thread.code_cache());
@@ -285,8 +284,7 @@ namespace cl::jit
                 fatal("test JIT entry requires register arguments");
             std::copy(argument_bits.begin(), argument_bits.end(), args.begin());
             return cl_test_enter_jit(Value::not_present(), args.data(), nullptr,
-                                     code.entry().bits_for_indirect_target(),
-                                     nullptr, thread);
+                                     code.entry().bits(), nullptr, thread);
         }
 
         class PythonJitExecutionFixture
@@ -462,8 +460,8 @@ def delete_equality():
         ASSERT_TRUE(code);
         ASSERT_TRUE(cache.publish(*code));
         using Call = Value (*)(ThreadState *, uint64_t *);
-        Call call = reinterpret_cast<Call>(
-            code.value().code.execute_address().bits_for_indirect_target());
+        Call call =
+            reinterpret_cast<Call>(code.value().code.execute_address().bits());
 
         YoungBumpAllocator &young = thread->young_allocator_for_testing();
         constexpr size_t capacity = DefaultSlabSize - value_ptr_granularity;
@@ -546,8 +544,8 @@ def delete_equality():
         ASSERT_TRUE(emission);
         PublishedCode code = std::move(emission).value();
         ASSERT_EQ(sizeof(uint32_t), code.encoded_code_size());
-        const void *entry_address = reinterpret_cast<const void *>(
-            code.entry().bits_for_indirect_target());
+        const void *entry_address =
+            reinterpret_cast<const void *>(code.entry().bits());
         EXPECT_EQ(0xd65f03c0u, instruction_at(entry_address, 0));  // ret
         constexpr uint64_t input_bits = 0x123456789abcdef0;
         EXPECT_EQ(input_bits, execute_published_jit(code, {input_bits}));
@@ -656,8 +654,7 @@ def delete_equality():
             EXPECT_TRUE(emission);
             PublishedCode code = std::move(emission).value();
             using Function = uint64_t (*)(double, double);
-            Function function = reinterpret_cast<Function>(
-                code.entry().bits_for_indirect_target());
+            Function function = reinterpret_cast<Function>(code.entry().bits());
             return function(lhs, rhs);
         };
 
@@ -741,8 +738,8 @@ def delete_equality():
                                               no_runtime_targets());
         ASSERT_TRUE(emission);
         PublishedCode code = std::move(emission).value();
-        const void *instructions = reinterpret_cast<const void *>(
-            code.entry().bits_for_indirect_target());
+        const void *instructions =
+            reinterpret_cast<const void *>(code.entry().bits());
         ASSERT_EQ(0u, Float::value_offset() % sizeof(double));
         uint32_t payload_offset =
             static_cast<uint32_t>(Float::value_offset() / sizeof(double)) << 10;
@@ -752,8 +749,7 @@ def delete_equality():
                   instruction_at(instructions, 1));
 
         using Function = uint64_t (*)(uint64_t, uint64_t);
-        Function function =
-            reinterpret_cast<Function>(code.entry().bits_for_indirect_target());
+        Function function = reinterpret_cast<Function>(code.entry().bits());
         uint64_t true_bits = static_cast<uint64_t>(Value::True().as.integer);
         uint64_t false_bits = static_cast<uint64_t>(Value::False().as.integer);
         EXPECT_EQ(
@@ -793,8 +789,8 @@ def delete_equality():
                                               no_runtime_targets());
         ASSERT_TRUE(emission);
         PublishedCode code = std::move(emission).value();
-        const void *instructions = reinterpret_cast<const void *>(
-            code.entry().bits_for_indirect_target());
+        const void *instructions =
+            reinterpret_cast<const void *>(code.entry().bits());
         EXPECT_EQ(0xfc5f82a0u, instruction_at(instructions, 4));
     }
 
@@ -881,15 +877,15 @@ def delete_equality():
             if(bits == uint64_t{0x3ff8000000000000})
             {
                 EXPECT_TRUE(code.constant_pool().empty());
-                const void *instructions = reinterpret_cast<const void *>(
-                    code.entry().bits_for_indirect_target());
+                const void *instructions =
+                    reinterpret_cast<const void *>(code.entry().bits());
                 EXPECT_EQ(0x1e6f1000u, instruction_at(instructions, 3));
             }
             else if(bits == uint64_t{0x0000000000000000})
             {
                 EXPECT_TRUE(code.constant_pool().empty());
-                const void *instructions = reinterpret_cast<const void *>(
-                    code.entry().bits_for_indirect_target());
+                const void *instructions =
+                    reinterpret_cast<const void *>(code.entry().bits());
                 EXPECT_EQ(0x2f00e400u, instruction_at(instructions, 3));
             }
             else if(bits == uint64_t{0x8000000000000000})
@@ -957,8 +953,7 @@ def delete_equality():
         ASSERT_TRUE(emission);
         PublishedCode code = std::move(emission).value();
         using Function = uint64_t (*)(double, double);
-        Function function =
-            reinterpret_cast<Function>(code.entry().bits_for_indirect_target());
+        Function function = reinterpret_cast<Function>(code.entry().bits());
         EXPECT_EQ(static_cast<uint64_t>(Value::True().as.integer),
                   function(2.0, 3.0));
         EXPECT_EQ(static_cast<uint64_t>(Value::False().as.integer),
@@ -1162,8 +1157,8 @@ def delete_equality():
         const PublishedCode &code = emission.value();
         // Both the loop body and the exception entry jump backwards.
         ASSERT_EQ(2u, unconditional_branch_count(code));
-        const void *instructions = reinterpret_cast<const void *>(
-            code.entry().bits_for_indirect_target());
+        const void *instructions =
+            reinterpret_cast<const void *>(code.entry().bits());
         size_t words = code.encoded_code_size() / sizeof(uint32_t);
         auto expect_jump = [&](size_t from, size_t to) {
             // B encodes a signed 26-bit offset in instruction words.
@@ -1816,8 +1811,8 @@ def delete_equality():
                                 Value rhs) {
             PublishedCode code = make_guarded_function(expected_class);
             size_t conditional_branch_count = 0;
-            const void *instructions = reinterpret_cast<const void *>(
-                code.entry().bits_for_indirect_target());
+            const void *instructions =
+                reinterpret_cast<const void *>(code.entry().bits());
             size_t instruction_count =
                 code.encoded_code_size() / sizeof(uint32_t);
             for(size_t index = 0; index < instruction_count; ++index)
@@ -2065,8 +2060,8 @@ def delete_equality():
         ASSERT_TRUE(emission);
         PublishedCode code = std::move(emission).value();
 
-        const void *emitted = reinterpret_cast<const void *>(
-            code.entry().bits_for_indirect_target());
+        const void *emitted =
+            reinterpret_cast<const void *>(code.entry().bits());
         EXPECT_EQ(0x9345fc23u, instruction_at(emitted, 3));
         EXPECT_EQ(0x9b037c02u, instruction_at(emitted, 4));
         EXPECT_EQ(0x9b437c03u, instruction_at(emitted, 5));
@@ -3826,8 +3821,8 @@ def replace_equal():
         auto emission = emit_aarch64_from_cfg(*graph, locations, cache,
                                               no_runtime_targets());
         ASSERT_TRUE(emission);
-        const auto *code = reinterpret_cast<const uint32_t *>(
-            emission.value().entry().bits_for_indirect_target());
+        const auto *code =
+            reinterpret_cast<const uint32_t *>(emission.value().entry().bits());
         EXPECT_EQ(0xa9bf7bfdu, code[0]);  // stp x29, x30, [sp, #-16]!
         const auto *body = code + 4;  // frame record, x21 and spill reservation
         EXPECT_EQ(0xf94012b0u, instruction_at(body, 0));  // ldr x16, [x21, #32]
@@ -3869,8 +3864,8 @@ def replace_equal():
         auto emission = emit_aarch64_from_cfg(*graph, locations, cache,
                                               no_runtime_targets());
         ASSERT_TRUE(emission);
-        const auto *code = reinterpret_cast<const uint32_t *>(
-            emission.value().entry().bits_for_indirect_target());
+        const auto *code =
+            reinterpret_cast<const uint32_t *>(emission.value().entry().bits());
         EXPECT_EQ(0xa9bf7bfdu, code[0]);  // stp x29, x30, [sp, #-16]!
         const auto *body = code + 4;  // frame record, x21 and spill reservation
         EXPECT_EQ(0xf94012a1, instruction_at(body, 0));
@@ -3929,8 +3924,8 @@ def replace_equal():
         auto emission = emit_aarch64_from_cfg(*graph, locations, cache,
                                               no_runtime_targets());
         ASSERT_TRUE(emission);
-        const auto *code = reinterpret_cast<const uint32_t *>(
-            emission.value().entry().bits_for_indirect_target());
+        const auto *code =
+            reinterpret_cast<const uint32_t *>(emission.value().entry().bits());
         EXPECT_EQ(0xa9bf7bfdu, code[0]);  // stp x29, x30, [sp, #-16]!
         const auto *body = code + 4;  // frame record, x21 and spill reservation
         EXPECT_EQ(0xfd4012a1u, instruction_at(body, 0));
@@ -5352,8 +5347,8 @@ def replace_equal():
                 // CMP, boolean materialization, MOV, TST, branch. The old
                 // register still holds the same value, so check TST's Rn.
                 ASSERT_EQ(6u, index);
-                const void *instructions = reinterpret_cast<const void *>(
-                    code.entry().bits_for_indirect_target());
+                const void *instructions =
+                    reinterpret_cast<const void *>(code.entry().bits());
                 EXPECT_EQ(x3.number(),
                           (instruction_at(instructions, index - 1) >> 5) & 31u);
             }
@@ -5753,8 +5748,7 @@ subtract(5.0, 2.0)
             publish_allocation(cache, allocation, emitter.tagged_value_count());
 
         using Function = int64_t (*)(int64_t, int64_t);
-        Function function =
-            reinterpret_cast<Function>(code.entry().bits_for_indirect_target());
+        Function function = reinterpret_cast<Function>(code.entry().bits());
         EXPECT_EQ(42, function(19, 23));
     }
 
@@ -5785,8 +5779,7 @@ subtract(5.0, 2.0)
             publish_allocation(cache, allocation, emitter.tagged_value_count());
 
         using Function = int64_t (*)(int64_t, int64_t);
-        Function function =
-            reinterpret_cast<Function>(code.entry().bits_for_indirect_target());
+        Function function = reinterpret_cast<Function>(code.entry().bits());
         EXPECT_EQ(5, function(9, 4));
         EXPECT_EQ(5, function(4, 9));
         EXPECT_EQ(0, function(7, 7));
@@ -5809,8 +5802,7 @@ subtract(5.0, 2.0)
             publish_allocation(cache, allocation, emitter.tagged_value_count());
 
         using Function = uint64_t (*)();
-        Function function =
-            reinterpret_cast<Function>(code.entry().bits_for_indirect_target());
+        Function function = reinterpret_cast<Function>(code.entry().bits());
         EXPECT_EQ(static_cast<uint64_t>(Value::True().as.integer), function());
 
         code.tagged_values()[0] = Value::False();
@@ -5841,8 +5833,7 @@ subtract(5.0, 2.0)
             publish_allocation(cache, allocation, emitter.tagged_value_count());
 
         using Function = uint64_t (*)();
-        Function function =
-            reinterpret_cast<Function>(code.entry().bits_for_indirect_target());
+        Function function = reinterpret_cast<Function>(code.entry().bits());
         EXPECT_EQ(static_cast<uint64_t>(Value::True().as.integer), function());
 
         code.tagged_values()[0] = Value::False();
@@ -5885,8 +5876,8 @@ subtract(5.0, 2.0)
         PublishedCode code = std::move(emission).value();
 
         ASSERT_EQ(sizeof(NegativeZeroBits), code.constant_pool().size());
-        const void *instructions = reinterpret_cast<const void *>(
-            code.entry().bits_for_indirect_target());
+        const void *instructions =
+            reinterpret_cast<const void *>(code.entry().bits());
         EXPECT_EQ(0x90000000u, instruction_at(instructions, 3) & 0x9f000000u);
         EXPECT_EQ(0x91000000u, instruction_at(instructions, 4) & 0xffc00000u);
 

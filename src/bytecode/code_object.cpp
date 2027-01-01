@@ -169,8 +169,7 @@ namespace cl
 #if defined(__aarch64__)
         if(function_signature.n_parameters <= jit::MaxRegisterEntryParameters)
             interpreter_call_entry = reinterpret_cast<InterpreterEntry>(
-                object->interpreter_tail_entry_thunk()
-                    .bits_for_indirect_target());
+                object->interpreter_tail_entry_thunk().bits());
 #endif
     }
 
