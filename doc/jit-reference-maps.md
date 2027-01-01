@@ -763,8 +763,10 @@ sorted by absolute PC. The ID and opcode stay in the compiler.
 | `map` | `const uint32_t *` | Pointer to the record's header in the table's fixed array |
 
 `lookup(return_pc)` uses binary search and returns a borrowed pointer to
-the header. A missing key is fatal. Given that pointer alone,
-`decode_reference_map` returns a `ReferenceMapView` with the highest slot,
+the header or `nullptr` if the exact PC is absent. A map with no roots
+still has a header. The stack walker must treat a miss at a known
+safepoint as fatal. Given a non-null pointer, `decode_reference_map`
+returns a `ReferenceMapView` with the highest slot,
 a register mask and a borrowed span of bitmap words.
 
 ### Payload and scanning

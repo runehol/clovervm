@@ -150,13 +150,13 @@ predates that additional test.
   Use it in the VM to locate JIT code cache slabs by PC.
 - [x] Use the same index in each slab to locate a `JitCodeObject` by PC.
   Remove the object from its slab before freeing its metadata.
-- [ ] Connect the uncached path. Check the linked adapter range directly
-  before slab lookup. Share compiled code resolution with future exception
-  table lookup while keeping table searches and fast paths separate.
-  Verify static adapter lookup on both ports without JIT slabs.
+- [x] Connect uncached JIT reference map lookup. Keep compiled code
+  resolution reusable for future exception table lookup.
 - [ ] Add the VM's direct-mapped reference map cache. Keep lookups read-only
   throughout stack walks. Require exclusive access for registration,
   removal and rebuilds. Verify that tombstones preserve colliding maps.
+- [ ] Check the linked static adapter range before slab lookup. Verify
+  adapter lookup on both ports without JIT slabs.
 - [ ] Use static intrinsic and extension adapters on both ports. Verify
   writable roots across native re-entry and exceptional returns.
 - [ ] Emit compiled reference maps. Separately trace each active

@@ -4,10 +4,10 @@
 |---|---|
 | Document type | Design |
 | Status | Proposed |
-| Implementation | Partial. The runtime builds and reads packed maps and indexes JIT slabs and their live `JitCodeObject`s. Uncached map lookup and caching are planned. |
+| Implementation | Partial. The VM resolves JIT reference maps by exact return PC. Caching and static adapter lookup are planned. |
 | Scope | Shared executable range lookup, exact reference maps and cache invalidation for static adapters and JIT code |
 | Owning layers | The runtime owns map construction, lookup and the per-VM cache. Assembly supplies adapter labels. Each JIT code object owns its compiled maps. |
-| Validated against | `374ae3ba` (2027-01-01) |
+| Validated against | `7d7233da` (2027-01-01) |
 | Supersedes | N/A |
 
 Given a return PC, the stack walker needs either a pointer to a complete
@@ -75,7 +75,7 @@ to reject gaps.
 | `VirtualMachine` | Full executable address span of a JIT slab | Borrowed `CodeCacheSlab *` |
 | `CodeCacheSlab` | `[start, start + encoded_code_size)` | Borrowed `const JitCodeObject *` |
 
-The [VM creates a code cache per thread](../src/runtime/virtual_machine.cpp#L729).
+The [VM creates a code cache per thread](../src/runtime/virtual_machine.cpp#L746).
 Each regular thread cache registers the full slab once at its executable
 address and removes it at destruction. Separate writable aliases and the
 private AArch64 helper cache stay outside the index. A constant pool,
@@ -88,17 +88,21 @@ a `CodeObject`. The slab borrows stable pointers without tracing them.
 Construction and native destruction both find the slab through the owning
 VM using the entry PC. The object stores neither pointer.
 
-The uncached reference map lookup will first check whether the PC falls
-between the linked adapter start (inclusive) and end (exclusive). If so,
-search the adapter table directly. Only PCs outside that range need a
-slab lookup. Static adapters require no slab index entries.
+[VM code lookup](../src/runtime/virtual_machine.cpp#L680) resolves the
+slab and then the live `JitCodeObject` containing the PC. This works even
+for instructions without a reference map. Future exception lookup can
+reuse that search and apply its own handler selection rules. Its fast
+path stays separate because an empty reference map cache bucket says
+nothing about exception coverage.
 
-**Resolve the code containing the PC before selecting a metadata table.**
-A compiled PC identifies its own live `JitCodeObject`. Reference
-map lookup searches that version's or adapter's table for the exact return
-PC without adjustment. Exception lookup can reuse the same range searches
-and apply its own handler selection rules. Its fast path is separate.
-An empty reference map cache bucket says nothing about exception coverage.
+[Uncached map lookup](../src/runtime/virtual_machine.cpp#L687) searches
+the object's table for the exact return PC without adjustment. It returns
+a borrowed header even for a map with no roots. A missing object or map
+returns `nullptr`. The stack walker must reject a miss at a known safepoint.
+
+When static adapters are available, check their linked half-open range
+before slab lookup and search their table directly for PCs in that range.
+Static adapters require no slab index entries.
 
 ## The direct-mapped cache
 
@@ -145,7 +149,7 @@ the hook removes the object from its slab. Once the cache exists, walk
 the object's reference map entries and replace each
 matching `(pc, header address)` pair with a tombstone before freeing storage.
 Leave other pairs untouched. Keep the indexes available through heap teardown,
-following the [VM's code cache destruction order](../src/runtime/virtual_machine.h#L581).
+following the [VM's code cache destruction order](../src/runtime/virtual_machine.h#L588).
 
 For example, an extension adapter A and a compiled call B hash to the
 same bucket. Publishing B displaces A. Looking up A finds its static map
@@ -181,15 +185,16 @@ begins once reclamation is permitted.
   [failed publication](../tests/test_code_cache.cpp).
 - [ ] When `CodeObject` supports replacing installed code, verify that the
   previous object remains discoverable while live.
-- [ ] **Connect uncached lookup.** Check the linked adapter range directly
-  before looking up a slab. Resolve compiled versions independently of map
-  presence. Test a PC with no map in a known version, an empty map
-  and native misses. Check linked continuation labels on both ports with
-  the JIT off and no slabs. Leave exception table integration separate.
-- [ ] **Add the direct-mapped cache last.** Compare results with uncached
-  lookup through adapter/JIT and JIT/JIT collisions, deletion and rebuild.
-  Verify empty buckets skip the slow path and concurrent readers leave
-  occupied buckets and tombstones unchanged.
+- [x] **Connect uncached JIT lookup.** Resolve compiled objects independently
+  of map presence. [Tests](../tests/test_jit_code_object.cpp) cover exact
+  hits, empty maps, unmapped instructions, native misses and reclamation.
+- [ ] **Add the direct-mapped cache.** Compare results with uncached
+  lookup through JIT collisions, deletion and rebuild. Verify empty buckets
+  skip the slow path and concurrent readers leave occupied buckets and
+  tombstones unchanged.
+- [ ] **Connect static adapter lookup.** Check the linked adapter range
+  directly before slab lookup. Test linked continuation labels on both
+  ports with the JIT off and no slabs. Verify adapter/JIT cache collisions.
 - [ ] **Integrate static adapters under separate execution approval.**
   Verify argument and handle repair during forced collection in a nested
   callback, including stack arguments. Check exception conversion and
