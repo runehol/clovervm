@@ -426,6 +426,19 @@ namespace cl::jit
         EXPECT_EQ(0xf81f80c5, instruction_at(code, 6));
     }
 
+    TEST(AArch64Assembler, LoadsUnsignedByteAtPageBoundaries)
+    {
+        CacheAndPlatform fixture(16);
+        AArch64MacroAssembler assembler(AArch64ValuePoolMode::NearLiteral);
+        assembler.ldrb(WRegister(16), XRegister(16));
+        assembler.ldrb(WRegister(5), xsp, 4095);
+        CodeAllocation allocation =
+            take_allocation(assembler.emitter().finalize(*fixture.cache));
+        const void *code = allocation.writable_code().data();
+        EXPECT_EQ(0x39400210u, instruction_at(code, 0));
+        EXPECT_EQ(0x397fffe5u, instruction_at(code, 1));
+    }
+
     TEST(AArch64Assembler, RelaxesNearAndFarConditionalBranches)
     {
         {

@@ -1117,6 +1117,16 @@ namespace cl::jit
                 first.encoding());
         }
 
+        void emit_ldrb_unsigned_offset(WRegister destination,
+                                       XRegisterOrSP base, uint16_t byte_offset)
+        {
+            assert(byte_offset < 4096);
+            write_instruction(
+                0x39400000u | (uint32_t{byte_offset} << 10) |
+                aarch64_detail::register_field(base.encoding(), 5) |
+                destination.encoding());
+        }
+
         void emit_b_conditional_immediate(AArch64Condition condition,
                                           int32_t byte_displacement)
         {
@@ -1249,6 +1259,11 @@ namespace cl::jit
         void cmn(WRegisterOrZero left, WRegisterOrZero right);
         void tst(XRegisterOrZero left, XRegisterOrZero right);
         void tst(XRegisterOrZero source, uint64_t immediate);
+        void ldrb(WRegister destination, XRegisterOrSP base,
+                  uint16_t byte_offset = 0)
+        {
+            emit_ldrb_unsigned_offset(destination, base, byte_offset);
+        }
         void ldr(XRegister destination, XRegisterOrSP base,
                  int64_t byte_offset);
         void ldr(WRegister destination, XRegisterOrSP base,
