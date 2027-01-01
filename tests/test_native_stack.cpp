@@ -7,12 +7,67 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
 #include <iterator>
 
 using namespace cl;
+
+TEST(NativeStack, ReferenceMapRewritesOnlySelectedCells)
+{
+    test::VmTestContext context;
+    ThreadState &thread = *context.thread();
+    ThreadState::ActivationScope activation(&thread);
+    TValue<Float> original(thread.make_object_value<Float>(1));
+    TValue<Float> replacement(thread.make_object_value<Float>(2));
+    Value stack[100];
+    Value *fp = stack + 96;
+    auto &save = thread.transition_execution_context();
+    auto words = save.register_file();
+    const uint32_t bitmap[] = {1u | (1u << 31), 1u, 0, 1u};
+    constexpr size_t last_gpr =
+        jit::TransitionExecutionContext::GprSlotCount - 1;
+    constexpr uint32_t mask = 1u | (1u << last_gpr);
+
+    for(bool stack_roots: {false, true})
+    {
+        for(bool register_roots: {false, true})
+        {
+            std::ranges::fill(stack, original.raw_value());
+            std::ranges::fill(words,
+                              std::bit_cast<uint64_t>(original.raw_value()));
+            ReferenceMapView map{3, register_roots ? mask : 0, {}};
+            if(stack_roots)
+                map.stack_bitmap = bitmap;
+            unsigned visited = 0;
+            visit_reference_map_root_slots(
+                map, fp, save.saved_gprs(), [&](HeapReferenceSlot slot) {
+                    ++visited;
+                    EXPECT_EQ(original.extract(), slot.load_pointer());
+                    slot.rewrite_pointer(replacement.extract());
+                });
+            EXPECT_EQ(visited,
+                      (stack_roots ? 4u : 0u) + (register_roots ? 2u : 0u));
+            for(int i = -96; i <= 3; ++i)
+            {
+                bool selected =
+                    stack_roots && (i == 3 || i == -28 || i == -29 || i == -93);
+                EXPECT_EQ(fp[i], selected ? replacement.raw_value()
+                                          : original.raw_value());
+            }
+            for(size_t i = 0; i < words.size(); ++i)
+            {
+                bool selected = register_roots && (i == 0 || i == last_gpr);
+                EXPECT_EQ(words[i], std::bit_cast<uint64_t>(
+                                        selected ? replacement.raw_value()
+                                                 : original.raw_value()));
+            }
+        }
+    }
+}
 
 TEST(NativeStack, RewritesBothFramesAndSkipsPadding)
 {

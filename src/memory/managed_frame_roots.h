@@ -2,14 +2,39 @@
 #define CL_MANAGED_FRAME_ROOTS_H
 
 #include "bytecode/code_object.h"
+#include "jit/transition_executor.h"
 #include "memory/heap_reference_slot.h"
 #include "runtime/native_stack.h"
+#include "runtime/reference_map_table.h"
 #include "runtime/thread_state.h"
 
+#include <bit>
 #include <cassert>
+#include <cstdint>
 
 namespace cl
 {
+    // Only selected register words hold tagged values. Visit their actual
+    // save cells so that restoring the registers picks up any relocation.
+    template <typename Visitor>
+    void visit_reference_map_root_slots(
+        ReferenceMapView map, Value *fp,
+        jit::TransitionExecutionContext::SavedGprSpan saved_gprs,
+        Visitor &&visitor)
+    {
+        int32_t highest = map.highest_slot;
+        for(uint32_t bits: map.stack_bitmap)
+        {
+            for(; bits; bits &= bits - 1)
+                visitor(
+                    HeapReferenceSlot(fp + (highest - std::countr_zero(bits))));
+            highest -= 32;
+        }
+
+        for(uint32_t bits = map.register_mask; bits; bits &= bits - 1)
+            visitor(HeapReferenceSlot(&saved_gprs[std::countr_zero(bits)]));
+    }
+
     // Visit one interpreted frame. The walker supplies the bounds for
     // checking the slot ranges and follows the frame link separately.
     template <typename Visitor>
