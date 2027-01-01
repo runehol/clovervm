@@ -40,7 +40,6 @@
 #include "builtin_types/weak_reference.h"
 #include "builtin_types/zip.h"
 #include "bytecode/code_object.h"
-#include "bytecode/code_object_builder.h"
 #include "compiler/codegen.h"
 #include "compiler/parser.h"
 #include "gc/clover_heap_adapter.h"
@@ -1092,28 +1091,6 @@ namespace cl
                 thread, this, n_args));
         }
         return Expected<CodeObject *>::ok(adapter);
-    }
-
-    Expected<CodeObject *> VirtualMachine::native_module_initializer_layout()
-    {
-        if(native_module_initializer_layout_ == nullptr)
-        {
-            CodeObjectBuilder builder(this, nullptr, global_builtins_module(),
-                                      nullptr,
-                                      get_or_create_interned_string_value(
-                                          L"<native_module_initializer>"));
-            builder.n_parameters() = 1;
-            builder.n_positional_parameters() = 1;
-            builder.function_signature().n_pos_or_kw_parameters = 1;
-            {
-                CodeObjectBuilder::TemporaryReg handle_cells(
-                    builder, native_handle_detail::frame_handle_cell_count);
-            }
-            // The loader initializes the frame directly and never dispatches
-            // it.
-            native_module_initializer_layout_ = CL_TRY(builder.finalize());
-        }
-        return Expected<CodeObject *>::ok(native_module_initializer_layout_);
     }
 
     void VirtualMachine::install_native_layout_mappings(

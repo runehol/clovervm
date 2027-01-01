@@ -492,7 +492,6 @@ namespace cl
         }
         Expected<CodeObject *>
         clover_function_entry_adapter(ThreadState *thread, uint32_t n_args);
-        [[nodiscard]] Expected<CodeObject *> native_module_initializer_layout();
 
         void install_slice_shapes(ClassObject *cls,
                                   Shape *slice_step_none_shape,
@@ -688,7 +687,6 @@ namespace cl
             {};
         std::array<CodeObject *, MaxCloverFunctionEntryAdapterArgs + 1>
             clover_function_entry_adapters = {};
-        CodeObject *native_module_initializer_layout_ = nullptr;
         Value range_builtin;
         Member<Optional<TValue<Dict>>> os_error_errno_map_;
         Optional<TValue<Function>> hash_value_helper_function_;
@@ -766,7 +764,6 @@ namespace cl
         {
             visitor(HeapReferenceSlot(&adapter));
         }
-        visitor(HeapReferenceSlot(&native_module_initializer_layout_));
         visitor(HeapReferenceSlot(&range_builtin));
         visitor(HeapReferenceSlot(&os_error_errno_map_));
         visitor(HeapReferenceSlot(&hash_value_helper_function_));
