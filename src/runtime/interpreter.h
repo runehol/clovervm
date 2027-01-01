@@ -58,10 +58,13 @@ namespace cl
             Value callable, const Value *args, uintptr_t n_args, void *dispatch,
             CodeObject *adapter, ThreadState *thread);
         extern const char cl_native_adapters_begin;
-        [[nodiscard]] PRESERVE_NONE Value cl_interpreter_to_intrinsic1(
-            Value callable, Value *arguments, const uint8_t *pc, void *dispatch,
-            CodeObject *code, ThreadState *thread);
-        extern const char cl_resume_interpreter_from_intrinsic1;
+#define CL_INTRINSIC_ADAPTER(n)                                                \
+    [[nodiscard]] PRESERVE_NONE Value cl_interpreter_to_intrinsic##n(          \
+        Value callable, Value *arguments, const uint8_t *pc, void *dispatch,   \
+        CodeObject *code, ThreadState *thread);                                \
+    extern const char cl_resume_interpreter_from_intrinsic##n;
+#include "runtime/intrinsic_adapter.def"
+#undef CL_INTRINSIC_ADAPTER
         extern const char cl_native_adapters_end;
         extern const char cl_outermost_return;
         extern const char cl_recursive_return;

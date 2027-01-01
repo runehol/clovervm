@@ -197,12 +197,17 @@ SYM(cl_interpreter_marker):
 .globl SYM(cl_native_adapters_begin)
 HIDDEN(SYM(cl_native_adapters_begin))
 SYM(cl_native_adapters_begin):
-.globl SYM(cl_interpreter_to_intrinsic1)
-HIDDEN(SYM(cl_interpreter_to_intrinsic1))
-SYM(cl_interpreter_to_intrinsic1):
-.globl SYM(cl_resume_interpreter_from_intrinsic1)
-HIDDEN(SYM(cl_resume_interpreter_from_intrinsic1))
-SYM(cl_resume_interpreter_from_intrinsic1):
+.macro intrinsic_labels entry, resume
+    .globl \entry
+    HIDDEN(\entry)
+\entry:
+    .globl \resume
+    HIDDEN(\resume)
+\resume:
+.endm
+#define CL_INTRINSIC_ADAPTER(n) intrinsic_labels SYM(cl_interpreter_to_intrinsic##n), SYM(cl_resume_interpreter_from_intrinsic##n)
+#include "runtime/intrinsic_adapter.def"
+#undef CL_INTRINSIC_ADAPTER
 .globl SYM(cl_native_adapters_end)
 HIDDEN(SYM(cl_native_adapters_end))
 SYM(cl_native_adapters_end):

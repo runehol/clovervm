@@ -170,30 +170,54 @@ HIDDEN(SYM(cl_interpreter_marker))
 SYM(cl_interpreter_marker):
     brk #0
 
-// The bound argument stays in the caller's vector at fp[2]. The native
-// ABI preserves the thread (x25). Fixed calls can leave the callable in
-// x23, so the exception path reloads dispatch from the thread.
-.globl SYM(cl_native_adapters_begin)
-HIDDEN(SYM(cl_native_adapters_begin))
-SYM(cl_native_adapters_begin):
-.globl SYM(cl_interpreter_to_intrinsic1)
-HIDDEN(SYM(cl_interpreter_to_intrinsic1))
-SYM(cl_interpreter_to_intrinsic1):
+// The caller's bound vector starts at fp[2]. Load only actual arguments,
+// leaving alignment padding untouched. x0 carries the thread.
+.macro intrinsic_adapter entry, resume, arity
+    .globl \entry
+    HIDDEN(\entry)
+\entry:
     stp x29, x30, [sp, #-16]!
     mov x29, sp
     ldr x16, [x24, #CL_CODE_NATIVE_FUNCTION_TARGETS]
     mov x0, x25
+    .if \arity >= 2
+    ldp x1, x2, [x29, #16]
+    .elseif \arity == 1
     ldr x1, [x29, #16]
+    .endif
+    .if \arity >= 4
+    ldp x3, x4, [x29, #32]
+    .elseif \arity == 3
+    ldr x3, [x29, #32]
+    .endif
+    .if \arity >= 6
+    ldp x5, x6, [x29, #48]
+    .elseif \arity == 5
+    ldr x5, [x29, #48]
+    .endif
+    .if \arity == 7
+    ldr x7, [x29, #64]
+    .endif
     blr x16
-.globl SYM(cl_resume_interpreter_from_intrinsic1)
-HIDDEN(SYM(cl_resume_interpreter_from_intrinsic1))
-SYM(cl_resume_interpreter_from_intrinsic1):
+    .globl \resume
+    HIDDEN(\resume)
+\resume:
     cmp x0, #3                  // Value::exception_marker()
-    b.eq 1f
+    b.eq Lintrinsic_exception
     ldp x29, x30, [sp], #16
     ret
-1:
-    // Keep the adapter record intact for the first unwind step.
+.endm
+
+.globl SYM(cl_native_adapters_begin)
+HIDDEN(SYM(cl_native_adapters_begin))
+SYM(cl_native_adapters_begin):
+#define CL_INTRINSIC_ADAPTER(n) intrinsic_adapter SYM(cl_interpreter_to_intrinsic##n), SYM(cl_resume_interpreter_from_intrinsic##n), n
+#include "runtime/intrinsic_adapter.def"
+#undef CL_INTRINSIC_ADAPTER
+
+Lintrinsic_exception:
+    // Keep the adapter record intact. Fixed calls can leave the callable
+    // in x23, so the exception path reloads dispatch from the thread (x25).
     mov x21, x29
     b SYM(cl_propagate_adapter_exception)
 .globl SYM(cl_native_adapters_end)
