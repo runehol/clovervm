@@ -3416,7 +3416,7 @@ def check_errors():
     }
 
     static void check_compiled_loop(PythonJitExecutionFixture &fixture,
-                                    int iterations,
+                                    const wchar_t *entry, int iterations,
                                     Borrowed<TValue<Float>> value)
     {
         ThreadState *thread = fixture.thread();
@@ -3454,8 +3454,8 @@ def check_errors():
             },
             &state);
         vm.start_forcing_safepoints(SafepointAction::ExplicitFullCollection);
-        Value result = fixture.call(L"loop", Value::from_smi(iterations),
-                                    value.raw_value());
+        Value result =
+            fixture.call(entry, Value::from_smi(iterations), value.raw_value());
         vm.stop_forcing_safepoints();
         vm.clear_safepoint_request();
         vm.set_safepoint_trace_observer_for_testing(nullptr, nullptr);
@@ -3478,27 +3478,41 @@ loop(2, None)
         ASSERT_TRUE(fixture.jit_compile(L"loop"));
         StackRoot<TValue<Float>> value(
             fixture.thread(), fixture.thread()->make_object_value<Float>(42.0));
-        check_compiled_loop(fixture, 0, value.borrow());
-        check_compiled_loop(fixture, 1, value.borrow());
-        check_compiled_loop(fixture, 2, value.borrow());
+        check_compiled_loop(fixture, L"loop", 0, value.borrow());
+        check_compiled_loop(fixture, L"loop", 1, value.borrow());
+        check_compiled_loop(fixture, L"loop", 2, value.borrow());
     }
 
-    TEST(AArch64Execution, CompiledLoopRecoversRelocatedAliasesAtSideExit)
+    TEST(AArch64Execution, WideCompiledLoopRecoversRelocatedAliasesAtSideExit)
     {
         PythonJitExecutionFixture fixture;
         fixture.execute_module(LR"(
 def consume(value):
     return value
 
-def loop(n, value):
+def loop(n, a, b, c, d, e, f, g, value):
     alias = value
     while n:
         n -= 1
     return consume(alias)
 
-loop(2, None)
+def invoke(n, value):
+    return loop(n, 1, 2, 3, 4, 5, 6, 7, value)
+
+invoke(2, None)
 )");
         ASSERT_TRUE(fixture.jit_compile(L"loop"));
+        // The last argument is the only incoming stack value. Its padding
+        // neighbour must never be part of the roots.
+        const auto maps = fixture.code_object(L"loop")
+                              ->get_jit_code()
+                              ->reference_maps()
+                              .entries();
+        ASSERT_EQ(1u, maps.size());
+        const ReferenceMapView map = decode_reference_map(maps.front().map);
+        ASSERT_EQ(FrameAboveFpSlots, map.highest_slot);
+        ASSERT_FALSE(map.stack_bitmap.empty());
+        EXPECT_NE(0u, map.stack_bitmap.front() & 1u);
         StackRoot<TValue<Float>> value(
             fixture.thread(), fixture.thread()->make_object_value<Float>(42.0));
         struct Recovery
@@ -3519,11 +3533,11 @@ loop(2, None)
                     return;
                 ++state.exits;
                 EXPECT_EQ(Value::from_smi(0), fp[parameter_register(0)]);
-                EXPECT_EQ(state.value.raw_value(), fp[parameter_register(1)]);
+                EXPECT_EQ(state.value.raw_value(), fp[parameter_register(8)]);
                 EXPECT_EQ(state.value.raw_value(), fp[local_register(0)]);
             },
             &state);
-        check_compiled_loop(fixture, 2, value.borrow());
+        check_compiled_loop(fixture, L"invoke", 2, value.borrow());
         vm.set_safepoint_callback_for_testing(nullptr, nullptr);
         EXPECT_EQ(1, state.exits);
     }
