@@ -4717,8 +4717,10 @@ target = make(42)
         Block *loop = builder.emplace_block();
         Block *exit = builder.emplace_block();
         builder.set_loop_depth(loop, 1);
+        TaggedValueRef callable(
+            builder.emplace_parameter<ParameterInstruction>(entry));
         auto call = builder.emplace_instruction<DirectManagedCallInstruction>(
-            entry, std::span<const TaggedValueRef>{}, target.get(),
+            entry, callable, std::span<const TaggedValueRef>{}, target.get(),
             BytecodePCOffset{7});
         builder.emplace_instruction<UnconditionalBranchInstruction>(
             entry, builder.make_block_edge(entry, loop,
@@ -4904,12 +4906,12 @@ def consume(value): return value
                              filler, filler, filler, value};
         auto first =
             builder.emplace_instruction<IndirectManagedCallInstruction>(
-                entry, fn, arguments, BytecodePCOffset{7});
+                entry, fn, fn, arguments, BytecodePCOffset{7});
         // Both calls return to the same frame. The second one exits to
         // the interpreter before consuming the ninth parameter.
         arguments.back() = TaggedValueRef(first);
         auto second = builder.emplace_instruction<DirectManagedCallInstruction>(
-            entry, arguments,
+            entry, fn, arguments,
             fixture.code_object(L"through_exit")->get_jit_code(),
             BytecodePCOffset{13});
         builder.emplace_instruction<BareReturnInstruction>(
@@ -4963,7 +4965,7 @@ def run():
                 builder.emplace_parameter<ParameterInstruction>(entry));
             auto call =
                 builder.emplace_instruction<IndirectManagedCallInstruction>(
-                    entry, fn, std::span<const TaggedValueRef>{},
+                    entry, fn, fn, std::span<const TaggedValueRef>{},
                     BytecodePCOffset{7});
             builder.emplace_instruction<BareReturnInstruction>(
                 entry, TaggedValueRef(call));
@@ -4979,7 +4981,7 @@ def run():
                 builder.emplace_parameter<ParameterInstruction>(entry));
             auto call =
                 builder.emplace_instruction<DirectManagedCallInstruction>(
-                    entry, std::array{fn},
+                    entry, fn, std::array{fn},
                     fixture.code_object(L"inner")->get_jit_code(),
                     BytecodePCOffset{7});
             builder.emplace_instruction<BareReturnInstruction>(
@@ -5024,7 +5026,7 @@ b = make(42)
         TaggedValueRef function(
             builder.emplace_parameter<ParameterInstruction>(entry));
         auto call = builder.emplace_instruction<IndirectManagedCallInstruction>(
-            entry, function, std::span<const TaggedValueRef>{},
+            entry, function, function, std::span<const TaggedValueRef>{},
             BytecodePCOffset{7});
         builder.emplace_instruction<BareReturnInstruction>(
             entry, TaggedValueRef(call));
@@ -5085,7 +5087,7 @@ def collect(): pass
                     builder.emplace_parameter<ParameterInstruction>(entry));
                 auto call =
                     builder.emplace_instruction<DirectManagedCallInstruction>(
-                        entry, std::array{n, value}, callee.get(),
+                        entry, n, std::array{n, value}, callee.get(),
                         BytecodePCOffset{7});
                 builder.emplace_instruction<BareReturnInstruction>(
                     entry, TaggedValueRef(call));
@@ -5154,9 +5156,9 @@ loop(2)
         // First reach the compiled loop via an interpreted callback, then
         // call it directly. Neither callee receives the caller's live value.
         builder.emplace_instruction<IndirectManagedCallInstruction>(
-            entry, fn, std::array{one}, BytecodePCOffset{7});
+            entry, fn, fn, std::array{one}, BytecodePCOffset{7});
         builder.emplace_instruction<DirectManagedCallInstruction>(
-            entry, std::array{one}, loop, BytecodePCOffset{13});
+            entry, fn, std::array{one}, loop, BytecodePCOffset{13});
         builder.emplace_instruction<BareReturnInstruction>(entry, held);
         ASSERT_NO_FATAL_FAILURE(publish_managed_caller(
             fixture, L"caller", session, *builder.finalize()));
@@ -5261,7 +5263,7 @@ def collect(): pass
             TaggedValueRef held(
                 builder.emplace_parameter<ParameterInstruction>(entry));
             builder.emplace_instruction<IndirectManagedCallInstruction>(
-                entry, fn, std::span<const TaggedValueRef>{},
+                entry, fn, fn, std::span<const TaggedValueRef>{},
                 BytecodePCOffset{7});
             builder.emplace_instruction<BareReturnInstruction>(entry, held);
             ASSERT_NO_FATAL_FAILURE(publish_managed_caller(
@@ -5383,11 +5385,13 @@ def collect(): pass
                                 entry));
                         return builder.emplace_instruction<
                             IndirectManagedCallInstruction>(
-                            entry, function, args, BytecodePCOffset{7});
+                            entry, function, function, args,
+                            BytecodePCOffset{7});
                     }
                     return builder
                         .emplace_instruction<DirectManagedCallInstruction>(
-                            entry, args, target.get(), BytecodePCOffset{7});
+                            entry, input, args, target.get(),
+                            BytecodePCOffset{7});
                 }();
                 builder.emplace_instruction<BareReturnInstruction>(
                     entry, TaggedValueRef(call));
@@ -5472,11 +5476,11 @@ def collect(): pass
             builder.emplace_parameter<ParameterInstruction>(entry));
         auto first =
             builder.emplace_instruction<IndirectManagedCallInstruction>(
-                entry, function, std::span<const TaggedValueRef>{},
+                entry, function, function, std::span<const TaggedValueRef>{},
                 BytecodePCOffset{7});
         auto second =
             builder.emplace_instruction<IndirectManagedCallInstruction>(
-                entry, function, std::array{TaggedValueRef(first)},
+                entry, function, function, std::array{TaggedValueRef(first)},
                 BytecodePCOffset{13});
         builder.emplace_instruction<BareReturnInstruction>(
             entry, TaggedValueRef(second));
@@ -5520,10 +5524,12 @@ def collect(): pass
         auto b = builder.emplace_parameter<ParameterInstruction>(entry);
         std::span<const TaggedValueRef> args;
         builder.emplace_instruction<IndirectManagedCallInstruction>(
-            entry, TaggedValueRef(a), args, BytecodePCOffset{7});
+            entry, TaggedValueRef(a), TaggedValueRef(a), args,
+            BytecodePCOffset{7});
         auto result =
             builder.emplace_instruction<IndirectManagedCallInstruction>(
-                entry, TaggedValueRef(b), args, BytecodePCOffset{13});
+                entry, TaggedValueRef(b), TaggedValueRef(b), args,
+                BytecodePCOffset{13});
         builder.emplace_instruction<BareReturnInstruction>(
             entry, TaggedValueRef(result));
         auto *graph = builder.finalize();
@@ -5572,8 +5578,8 @@ def collect(): pass
         auto value = builder.emplace_parameter<ParameterInstruction>(entry);
         builder.emplace_instruction<PollInstruction>(entry);
         builder.emplace_instruction<DirectManagedCallInstruction>(
-            entry, std::span<const TaggedValueRef>{}, target.get(),
-            BytecodePCOffset{7});
+            entry, TaggedValueRef(value), std::span<const TaggedValueRef>{},
+            target.get(), BytecodePCOffset{7});
         builder.emplace_instruction<BareReturnInstruction>(
             entry, TaggedValueRef(value));
         auto *graph = builder.finalize();
@@ -5619,7 +5625,7 @@ def collect(): pass
             builder.emplace_parameter<ParameterInstruction>(entry));
         std::array args{value};
         builder.emplace_instruction<DirectManagedCallInstruction>(
-            entry, args, target.get(), BytecodePCOffset{7});
+            entry, value, args, target.get(), BytecodePCOffset{7});
         builder.emplace_instruction<BareReturnInstruction>(entry, value);
         auto *graph = builder.finalize();
         ASSERT_TRUE(optimize_core_ir(session, *graph));
@@ -5661,8 +5667,8 @@ def collect(): pass
         Block *entry = builder.emplace_block();
         auto value = builder.emplace_parameter<ParameterInstruction>(entry);
         auto call = builder.emplace_instruction<DirectManagedCallInstruction>(
-            entry, std::span<const TaggedValueRef>{}, target.get(),
-            BytecodePCOffset{7});
+            entry, TaggedValueRef(value), std::span<const TaggedValueRef>{},
+            target.get(), BytecodePCOffset{7});
         std::array captured{ProgramValueRef(value)};
         auto snapshot = builder.emplace_instruction<SnapshotInstruction>(
             entry, captured, BytecodePCOffset{13});
@@ -5708,15 +5714,16 @@ def collect(): pass
         TaggedValueRef input(
             builder.emplace_parameter<ParameterInstruction>(entry));
         auto first = builder.emplace_instruction<DirectManagedCallInstruction>(
-            entry, std::vector<TaggedValueRef>(9, input), target.get(),
+            entry, input, std::vector<TaggedValueRef>(9, input), target.get(),
             BytecodePCOffset{7});
         TaggedValueRef result(first);
         auto second =
             builder.emplace_instruction<IndirectManagedCallInstruction>(
-                entry, result, std::vector<TaggedValueRef>(11, result),
+                entry, result, result, std::vector<TaggedValueRef>(11, result),
                 BytecodePCOffset{13});
         auto last = builder.emplace_instruction<DirectManagedCallInstruction>(
-            entry, std::vector<TaggedValueRef>(10, TaggedValueRef(second)),
+            entry, result,
+            std::vector<TaggedValueRef>(10, TaggedValueRef(second)),
             target.get(), BytecodePCOffset{19});
         builder.emplace_instruction<BareReturnInstruction>(
             entry, TaggedValueRef(last));
@@ -5831,7 +5838,7 @@ def collect(): pass
         args.push_back(args.front());
         builder.emplace_instruction<PollInstruction>(entry);
         auto plain = builder.emplace_instruction<DirectManagedCallInstruction>(
-            entry, args, plain_target.get(), BytecodePCOffset{7});
+            entry, function, args, plain_target.get(), BytecodePCOffset{7});
         builder.emplace_instruction<PollInstruction>(entry);
         auto native = builder.emplace_instruction<NativeCallInstruction>(
             entry, std::array{TaggedValueRef(plain)},
@@ -5842,7 +5849,8 @@ def collect(): pass
             erase_trusted_handler_target(test_trusted_binary_handler));
         auto indirect =
             builder.emplace_instruction<IndirectManagedCallInstruction>(
-                entry, function, std::array{TaggedValueRef(helper), incoming},
+                entry, function, function,
+                std::array{TaggedValueRef(helper), incoming},
                 BytecodePCOffset{23});
         builder.emplace_instruction<BareReturnInstruction>(
             entry, TaggedValueRef(indirect));
@@ -5966,13 +5974,13 @@ def collect(): pass
         TaggedValueRef input(
             builder.emplace_parameter<ParameterInstruction>(entry));
         builder.emplace_instruction<DirectManagedCallInstruction>(
-            entry, std::vector<TaggedValueRef>(11, input), target.get(),
+            entry, input, std::vector<TaggedValueRef>(11, input), target.get(),
             BytecodePCOffset{7});
         builder.emplace_instruction<PollInstruction>(entry);
         TaggedValueRef next(builder.emplace_instruction<ConstInstruction>(
             entry, Value::None()));
         auto call = builder.emplace_instruction<DirectManagedCallInstruction>(
-            entry, std::vector<TaggedValueRef>(9, next), target.get(),
+            entry, next, std::vector<TaggedValueRef>(9, next), target.get(),
             BytecodePCOffset{13});
         builder.emplace_instruction<BareReturnInstruction>(
             entry, TaggedValueRef(call));
@@ -6087,10 +6095,10 @@ def collect(): pass
         TaggedValueRef incoming(
             builder.emplace_parameter<ParameterInstruction>(entry));
         builder.emplace_instruction<DirectManagedCallInstruction>(
-            entry, std::vector<TaggedValueRef>(9, reg), target.get(),
+            entry, reg, std::vector<TaggedValueRef>(9, reg), target.get(),
             BytecodePCOffset{7});
         auto call = builder.emplace_instruction<DirectManagedCallInstruction>(
-            entry, std::array{reg, incoming}, target.get(),
+            entry, reg, std::array{reg, incoming}, target.get(),
             BytecodePCOffset{13});
         builder.emplace_instruction<BareReturnInstruction>(
             entry, TaggedValueRef(call));

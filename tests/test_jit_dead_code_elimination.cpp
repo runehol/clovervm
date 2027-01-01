@@ -197,11 +197,11 @@ namespace cl::jit
         ParameterInstruction parameter =
             builder.emplace_parameter<ParameterInstruction>(entry);
         auto call = builder.emplace_instruction<DirectManagedCallInstruction>(
-            entry, std::span<const TaggedValueRef>{}, target.get(),
-            BytecodePCOffset{7});
+            entry, TaggedValueRef(parameter), std::span<const TaggedValueRef>{},
+            target.get(), BytecodePCOffset{7});
         auto indirect_call =
             builder.emplace_instruction<IndirectManagedCallInstruction>(
-                entry, TaggedValueRef(parameter),
+                entry, TaggedValueRef(parameter), TaggedValueRef(parameter),
                 std::span<const TaggedValueRef>{}, BytecodePCOffset{11});
         builder.emplace_instruction<BareReturnInstruction>(
             entry, TaggedValueRef(parameter));

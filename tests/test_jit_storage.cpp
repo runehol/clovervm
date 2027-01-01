@@ -377,7 +377,7 @@ namespace cl::jit
             EXPECT_EQ(EffectProfile::CallPython |
                           EffectProfile::MayEnterSafepoint,
                       call.may_effects);
-            EXPECT_EQ(kind == InstructionKind::DirectManagedCall ? 0u : 1u,
+            EXPECT_EQ(kind == InstructionKind::DirectManagedCall ? 1u : 2u,
                       call.fixed_operand_count);
             EXPECT_EQ(kind == InstructionKind::DirectManagedCall ? 2u : 1u,
                       call.attribute_count);
@@ -1083,6 +1083,8 @@ namespace cl::jit
             test_support::make_compiled_target(test::compiler_thread());
         CompilationSession session{test::compiler_thread()};
         auto builder = GraphBuilder::core(session);
+        TaggedValueRef callable(
+            builder.make_instruction<ParameterInstruction>());
         TaggedValueRef function(
             builder.make_instruction<ParameterInstruction>());
         TaggedValueRef first(builder.make_instruction<ParameterInstruction>());
@@ -1093,14 +1095,14 @@ namespace cl::jit
             std::span<const ProgramValueRef>{}, BytecodePCOffset{23}));
         std::array<TaggedValueRef, 3> arguments = {first, none, second};
         auto call = builder.make_instruction<IndirectManagedCallInstruction>(
-            function, arguments, BytecodePCOffset{23});
+            callable, function, arguments, BytecodePCOffset{23});
         auto retained_arguments = call.arguments();
         auto call_without_arguments =
             builder.make_instruction<IndirectManagedCallInstruction>(
-                function, std::span<const TaggedValueRef>{},
+                function, function, std::span<const TaggedValueRef>{},
                 BytecodePCOffset{41});
         auto plain = builder.make_instruction<DirectManagedCallInstruction>(
-            arguments, target.get(), BytecodePCOffset{47});
+            function, arguments, target.get(), BytecodePCOffset{47});
         std::array<ProgramValueRef, 1> captured = {first};
         for(size_t index = 0; index < 1024; ++index)
         {
@@ -1109,20 +1111,20 @@ namespace cl::jit
                 BytecodePCOffset{51});
         }
 
-        EXPECT_EQ(4u, call.operand_count());
+        EXPECT_EQ(5u, call.operand_count());
         EXPECT_TRUE(call.operands_are_indirect());
         EXPECT_FALSE(call.has_reference_map());
         EXPECT_EQ(23u, call.slot(0));
-        EXPECT_EQ(function.instruction_id().value(), call.operand_word(0));
-        EXPECT_EQ(1u, call_without_arguments.operand_count());
+        EXPECT_EQ(callable.instruction_id(), call.callable().instruction_id());
+        EXPECT_EQ(2u, call_without_arguments.operand_count());
         EXPECT_TRUE(call_without_arguments.arguments().empty());
         EXPECT_EQ(function.instruction_id(),
                   call_without_arguments.function().instruction_id());
         EXPECT_EQ(41u, call_without_arguments.interpreter_return_pc_offset());
-        EXPECT_EQ(3u, plain.operand_count());
+        EXPECT_EQ(4u, plain.operand_count());
         EXPECT_EQ(target.get(), plain.compiled_target());
         EXPECT_FALSE(plain.has_reference_map());
-        EXPECT_EQ(first.instruction_id().value(), plain.operand_word(0));
+        EXPECT_EQ(first.instruction_id().value(), plain.operand_word(1));
         EXPECT_EQ(3u, call.arguments().size());
         EXPECT_EQ(first.instruction_id(), call.arguments()[0].instruction_id());
         EXPECT_EQ(none.instruction_id(), call.arguments()[1].instruction_id());
@@ -1156,8 +1158,9 @@ namespace cl::jit
             });
 
         EXPECT_EQ((std::vector<InstructionId>{
-                      function.instruction_id(), first.instruction_id(),
-                      none.instruction_id(), second.instruction_id()}),
+                      callable.instruction_id(), function.instruction_id(),
+                      first.instruction_id(), none.instruction_id(),
+                      second.instruction_id()}),
                   references);
     }
 

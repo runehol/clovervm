@@ -402,6 +402,8 @@ namespace cl::jit
                                 context.emplace_reference_map()));
                 }
 
+                // Drop the Core callable dependency here. Lowered value and
+                // validity guards carry ControlFlow even without result uses.
                 if(instruction.kind() == InstructionKind::DirectManagedCall)
                 {
                     auto call = instruction.as<DirectManagedCallInstruction>();

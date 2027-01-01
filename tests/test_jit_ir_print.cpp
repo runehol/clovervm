@@ -413,11 +413,13 @@ namespace cl::jit
 
         std::array<TaggedValueRef, 1> arguments = {argument};
         builder.emplace_instruction<DirectManagedCallInstruction>(
-            entry, arguments, plain_target.get(), BytecodePCOffset{9});
+            entry, function, arguments, plain_target.get(),
+            BytecodePCOffset{9});
         builder.emplace_instruction<IndirectManagedCallInstruction>(
-            entry, function, arguments, BytecodePCOffset{11});
+            entry, function, function, arguments, BytecodePCOffset{11});
         builder.emplace_instruction<DirectManagedCallInstruction>(
-            entry, arguments, other_target.get(), BytecodePCOffset{13});
+            entry, function, arguments, other_target.get(),
+            BytecodePCOffset{13});
         F64Ref sum(
             builder.emplace_instruction<AddF64Instruction>(entry, f64, f64));
         TaggedValueRef boxed(
@@ -425,19 +427,20 @@ namespace cl::jit
         builder.emplace_instruction<BareReturnInstruction>(entry, boxed);
         ControlFlowGraph *graph = builder.finalize();
 
-        EXPECT_EQ("graph {\n"
-                  "bb0(%0, %1, %2: f64, %3: ptr):\n"
-                  "  %4 = direct_managed_call [%1] {compiled_target = jit0, "
-                  "interpreter_return_pc_offset = 9}\n"
-                  "  %5 = indirect_managed_call %0, [%1] {"
-                  "interpreter_return_pc_offset = 11}\n"
-                  "  %6 = direct_managed_call [%1] {compiled_target = jit1, "
-                  "interpreter_return_pc_offset = 13}\n"
-                  "  %7 = add_f64 %2, %2\n"
-                  "  %8 = box_f64 %7\n"
-                  "  bare_return %8\n"
-                  "}\n",
-                  format_ir(*graph));
+        EXPECT_EQ(
+            "graph {\n"
+            "bb0(%0, %1, %2: f64, %3: ptr):\n"
+            "  %4 = direct_managed_call %0, [%1] {compiled_target = jit0, "
+            "interpreter_return_pc_offset = 9}\n"
+            "  %5 = indirect_managed_call %0, %0, [%1] {"
+            "interpreter_return_pc_offset = 11}\n"
+            "  %6 = direct_managed_call %0, [%1] {compiled_target = jit1, "
+            "interpreter_return_pc_offset = 13}\n"
+            "  %7 = add_f64 %2, %2\n"
+            "  %8 = box_f64 %7\n"
+            "  bare_return %8\n"
+            "}\n",
+            format_ir(*graph));
     }
 
     TEST(JitIRPrint, PrintsTheBytecodeStateOrderOnTheGraph)

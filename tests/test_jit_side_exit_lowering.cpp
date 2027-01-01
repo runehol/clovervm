@@ -100,11 +100,12 @@ namespace cl::jit
         auto function = builder.emplace_parameter<ParameterInstruction>(entry);
         auto value = builder.emplace_parameter<ParameterInstruction>(entry);
         auto plain = builder.emplace_instruction<DirectManagedCallInstruction>(
-            entry, std::span<const TaggedValueRef>{}, target.get(),
-            BytecodePCOffset{17});
+            entry, TaggedValueRef(function), std::span<const TaggedValueRef>{},
+            target.get(), BytecodePCOffset{17});
         std::array args{TaggedValueRef(value), TaggedValueRef(plain)};
         auto call = builder.emplace_instruction<IndirectManagedCallInstruction>(
-            entry, TaggedValueRef(function), args, BytecodePCOffset{37});
+            entry, TaggedValueRef(function), TaggedValueRef(function), args,
+            BytecodePCOffset{37});
         builder.emplace_instruction<BareReturnInstruction>(
             entry, TaggedValueRef(call));
         auto *graph = builder.finalize();

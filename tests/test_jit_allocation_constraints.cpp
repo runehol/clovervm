@@ -282,12 +282,12 @@ namespace cl::jit
         TaggedValueRef second(builder.make_instruction<ParameterInstruction>());
         std::array arguments = {first, second};
         auto call = builder.make_instruction<IndirectManagedCallInstruction>(
-            function, arguments, BytecodePCOffset{19});
+            function, function, arguments, BytecodePCOffset{19});
 
         InstructionAllocationConstraints constraints(
             call,
-            {{0, AccessTiming::Early, fixed(x0)},
-             {2, AccessTiming::Early, fixed(x1)}},
+            {{1, AccessTiming::Early, fixed(x0)},
+             {3, AccessTiming::Early, fixed(x1)}},
             ResultConstraint{AccessTiming::Late, fixed(x0)});
 
         EXPECT_EQ(2u, constraints.input_overrides().size());

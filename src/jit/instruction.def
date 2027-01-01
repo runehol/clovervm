@@ -322,7 +322,7 @@ CL_JIT_INSTRUCTION(ValueGuard, CL_JIT_IR_LEVELS(Core),
 CL_JIT_INSTRUCTION(ValueGuardWithSideExit,
                    CL_JIT_IR_LEVELS(MachineSSAMachine),
                    CL_JIT_RESULT(ProgramValue, TaggedValue, ForwardingDef),
-                   CL_JIT_EFFECT_BOUNDS(None, SideExit),
+                   CL_JIT_EFFECT_BOUNDS_MAY_TWO(None, SideExit, ControlFlow),
                    CL_JIT_ValueGuardWithSideExit_OPERANDS,
                    CL_JIT_ValueGuardWithSideExit_ATTRIBUTES)
 #undef CL_JIT_ValueGuardWithSideExit_ATTRIBUTES
@@ -351,7 +351,7 @@ CL_JIT_INSTRUCTION(ValidityCellGuard, CL_JIT_IR_LEVELS(Core),
 CL_JIT_INSTRUCTION(ValidityCellGuardWithSideExit,
                    CL_JIT_IR_LEVELS(MachineSSAMachine),
                    CL_JIT_RESULT(ProgramValue, TaggedValue, ForwardingDef),
-                   CL_JIT_EFFECT_BOUNDS(None, SideExit),
+                   CL_JIT_EFFECT_BOUNDS_MAY_TWO(None, SideExit, ControlFlow),
                    CL_JIT_ValidityCellGuardWithSideExit_OPERANDS,
                    CL_JIT_ValidityCellGuardWithSideExit_ATTRIBUTES)
 #undef CL_JIT_ValidityCellGuardWithSideExit_ATTRIBUTES
@@ -464,11 +464,19 @@ CL_JIT_INSTRUCTION(NoSafepointCall, CL_JIT_IR_LEVELS(CoreMachineSSAMachine),
 #undef CL_JIT_NativeCall_ATTRIBUTES
 #undef CL_JIT_NativeCall_OPERANDS
 
-#define CL_JIT_DirectManagedCall_OPERANDS(fixed, variadic, program_values)     \
+// Core keeps the guarded callable live even for a direct target or a
+// constructor thunk. Only the dispatch function and arguments reach the ABI.
+#define CL_JIT_DirectManagedCallWithRefMap_OPERANDS(fixed, variadic, values)   \
     variadic(arguments, ProgramValue, TaggedValue)
-#define CL_JIT_IndirectManagedCall_OPERANDS(fixed, variadic, program_values)   \
+#define CL_JIT_IndirectManagedCallWithRefMap_OPERANDS(fixed, variadic, values) \
     fixed(function, ProgramValue, TaggedValue)                                 \
-        CL_JIT_DirectManagedCall_OPERANDS(fixed, variadic, program_values)
+        CL_JIT_DirectManagedCallWithRefMap_OPERANDS(fixed, variadic, values)
+#define CL_JIT_DirectManagedCall_OPERANDS(fixed, variadic, values)             \
+    fixed(callable, ProgramValue, TaggedValue)                                 \
+        CL_JIT_DirectManagedCallWithRefMap_OPERANDS(fixed, variadic, values)
+#define CL_JIT_IndirectManagedCall_OPERANDS(fixed, variadic, values)           \
+    fixed(callable, ProgramValue, TaggedValue)                                 \
+        CL_JIT_IndirectManagedCallWithRefMap_OPERANDS(fixed, variadic, values)
 #define CL_JIT_DirectManagedCall_ATTRIBUTES(attribute)                         \
     attribute(compiled_target, JitCodeObject)                                  \
         attribute(interpreter_return_pc_offset, BytecodePCOffset)
@@ -494,7 +502,7 @@ CL_JIT_INSTRUCTION(DirectManagedCallWithRefMap,
                    CL_JIT_RESULT(ProgramValue, TaggedValue, Def),
                    CL_JIT_EFFECT_BOUNDS_MAY_TWO(CallPython, CallPython,
                                                 MayEnterSafepoint),
-                   CL_JIT_DirectManagedCall_OPERANDS,
+                   CL_JIT_DirectManagedCallWithRefMap_OPERANDS,
                    CL_JIT_DirectManagedCallWithRefMap_ATTRIBUTES)
 #define CL_JIT_IndirectManagedCallWithRefMap_ATTRIBUTES(attribute)             \
     CL_JIT_IndirectManagedCall_ATTRIBUTES(attribute)                           \
@@ -504,14 +512,16 @@ CL_JIT_INSTRUCTION(IndirectManagedCallWithRefMap,
                    CL_JIT_RESULT(ProgramValue, TaggedValue, Def),
                    CL_JIT_EFFECT_BOUNDS_MAY_TWO(CallPython, CallPython,
                                                 MayEnterSafepoint),
-                   CL_JIT_IndirectManagedCall_OPERANDS,
+                   CL_JIT_IndirectManagedCallWithRefMap_OPERANDS,
                    CL_JIT_IndirectManagedCallWithRefMap_ATTRIBUTES)
 #undef CL_JIT_IndirectManagedCallWithRefMap_ATTRIBUTES
 #undef CL_JIT_DirectManagedCallWithRefMap_ATTRIBUTES
 #undef CL_JIT_IndirectManagedCall_ATTRIBUTES
 #undef CL_JIT_DirectManagedCall_ATTRIBUTES
 #undef CL_JIT_IndirectManagedCall_OPERANDS
+#undef CL_JIT_IndirectManagedCallWithRefMap_OPERANDS
 #undef CL_JIT_DirectManagedCall_OPERANDS
+#undef CL_JIT_DirectManagedCallWithRefMap_OPERANDS
 
 #define CL_JIT_CheckNotImplemented_OPERANDS(fixed, variadic, snapshot_values) \
     fixed(call_result, ProgramValue, TaggedValue)                              \
