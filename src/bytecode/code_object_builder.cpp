@@ -1399,11 +1399,7 @@ namespace cl
         }
         assert((n_slots & 1) == 0);
         assert(Bytecode(code_obj->code[0]) == Bytecode::Enter);
-        uint32_t parameter_slots = code_obj->get_padded_n_parameters();
-        code_obj->function_signature.argument_bytes =
-            parameter_slots * sizeof(Value);
-        code_obj->interpreter_above_fp_slots =
-            parameter_slots + FrameAboveFpSlots;
+        code_obj->finalize_argument_layout();
         code_obj->interpreter_below_fp_slots = n_slots + FrameBelowFpSlots;
         write_operand(code_obj->code.data(),
                       bytecode_info(Bytecode::Enter).format_info().operand(0),

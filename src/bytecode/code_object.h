@@ -635,6 +635,13 @@ namespace cl
             return round_up_to_abi_alignment(function_signature.n_parameters);
         }
 
+        void finalize_argument_layout()
+        {
+            const uint32_t parameter_slots = get_padded_n_parameters();
+            function_signature.argument_bytes = parameter_slots * sizeof(Value);
+            interpreter_above_fp_slots = parameter_slots + FrameAboveFpSlots;
+        }
+
         uint32_t get_padded_n_ordinary_below_frame_slots() const
         {
             return round_up_to_abi_alignment(n_locals + n_temporaries);
