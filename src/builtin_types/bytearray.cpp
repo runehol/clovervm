@@ -1371,18 +1371,26 @@ namespace cl
         vm->register_trusted_handler(trusted_getitem<ItemKeyKind::Slice>,
                                      TrustedHandlerEffects::MayRaise |
                                          TrustedHandlerEffects::Allocate);
-        vm->register_trusted_handler(trusted_setitem<ItemKeyKind::Smi>,
-                                     TrustedHandlerEffects::MayRaise);
+        vm->register_trusted_handler(
+            trusted_setitem<ItemKeyKind::Smi>,
+            TrustedHandlerEffects::MayRaise |
+                TrustedHandlerEffects::MutateExistingObjects);
         // The RHS is not guarded by the IC. Every replay may enter Python.
         vm->register_trusted_handler(
             trusted_setitem<ItemKeyKind::Slice>,
-            TrustedHandlerEffects::MayRaise | TrustedHandlerEffects::Allocate |
+            TrustedHandlerEffects::MayRaise |
+                TrustedHandlerEffects::MutateExistingObjects |
+                TrustedHandlerEffects::Allocate |
                 TrustedHandlerEffects::MayEnterSafepoint |
                 TrustedHandlerEffects::CallPython);
-        vm->register_trusted_handler(trusted_delitem<ItemKeyKind::Smi>,
-                                     TrustedHandlerEffects::MayRaise);
-        vm->register_trusted_handler(trusted_delitem<ItemKeyKind::Slice>,
-                                     TrustedHandlerEffects::MayRaise);
+        vm->register_trusted_handler(
+            trusted_delitem<ItemKeyKind::Smi>,
+            TrustedHandlerEffects::MayRaise |
+                TrustedHandlerEffects::MutateExistingObjects);
+        vm->register_trusted_handler(
+            trusted_delitem<ItemKeyKind::Slice>,
+            TrustedHandlerEffects::MayRaise |
+                TrustedHandlerEffects::MutateExistingObjects);
         StackRoot<TValue<Tuple>> strip_defaults(
             thread, thread->make_object_value<Tuple>(1));
         strip_defaults.extract()->initialize_item_unchecked(thread, 0,

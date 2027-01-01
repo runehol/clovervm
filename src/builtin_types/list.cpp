@@ -625,10 +625,14 @@ namespace cl
     {
         vm->register_trusted_handler(
             trusted_list_setitem_nonstrided_slice_handler,
-            TrustedHandlerEffects::MayRaise | TrustedHandlerEffects::Allocate);
-        vm->register_trusted_handler(trusted_list_setitem_general_slice_handler,
-                                     TrustedHandlerEffects::MayRaise |
-                                         TrustedHandlerEffects::Allocate);
+            TrustedHandlerEffects::MayRaise |
+                TrustedHandlerEffects::MutateExistingObjects |
+                TrustedHandlerEffects::Allocate);
+        vm->register_trusted_handler(
+            trusted_list_setitem_general_slice_handler,
+            TrustedHandlerEffects::MayRaise |
+                TrustedHandlerEffects::MutateExistingObjects |
+                TrustedHandlerEffects::Allocate);
         ThreadState *thread = vm->get_default_thread();
         StackRoot<TValue<Tuple>> pop_defaults(
             thread, list_default_single(vm, Value::from_smi(-1)));

@@ -4692,6 +4692,14 @@ TEST(Interpreter, subscript_store_caches_distinct_list_slice_handlers)
     EXPECT_NE(nullptr, caches[1].trusted_handler.ternary);
     EXPECT_NE(caches[0].trusted_handler.ternary,
               caches[1].trusted_handler.ternary);
+    for(const auto &cache: caches)
+    {
+        auto metadata = context.vm().trusted_handler_metadata(
+            cache.trusted_handler.target(TrustedHandlerArity::Ternary));
+        ASSERT_TRUE(metadata.has_value());
+        EXPECT_TRUE(has_trusted_handler_effects(
+            metadata->effects, TrustedHandlerEffects::MutateExistingObjects));
+    }
 }
 
 TEST(Interpreter, subscript_store_replaces_cache_for_different_key_shape)
