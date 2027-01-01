@@ -1,5 +1,7 @@
 #include "jit/core_bytecode_translator.h"
 
+#include "builtin_types/module_object.h"
+#include "import_system/module_global_cache.h"
 #include "object_model/function.h"
 #include "object_model/validity_cell.h"
 #include "runtime/call_adaptation.h"
@@ -210,6 +212,50 @@ namespace cl::jit
                 assert(instruction.pc_offset() == 0);
                 return;
 
+            case Bytecode::LdaGlobal:
+            case Bytecode::LdaGlobalTo:
+                {
+                    const ModuleGlobalReadInlineCache *cache =
+                        instruction.module_global_read_cache();
+                    assert(cache != nullptr);
+                    if(!cache->matches())
+                    {
+                        emit_unsupported(block, instruction, state);
+                        return;
+                    }
+
+                    SnapshotRef snapshot =
+                        emit_snapshot(block, instruction.pc_offset(), state);
+                    ProgramValueRef owner = emit_constant(
+                        block, Value::from_oop(cache->slot.storage_owner));
+                    TaggedValueRef checked(
+                        builder_.emplace_instruction<
+                            RequiredValidityCellGuardInstruction>(
+                            block, tagged(owner), snapshot,
+                            cache->lookup_validity_cell));
+
+                    // The cell protects the slot location. Rebinding can
+                    // change its value while the cell remains valid.
+                    StorageLocation location = cache->slot.storage_location;
+                    const uint32_t index =
+                        static_cast<uint32_t>(location.physical_idx);
+                    if(location.kind == StorageKind::Inline)
+                    {
+                        outputs.emplace_back(
+                            builder_
+                                .emplace_instruction<LoadInlineSlotInstruction>(
+                                    block, checked, index));
+                    }
+                    else
+                    {
+                        auto storage = builder_.emplace_instruction<
+                            LoadOverflowStorageInstruction>(block, checked);
+                        outputs.emplace_back(builder_.emplace_instruction<
+                                             LoadOverflowSlotInstruction>(
+                            block, TaggedValueRef(storage), index));
+                    }
+                    break;
+                }
             case Bytecode::LdaConstant:
                 {
                     assert(instruction.operands().size() == 1);

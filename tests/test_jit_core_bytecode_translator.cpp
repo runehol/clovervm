@@ -1,6 +1,7 @@
 #include "jit/core_bytecode_translator.h"
 #include "memory/root.h"
 
+#include "builtin_types/module_object.h"
 #include "bytecode/code_object_builder.h"
 #include "jit/compilation_session.h"
 #include "jit/control_flow_graph.h"
@@ -21,6 +22,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <span>
+#include <string>
 #include <vector>
 
 namespace cl::jit
@@ -1869,7 +1871,7 @@ namespace cl::jit
         EXPECT_TRUE(resumes.front().is_block_terminator());
     }
 
-    struct PositionalCallTest : testing::Test
+    struct WarmCacheTranslationTest : testing::Test
     {
         test::VmTestContext context;
         ThreadState *thread = context.thread();
@@ -1901,7 +1903,117 @@ namespace cl::jit
         }
     };
 
-    TEST_F(PositionalCallTest, UsesExactCompiledTargetOnlyWithoutFreeVariables)
+    TEST_F(WarmCacheTranslationTest,
+           GlobalReadGuardsActualOwnerAndResumesAtLoad)
+    {
+        ASSERT_NO_FATAL_FAILURE(execute(LR"(
+x = 42
+def read(): return x
+def identity(arg): return arg
+def caller(): return identity(x)
+def builtin(): return len
+read()
+caller()
+builtin()
+)"));
+        for(const wchar_t *name: {L"read", L"caller", L"builtin"})
+        {
+            SCOPED_TRACE(name);
+            CodeObject *code = code_for(name);
+            const auto &caches = code->inline_caches.module_global_read_caches;
+            ControlFlowGraph *graph = translate(name);
+            Block *entry = graph->normal_entry_block();
+            auto guards = instructions_of_kind(
+                entry, InstructionKind::RequiredValidityCellGuard);
+            ASSERT_FALSE(guards.empty());
+            ASSERT_EQ(caches.size(), guards.size());
+            for(Instruction instruction: guards)
+            {
+                auto guard =
+                    instruction.as<RequiredValidityCellGuardInstruction>();
+                auto snapshot =
+                    session.storage()
+                        ->instruction(guard.snapshot().instruction_id())
+                        .as<SnapshotInstruction>();
+                BytecodeInstruction site =
+                    decode_instruction(*code, snapshot.resume_pc_offset());
+                EXPECT_EQ(caches.size() == 1 ? Bytecode::LdaGlobal
+                                             : Bytecode::LdaGlobalTo,
+                          site.semantic_opcode());
+                ASSERT_EQ(BytecodeOperandKind::ModuleGlobalReadCache,
+                          site.operands()[1].kind);
+                const auto &cache = caches.at(site.operands()[1].value);
+                EXPECT_EQ(cache.lookup_validity_cell, guard.validity());
+                auto owner = session.storage()
+                                 ->instruction(guard.value().instruction_id())
+                                 .as<ConstInstruction>();
+                EXPECT_EQ(Value::from_oop(cache.slot.storage_owner),
+                          owner.constant());
+            }
+            ASSERT_TRUE(optimize_core_ir(session, *graph));
+            ASSERT_TRUE(lower_to_machine_ssa(session, *graph));
+            EXPECT_EQ(guards.size(),
+                      instructions_of_kind(
+                          entry, InstructionKind::ValidityCellGuardWithSideExit)
+                          .size());
+        }
+    }
+
+    TEST_F(WarmCacheTranslationTest, GlobalOverflowUsesStorageRelativeIndex)
+    {
+        std::wstring source;
+        for(uint32_t i = 0; i < ModuleObject::module_inline_storage_slot_count;
+            ++i)
+            source += L"padding" + std::to_wstring(i) + L" = 0\n";
+        source += L"x = 42\ndef read(): return x\nread()\n";
+        ASSERT_NO_FATAL_FAILURE(execute(source.c_str()));
+        const auto &cache =
+            code_for(L"read")->inline_caches.module_global_read_caches[0];
+        ASSERT_EQ(StorageKind::Overflow, cache.slot.storage_location.kind);
+        Block *entry = translate(L"read")->normal_entry_block();
+        auto loads =
+            instructions_of_kind(entry, InstructionKind::LoadOverflowSlot);
+        ASSERT_EQ(1u, loads.size());
+        auto load = loads.front().as<LoadOverflowSlotInstruction>();
+        EXPECT_EQ(cache.slot.storage_location.physical_idx, load.slot_index());
+        auto storage = session.storage()
+                           ->instruction(load.base().instruction_id())
+                           .as<LoadOverflowStorageInstruction>();
+        EXPECT_EQ(InstructionKind::RequiredValidityCellGuard,
+                  session.storage()
+                      ->instruction(storage.base().instruction_id())
+                      .kind());
+    }
+
+    TEST_F(WarmCacheTranslationTest, ColdAndInvalidGlobalReadsResumeBeforeLoad)
+    {
+        ASSERT_NO_FATAL_FAILURE(execute(LR"(
+x = 42
+def cold(): return x
+def stale(): return x
+stale()
+del x
+)"));
+        for(const wchar_t *name: {L"cold", L"stale"})
+        {
+            Block *entry = translate(name)->normal_entry_block();
+            auto resumes = instructions_of_kind(
+                entry, InstructionKind::ResumeInInterpreter);
+            ASSERT_EQ(1u, resumes.size());
+            auto resume = resumes.front().as<ResumeInInterpreterInstruction>();
+            auto snapshot =
+                session.storage()
+                    ->instruction(resume.snapshot().instruction_id())
+                    .as<SnapshotInstruction>();
+            EXPECT_EQ(
+                Bytecode::LdaGlobal,
+                decode_instruction(*code_for(name), snapshot.resume_pc_offset())
+                    .semantic_opcode());
+        }
+    }
+
+    TEST_F(WarmCacheTranslationTest,
+           UsesExactCompiledTargetOnlyWithoutFreeVariables)
     {
         ASSERT_NO_FATAL_FAILURE(execute(LR"(
 def caller(f, a, b): return f(b, a)
@@ -1968,7 +2080,7 @@ closed(inner, 1, 2)
                           .size());
     }
 
-    TEST_F(PositionalCallTest,
+    TEST_F(WarmCacheTranslationTest,
            GuardsClassAndValidityBeforeCallingConstructorThunk)
     {
         ASSERT_NO_FATAL_FAILURE(execute(LR"(
@@ -2010,7 +2122,7 @@ caller(C)
                           .size());
     }
 
-    TEST_F(PositionalCallTest,
+    TEST_F(WarmCacheTranslationTest,
            DefersUnsupportedAndProtectedCallsBeforeExecution)
     {
         ASSERT_NO_FATAL_FAILURE(execute(LR"(
