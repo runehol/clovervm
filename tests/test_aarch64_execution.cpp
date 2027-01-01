@@ -5606,6 +5606,161 @@ def collect(): pass
                   vm.lookup_jit_code_object(source->jit_call_entry));
     }
 
+    TEST(AArch64Execution, RecursiveEntryPollRepairsLiveRoots)
+    {
+        PythonJitExecutionFixture fixture;
+        fixture.execute_module(LR"(
+def make(captured):
+    def recurse(p, q, r, a, b, c, d, e, f, g): return captured
+    return recurse
+recurse = make(42)
+def run(a, b, c, d, e, f, g):
+    return recurse(True, True, True, a, b, c, d, e, f, g)
+)");
+        ThreadState *thread = fixture.thread();
+        VirtualMachine &vm = *thread->get_machine();
+        CodeObject *code = fixture.code_object(L"recurse");
+        ASSERT_EQ(1u, code->n_freevars);
+        // Use the closure entry ABI directly. Translating CopyFreeVars would
+        // side-exit before reaching the recursive call.
+        CompilationSession session{*thread};
+        auto builder = GraphBuilder::core(session);
+        builder.set_bytecode_state_order(BytecodeStateOrder(*code));
+        Block *entry = builder.emplace_block();
+        Block *recur = builder.emplace_block();
+        Block *done = builder.emplace_block();
+        auto param = [&](Block *block) {
+            return builder.emplace_parameter<ParameterInstruction>(block);
+        };
+        auto condition = param(entry);
+        std::vector<ProgramValueRef> inputs;
+        for(uint32_t i = 1; i < code->function_signature.n_parameters; ++i)
+            inputs.emplace_back(param(entry));
+        builder.emplace_parameter<ParameterPointerInstruction>(entry);
+        builder.emplace_parameter<ParameterPointerInstruction>(entry);
+        inputs.emplace_back(param(entry));
+        builder.emplace_instruction<ConditionalBranchInstruction>(
+            entry, TaggedValueRef(condition),
+            builder.make_block_edge(entry, recur, inputs),
+            builder.make_block_edge(entry, done, std::array{inputs[2]}));
+        builder.emplace_instruction<BareReturnInstruction>(
+            done, TaggedValueRef(param(done)));
+        TaggedValueRef q(param(recur)), r(param(recur)), a(param(recur));
+        TaggedValueRef b(param(recur)), c(param(recur)), d(param(recur));
+        TaggedValueRef e(param(recur)), f(param(recur)), g(param(recur));
+        TaggedValueRef self(param(recur));
+        // Shift in False to stop after three calls. Rotate the objects
+        // across x3..x7 and the two incoming stack slots.
+        TaggedValueRef stop(builder.emplace_instruction<ConstInstruction>(
+            recur, Value::False()));
+        std::array next{q, r, stop, b, c, d, e, f, g, a};
+        builder.emplace_instruction<IndirectManagedCallInstruction>(
+            recur, self, self, next, BytecodePCOffset{7});
+        builder.emplace_instruction<BareReturnInstruction>(recur, a);
+        ASSERT_NO_FATAL_FAILURE(publish_managed_caller(
+            fixture, L"recurse", session, *builder.finalize()));
+        const auto maps = code->get_jit_code()->reference_maps().entries();
+        ASSERT_EQ(2u, maps.size());
+
+        using Arguments = std::array<StackRoot<TValue<Float>>, 7>;
+        Arguments objects{{{thread, thread->make_object_value<Float>(1.0)},
+                           {thread, thread->make_object_value<Float>(2.0)},
+                           {thread, thread->make_object_value<Float>(3.0)},
+                           {thread, thread->make_object_value<Float>(4.0)},
+                           {thread, thread->make_object_value<Float>(5.0)},
+                           {thread, thread->make_object_value<Float>(6.0)},
+                           {thread, thread->make_object_value<Float>(7.0)}}};
+        StackRoot<TValue<Function>> function(thread,
+                                             fixture.function(L"recurse"));
+        struct Observation
+        {
+            ThreadState *thread;
+            const Arguments &objects;
+            Borrowed<TValue<Function>> function;
+            std::span<const ReferenceMapEntry> maps;
+            size_t entries = 0;
+            std::array<int64_t, 7> previous{};
+            int64_t previous_function = 0;
+
+            void remember_addresses()
+            {
+                for(size_t i = 0; i < objects.size(); ++i)
+                    previous[i] = objects[i].raw_value().as.integer;
+                previous_function = function.raw_value().as.integer;
+            }
+        } state{thread, objects, function.borrow(), maps};
+        state.remember_addresses();
+        vm.set_safepoint_trace_observer_for_testing(
+            [](void *opaque, const gc::CloverHeapAdapter &) {
+                auto &seen = *static_cast<Observation *>(opaque);
+                const NativeStackWalk *walk = seen.thread->published_walk();
+                ASSERT_NE(nullptr, walk);
+                auto saved =
+                    seen.thread->transition_execution_context().saved_gprs();
+                size_t callers = 0;
+                bool at_entry = false;
+                walk->visit_frames([&](Value *fp, const char *pc, const Value *,
+                                       const Value *) {
+                    const auto address =
+                        cl::detail::MachineAddressAccess::from_pointer(pc);
+                    if(address == seen.maps[0].pc)
+                    {
+                        ASSERT_LT(seen.entries, 4u);
+                        EXPECT_FALSE(at_entry);
+                        at_entry = true;
+                        const Value fn = seen.function.raw_value();
+                        EXPECT_NE(seen.previous_function, fn.as.integer);
+                        EXPECT_EQ(fn, std::bit_cast<Value>(saved[20]));
+                        for(size_t i = 0; i < seen.objects.size(); ++i)
+                        {
+                            const size_t index =
+                                (seen.entries + i) % seen.objects.size();
+                            Value expected = seen.objects[index].raw_value();
+                            EXPECT_NE(seen.previous[index],
+                                      expected.as.integer);
+                            EXPECT_EQ(expected,
+                                      i < 5 ? std::bit_cast<Value>(saved[3 + i])
+                                            : fp[FrameAboveFpSlots + (i - 5)]);
+                        }
+                    }
+                    if(address != seen.maps[1].pc)
+                        return;
+                    ASSERT_TRUE(at_entry);
+                    ASSERT_LT(callers, seen.entries);
+                    // Each caller returns its own a, starting with the
+                    // innermost suspended activation.
+                    ++callers;
+                    Value held =
+                        seen.objects[seen.entries - callers].raw_value();
+                    bool repaired = false;
+                    visit_reference_map_root_slots(
+                        decode_reference_map(seen.maps[1].map), fp, saved,
+                        [&](HeapReferenceSlot slot) {
+                            repaired |= slot.load_pointer() == held.as.ptr;
+                        });
+                    EXPECT_TRUE(repaired);
+                });
+                if(at_entry)
+                {
+                    EXPECT_EQ(seen.entries, callers);
+                    ++seen.entries;
+                }
+                seen.remember_addresses();
+            },
+            &state);
+        vm.start_forcing_safepoints(SafepointAction::ExplicitFullCollection);
+        Value result =
+            fixture.call(L"run", objects[0].raw_value(), objects[1].raw_value(),
+                         objects[2].raw_value(), objects[3].raw_value(),
+                         objects[4].raw_value(), objects[5].raw_value(),
+                         objects[6].raw_value());
+        vm.stop_forcing_safepoints();
+        vm.clear_safepoint_request();
+        vm.set_safepoint_trace_observer_for_testing(nullptr, nullptr);
+        EXPECT_EQ(4u, state.entries);
+        EXPECT_EQ(objects[0].raw_value(), result);
+    }
+
     TEST(AArch64Execution, ManagedCallsRepairSuspendedCallerAcrossMixedFrames)
     {
         PythonJitExecutionFixture fixture;
