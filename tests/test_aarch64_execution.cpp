@@ -3419,6 +3419,87 @@ def check_errors():
         EXPECT_EQ(input, fixture.call(L"identity", input));
     }
 
+    static void check_compiled_loop(PythonJitExecutionFixture &fixture,
+                                    int iterations)
+    {
+        ThreadState *thread = fixture.thread();
+        VirtualMachine &vm = *thread->get_machine();
+        const JitCodeObject *jit = fixture.code_object(L"loop")->get_jit_code();
+        ASSERT_EQ(1u, jit->reference_maps().entries().size());
+        const MachineAddress continuation =
+            jit->reference_maps().entries().front().pc;
+        StackRoot<TValue<Float>> value(thread,
+                                       thread->make_object_value<Float>(42.0));
+        struct Observation
+        {
+            ThreadState *thread;
+            MachineAddress continuation;
+            Borrowed<TValue<Float>> value;
+            int64_t previous;
+            int polls = 0;
+        } state{thread, continuation, value.borrow(),
+                value.raw_value().as.integer};
+
+        // Entry and return can also collect. Count only this compiled poll.
+        vm.set_safepoint_trace_observer_for_testing(
+            [](void *opaque, const gc::CloverHeapAdapter &) {
+                auto &state = *static_cast<Observation *>(opaque);
+                const NativeStackWalk *walk = state.thread->published_walk();
+                ASSERT_NE(nullptr, walk);
+                const int64_t current = state.value.raw_value().as.integer;
+                walk->visit_frames(
+                    [&](Value *, const char *pc, const Value *, const Value *) {
+                        if(cl::detail::MachineAddressAccess::from_pointer(pc) ==
+                           state.continuation)
+                        {
+                            EXPECT_NE(state.previous, current);
+                            ++state.polls;
+                        }
+                    });
+                state.previous = current;
+            },
+            &state);
+        vm.start_forcing_safepoints(SafepointAction::ExplicitFullCollection);
+        Value result = fixture.call(L"loop", Value::from_smi(iterations),
+                                    value.raw_value());
+        vm.stop_forcing_safepoints();
+        vm.clear_safepoint_request();
+        vm.set_safepoint_trace_observer_for_testing(nullptr, nullptr);
+        EXPECT_EQ(iterations, state.polls);
+        EXPECT_EQ(value.raw_value(), result);
+        EXPECT_EQ(nullptr, thread->published_walk());
+    }
+
+    TEST(AArch64Execution, CompiledLoopRelocatesOnTakenAndFallthroughPolls)
+    {
+        PythonJitExecutionFixture fixture;
+        fixture.execute_module(LR"(
+def loop(n, value):
+    while n:
+        n -= 1
+    return value
+
+loop(2, None)
+)");
+        ASSERT_TRUE(fixture.jit_compile(L"loop"));
+        check_compiled_loop(fixture, 0);
+        check_compiled_loop(fixture, 1);
+        check_compiled_loop(fixture, 2);
+    }
+
+    TEST(AArch64Execution, TranslatedIdentityRemainsFramelessAndPollFree)
+    {
+        PythonJitExecutionFixture fixture;
+        fixture.execute_module(L"def identity(x): return x\n");
+        ASSERT_TRUE(fixture.jit_compile(L"identity"));
+        const JitCodeObject *jit =
+            fixture.code_object(L"identity")->get_jit_code();
+        EXPECT_TRUE(jit->reference_maps().entries().empty());
+        ASSERT_EQ(4u, jit->encoded_code_size());
+        const void *entry = reinterpret_cast<const void *>(jit->entry().bits());
+        EXPECT_EQ(0xd65f03c0u, instruction_at(entry, 0));  // ret
+    }
+
     TEST(AArch64Execution, CompilesDuplicateEdgeArgumentsInBisectLoop)
     {
         PythonJitExecutionFixture fixture;
