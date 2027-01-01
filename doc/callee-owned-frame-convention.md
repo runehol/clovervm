@@ -7,97 +7,40 @@
 | Implementation | Implemented |
 | Scope | Disjoint interpreter frames, callee-owned parameters, root publication, and bounded AArch64 interpreter-to-JIT entry |
 | Owning layers | Codegen keeps caller operands live. Call adaptation binds parameters. The interpreter owns managed frame entry and exit. The JIT owns compiled transport and recovery. |
-| Validated against | `f97258db` (2026-12-04) |
+| Validated against | Single-stack runtime at `1f3fba7b` and AArch64 recovery at `8475550f` (2027-01-01) |
 | Supersedes | The overlapping frame placement and parameter-slot reuse in the [previous managed calling convention](https://github.com/runehol/clovervm/blob/5a0470ef/doc/function-calling-convention.md#call-argument-windows) |
 
-This document explains callee ownership in the current [managed calling
-convention](function-calling-convention.md). The frame-aware GC walker and
-general compiled calls remain follow-up work.
+The callee owns frame allocation. The caller owns outgoing argument
+storage and restores its own SP on return. See the [calling convention](function-calling-convention.md)
+for the shared rules across tiers.
 
 ## Interpreter Frame Layout
 
-The managed stack grows toward lower addresses. A callee occupies a disjoint
-allocation immediately below the caller's fixed frame extent. Keep the existing
-frame-pointer offsets, descending parameter order, and 16-byte alignment.
+For a caller whose fixed frame ends at address `S`, let `P` be the
+callee's padded parameter count in slots. The caller reserves `P` slots
+below `S`. The interpreted callee adopts them and places its two-word
+machine record immediately below them. All addresses below use `Value *`
+arithmetic.
 
 ```text
-Higher addresses
-  Caller parameters, header, locals, and temporaries
-  Caller alignment padding if needed
-  Caller continuation metadata and saved value, where needed
-  ── caller low address = callee high address (exclusive) ──
-  Callee p0
-  Callee p1
-  …
-  Last callee parameter
-  Parameter padding if needed
-  fp[3]   caller bytecode continuation
-  fp[2]   tagged caller CodeObject
-  fp[1]   compiled return continuation
-  fp[0]   previous managed frame pointer
-  fp[-1]  callee local or temporary 0
-  …       remaining locals and temporaries
-  Alignment padding if needed
-  Callee continuation metadata, where needed  [callee_low + 1]
-  Callee saved value, where needed             [callee_low]
-Lower addresses ↓
+argument_base = S - P
+callee_fp     = argument_base - 2
+callee_low    = callee_fp - interpreter_below_fp_slots
 ```
 
-Let `P` be the callee's padded parameter count and `L` its padded extent below
-FP, including the two continuation slots when present. Distances are in
-eight-byte slots.
-
-```text
-callee_fp  = caller_low - (P + 4)
-callee_low = callee_fp - L
-allocation = [callee_low, caller_low)
-```
-
-The caller's argument-base operands identify source values. The caller's fixed
-extent and the callee's layout determine the new frame address. For example,
-in `f("a", B() + B())`, the first argument to `f` remains in a caller temporary
-while the operator method executes below the caller's frame.
+Parameter zero is at `callee_fp[2]`. Four interpreter-only slots precede
+the first local at `callee_fp[-5]`. The [complete layout](single-stack-interpreter.md#frame-layout-and-dispatch)
+includes the continuation pair and alignment padding.
 
 ## Call, Enter, and Return
 
-The no-safepoint interval applies to each transfer into an interpreted
-callee. A call, attribute load, or operator instruction can invoke multiple
-functions while completing one operation. For each invocation, the interval
-starts when that invocation's target has been selected and ends when its
-`Enter` finishes initialization. Each invoked function can reach safepoints
-after entry, even while the original instruction is still in progress.
-
-1. **Resolve the target.** Target resolution may execute Python while the
-   caller is still the active frame. Expanded-call bytecodes materialize the
-   positional tuple and exact-string keyword transport before binding.
-2. **Prepare the binding.** Once the target is resolved, a successful
-   interpreted call runs without a safepoint until `Enter` finishes clearing
-   the callee's slots. Validate the binding and build or reuse the tuple bound
-   to `*args` and the dict bound to `**kwargs` before writing the callee frame.
-   Preparation may allocate these objects and request a safepoint. `Enter`
-   services that request after clearing. Binding failures abandon entry and
-   propagate at the caller's callsite.
-3. **Commit and enter.** Use the fixed callee extent and bind each parameter
-   directly to its destination. This includes a receiver prefix, reordered
-   keyword values, defaults, and prepared collector references. The binding
-   plan describes the mapping and requires no intermediate array of bound
-   values. Initialize the frame header and dispatch to interpreted `Enter`
-   unless the target qualifies for compiled entry below. The commit runs without
-   allocation, Python callbacks, or a safepoint. `Enter` sets locals,
-   temporaries, and both continuation slots when present to
-   `Value::not_present()`, then polls. If a safepoint is requested, publish
-   the complete frame and live entry accumulator with the resume PC after
-   `Enter`. This includes frames with no slots to clear. The threaded
-   interpreter needs no additional persistent dispatch argument.
-
-   The call instruction leaves the interpreted entry poll to `Enter`.
-   Compiled entry and recovery use the publication rules below.
-4. **Return or unwind.** Restore the caller from the saved continuation and
-   pop the callee as a unit. A normal return carries the result in the
-   accumulator. An exception first looks for a handler at the raising
-   instruction, then uses each saved continuation to locate the caller's
-   callsite as it unwinds. Native re-entry links suspended caller frames
-   into the chain used for root scanning.
+The caller resolves the target, reserves the argument area and binds
+into ascending slots. Before the machine call, the caller records its
+own bytecode continuation. The callee installs its own code object and
+an empty saved PC. `Enter` initializes the rest of the frame before polling.
+The [return stub](single-stack-interpreter.md#4-return-through-the-saved-machine-address)
+returns through the saved machine address. The interpreter resume stub
+restores the caller's extent and the C++ handler resumes at the saved PC.
 
 ## Operator Continuations
 
@@ -109,12 +52,9 @@ stay valid and scannable after the operation finishes or is abandoned. Any
 saved value remains rooted until a later continuation overwrites it or the
 frame exits.
 
-Functions that can suspend for an operator retry or truthiness completion
-reserve two fixed slots at the bottom of the frame, below the padded ordinary
-locals and temporaries. The lowest slot holds a saved `Value`. The next slot
-holds continuation metadata as a tagged SMI. The operator and its
-continuation locate both slots from the fixed frame extent, with no per-opcode
-slot operand. `Enter` clears both to `Value::not_present()`.
+Every interpreted frame reserves two fixed slots. The metadata at
+`fp[-3]` is a tagged SMI when active. The saved operand is at `fp[-4]`.
+`Enter` initializes both to `Value::not_present()`.
 
 The saved return PC points to the continuation. On `NotImplemented`,
 `CheckOperatorNotImplemented` looks back three bytes for the binary operator
@@ -141,50 +81,21 @@ continuation opcode determines the meaning of the two slots.
 
 ## Root Publication
 
-The interpreted layout fixes the kind of each slot independently of call
-history. If one branch calls a function and another skips it, every caller
-slot has the same classification at the join. On the calling path, the
-callee's parameters and header occupied storage below the caller and were
-popped on return or unwind.
-
-Reclamation follows the published frame chain, including suspended callers
-and native handle frames during re-entry. The walker visits the frame's tagged
-slots and the header's tagged caller-code reference. The collector also visits
-the active code and accumulator from the publication and the other registered
-roots, including the pending exception. Raw links, continuation addresses, and
-padding are skipped. The layout determines which cells to visit independently
-of the PC. Initialized slots can retain dead tagged values until they are
-cleared, reused, or popped.
+At a safepoint the thread publishes the live [native frame chain](native-managed-boundaries.md#frame-links-across-native-re-entry).
+The interpreter roots its accumulator separately. The walker visits the
+code object, saved operand and logical parameter, local and temporary slots.
+The return address, saved PC and padding are outside the root set.
 
 ## Compiled Entry and Recovery
 
-The AArch64 interpreter can enter an already-published compiled body with at
-most eight logical parameters. With `CLOVERVM_ENABLE_JIT`, `Enter` attempts
-synchronous compilation when the tiering budget reaches zero. This call
-continues in the interpreter. Both explicit and automatic publication
-take effect on the next call. Compiled entry
-bypasses interpreted `Enter` even with a pending safepoint. The interpreter
-binds into the same callee-owned slots in either case. The arity thunk
-loads register arguments from those slots.
-Executable AArch64 JIT code objects validate their interpreter entry thunk at
-construction.
+[Automatic tiering](single-stack-interpreter.md#tiering-in-enter) publishes
+a successful compilation for subsequent calls. AArch64 vector entry loads
+up to eight arguments and releases the vector before establishing any
+compiled frame. A guard exit may therefore shift FP. The [transition
+program](single-stack-interpreter.md#side-exits-with-different-frame-pointers)
+reads spills relative to the destination FP while both frame extents are
+protected. Normal return and side exit share the interpreter resume stub.
 
-A normal compiled return restores the caller from the frame header. A side
-exit reconstructs the current callee in place. It clears below-FP padding and
-continuation slots omitted from the snapshot before interpreter re-entry can
-poll. A Python call reached in compiled code exits to the interpreter at the
-call bytecode.
-
-Spills start immediately below FP. They can reuse the interpreter's
-locals, temporaries and continuation slots because the compiled body
-cannot call Python or safepoint before side exit. Return discards the
-frame. Recovery consumes any live spills before clearing those slots.
-Compiled loop backedges do not poll, so collection requests can be delayed
-until return or side exit.
-
-Stack-passed compiled arguments, compiled safepoints and direct JIT-to-JIT
-calls remain follow-up work. Native and managed stacks remain separate.
-
-See the [AArch64 JIT calling convention](aarch64-jit-calling-convention.md),
-[native boundary contracts](native-managed-boundaries.md), and
-[issue #131](https://github.com/runehol/clovervm/issues/131).
+Compiled code currently leaves collection to the interpreter. Stack-passed
+compiled arguments, compiled safepoints and direct JIT-to-JIT calls remain
+[follow-up work](single-stack-implementation-plan.md#4-enable-compiled-safepoints-and-direct-calls).

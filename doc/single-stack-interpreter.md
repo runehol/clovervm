@@ -2,24 +2,25 @@
 
 | Field | Value |
 |---|---|
-| Document type | Investigation |
-| Status | Draft |
+| Document type | Design |
+| Status | Accepted |
 | Implementation | Interpreter calls and AArch64 JIT entries use the native stack in [#357](https://github.com/runehol/clovervm/pull/357). Incremental positional and explicit keyword allocation landed in [#437](https://github.com/runehol/clovervm/pull/437) and [#438](https://github.com/runehol/clovervm/pull/438). |
 | Scope | One native stack for Python frames, C++ and any generated code on every supported platform, with AArch64 and x86-64 examples |
 | Owning layers | The interpreter owns Python calls and dispatch. Assembly routines own physical stack transitions. The JIT owns compiled frames and recovery. The runtime owns exception search, native entry and root publication. |
-| Validated against | [`main` at `7ed0c540`](https://github.com/runehol/clovervm/commit/7ed0c5400b6af1f55ead562030c73b86fcecf644) (2026-12-31). Assembly sketches and the proposed ABI remain unimplemented. |
+| Validated against | Single-stack runtime at `1f3fba7b` and AArch64 recovery at `8475550f` (2027-01-01) |
 | Supersedes | N/A |
 
-Use the native stack for Python, C++ and compiled frames on every port,
-including interpreter-only builds. The [dual-stack convention](function-calling-convention.md)
-remains in effect today.
+Python frames, C++ helpers and compiled code share the native stack.
+The [implementation plan](single-stack-implementation-plan.md) records
+the completed migration and port checks. Direct compiled calls, compiled
+safepoints and exceptional side exits are [Stage 4 work](single-stack-implementation-plan.md#4-enable-compiled-safepoints-and-direct-calls).
 
 **The callee owns its frame. The caller owns argument cleanup on both
 AArch64 and x86-64.** The callee restores the caller FP and returns through
 the machine return address. The caller restores its own stack extent before
-resuming execution. A direct JIT-to-JIT call can pass arguments in
-registers and a leaf can return without allocating a frame. An interpreted
-caller reaches the same machine call through two `musttail` transfers.
+resuming execution. A compiled leaf can return without allocating a frame.
+An interpreted caller normally uses two `musttail` transfers. Narrow fixed-arity hits fuse
+reservation and copying in assembly, skipping the C++ binder.
 
 ```text
 C++ opcode       Resolve the function and select the binding strategy
@@ -42,8 +43,7 @@ The [worked call](#one-aarch64-call-from-dispatch-to-return) follows both
 execution paths. The [call convention](#interpreter-call-convention)
 specifies the register assignments. The same machine records support
 [stack walking](#stack-walking-and-collection) and
-[exception unwinding](#exception-unwinding). The [migration order](#proposed-migration-order)
-groups the changes that must agree on the frame layout.
+[exception unwinding](#exception-unwinding). The [implementation boundary](#implementation-boundary) separates live paths from planned extensions.
 
 ## Frame layout and dispatch
 
@@ -125,7 +125,7 @@ locals downwards.
 An opcode handler may spill, establish a temporary frame and call helpers.
 [Clang's `musttail`](https://clang.llvm.org/docs/AttributeReference.html#musttail)
 ends the handler's local lifetimes and requires a tail transfer. With the
-register-only dispatch ABI proposed here, the next routine must start at
+register-only dispatch ABI, the next routine must start at
 the same stack frontier. A standalone assembly routine can then change SP.
 
 On AArch64 the stack at an opcode boundary looks like this.
@@ -217,7 +217,7 @@ reserve_fixed_2:
 
 ### 2. Call the selected entry
 
-The shared stub loads the code object through [the function](../src/object_model/function.h#L152)
+The shared stub loads the code object through [the function](../src/object_model/function.h)
 and calls `CodeObject::interpreter_call_entry` unconditionally. This
 executable pointer starts at `cl_interpreter_enter` on both native ports.
 A compiled version can replace it with its vector entry. Both entries
@@ -304,7 +304,7 @@ Lower addresses
 ```
 
 Finalization guarantees that the first instruction is an unprefixed
-`Enter`. The [C++ endpoint](../src/runtime/interpreter.cpp#L3379) loads
+`Enter`. The [C++ endpoint](../src/runtime/interpreter.cpp) loads
 `code.data()` and runs the same inlined handler as ordinary dispatch.
 Assembly needs no knowledge of the vector layout. Tracing starts at the
 following bytecode, where the change of FP identifies the function entry.
@@ -346,11 +346,9 @@ no exception check.**
 
 ### If the same call enters compiled code
 
-**Every AArch64 managed function call passes the tagged target `Function`
-in `x20`**, including direct compiled calls and functions without free
-variables. The vector entry preserves it. Bound arguments still start
-in `x0`. This replaces the [direct-call convention on main](https://github.com/runehol/clovervm/blob/5e7fd917d4c669e0d4c877c5a8d5b5ff9132acd4/doc/jit-reference-maps.md#L341-L351)
-where only closures take an input in `x20` and receive the closure tuple.
+AArch64 vector entry preserves the tagged target `Function` in `x20`,
+including for functions without free variables. Bound arguments start
+in `x0`. Future direct compiled calls must preserve this convention.
 
 The callee loads the closure from the actual function instance when
 needed. If a side exit resumes at `CopyFreeVars`, recover that function
@@ -373,22 +371,16 @@ The same caller continuation restores SP from FP whether the vector is
 still present or already gone. Adding the argument size to the incoming
 SP would release the same space twice.
 
-Direct compiled callers can bypass the vector thunk. Keep the [current eight-parameter entry limit](https://github.com/runehol/clovervm/blob/5e7fd917d4c669e0d4c877c5a8d5b5ff9132acd4/doc/aarch64-jit-calling-convention.md#L14-L22)
-until the vector thunk and compiled callee agree on stack arguments.
-
-Both paths reach the same compiled body. If the JIT specializes `add`
-to a straight-line, non-allocating leaf, it can omit all polls.
-With guards satisfied, it returns in `x0` through the incoming `x30`
-without touching SP or FP, even with a request pending. For entries
-that retain a poll, the slow path must protect the incoming link and
-expose live roots before collection, consistent with
-[demand-driven frame state](aarch64-jit-calling-convention.md#desired-direction-demand-driven-frame-state).
+A frameless leaf
+returns in `x0` through the incoming `x30`. A body with a guard exit
+needs a frame record for recovery. The planned [compiled calling convention](aarch64-jit-calling-convention.md)
+lets a direct caller bypass vector entry once the backend supports it.
 
 ## Interpreter call convention
 
 Both transfers use the [opcode signature](https://github.com/runehol/clovervm/blob/5e7fd917d4c669e0d4c877c5a8d5b5ff9132acd4/src/runtime/interpreter.cpp#L73-L103)
 and its `preserve_none` calling convention so Clang can enforce `musttail`.
-The [AArch64 register assignments](../src/jit/aarch64_jit_entry.S#L9-L24)
+The [AArch64 register assignments](../src/jit/aarch64_jit_entry.S)
 stay fixed while their contents change. The table shows ordinary calls.
 [Implicit calls](#shared-three-register-calling-convention) change the first
 transfer and rejoin the ordinary convention at the second.
@@ -430,7 +422,7 @@ pointer can use it immediately, including a recursive call from that body.
 Explicit publication also takes effect on the next call. Interpreter-only
 builds use the same entry stub and omit the tiering check.
 
-### Caller temporaries on main
+### Caller temporaries
 
 [PR #437](https://github.com/runehol/clovervm/pull/437) adopted V8's
 [incremental allocation](https://chromium.googlesource.com/v8/v8/+/refs/heads/main/src/interpreter/bytecode-generator.cc#9372)
@@ -457,13 +449,12 @@ positional range can use the callable as its bytecode operand.
 Expanded calls retain their containers and evaluation order. Removing the unused outgoing register
 shortened `CallExpanded` and `CallMethodExpanded` from five bytes to four.
 
-### Proposed outgoing parameters
+### Outgoing parameters
 
-Keep these source conventions. The [interpreter at the merge commit](https://github.com/runehol/clovervm/blob/5e7fd917d4c669e0d4c877c5a8d5b5ff9132acd4/src/runtime/interpreter.cpp#L1256-L1272)
-still copies positional arguments downwards into a separate managed frame.
-The single-stack migration changes the destination. Reserve aligned native
-stack space once the function is known, bind into ascending slots and let
-the interpreted callee adopt them or the JIT entry load and release them.
+Once the function is known, reservation claims aligned native stack space.
+Binding reads descending temporaries and writes ascending parameter slots.
+The interpreter adopts them in place. The AArch64 vector entry loads the
+parameters into registers and releases the slots before compiled execution.
 
 ### Resolve and select the reservation entry
 
@@ -517,7 +508,8 @@ receiver, defaults, `*args` and `**kwargs`.
 
 For `N` bound parameters and `P` padded slots, reservation computes
 `args = caller_low - P` from the caller's fixed extent, independent of
-Clang's spills. Reservation writes no slots. For odd arities the alignment
+Clang's spills. Generic reservation leaves the slots untouched. The fused
+fixed-arity entries reserve and copy in one step. For odd arities the alignment
 word at `args[N]` has unspecified contents. Exclude it from binding,
 snapshots and root scans. A paired AArch64 load may read that word into
 an unused argument register.
@@ -550,33 +542,23 @@ alone cannot tell a native target which defaults the caller omitted.
 
 The [binding paths](function-call-adaptation.md) must guarantee **no Python
 re-entry or serviced safepoint from reservation through consumption**.
-Validate local expanded plans before reservation.
-[Expanded binding](../src/runtime/expanded_call.cpp#L149-L249)
+Validate expanded argument containers before reservation. The uncached
+binder builds its one-shot plan after reservation and can report an
+argument error with the outgoing area still reserved.
+[Expanded binding](../src/runtime/expanded_call.cpp)
 can request collection while allocating the `*args` tuple or `**kwargs`
 dictionary. Compilation can also leave a request pending.
 
-**Both tiers poll at the end of `Enter` by default.** Keep
-[tier selection](https://github.com/runehol/clovervm/blob/5e7fd917d4c669e0d4c877c5a8d5b5ff9132acd4/src/runtime/interpreter.cpp#L1148-L1162)
-independent of pending requests. The call instruction, reservation stub,
-binder and transfer stubs do not poll.
+**Pending collection does not affect tier selection.** No call instruction,
+reservation stub, binder or transfer stub services a safepoint. Interpreted
+entry polls after initialization and any compilation. Generated code cannot
+yet service a poll. The interpreter polls on return or side exit with its
+frame restored and the result in the accumulator.
 
-The interpreter polls after slot initialization and any compilation. The
-[current JIT translator](https://github.com/runehol/clovervm/blob/5e7fd917d4c669e0d4c877c5a8d5b5ff9132acd4/src/jit/core_bytecode_translator.cpp#L197-L202)
-already models initial slot values and emits no code for `Enter`. Add a
-poll there even when initialization needs no machine instructions.
-
-The JIT may omit **both entry and return polls** when it proves the
-compiled function is a **non-allocating leaf**. The function cannot
-recurse or increase allocation pressure. A straight-line leaf needs no
-polls. A leaf with loops polls only on loop backedges, covering every
-cycle even if the function never returns.
-
-A request raised during binding stays pending until the next poll.
-An interpreted caller still polls in its own resume continuation with
-its frame restored and the result in the accumulator. A direct compiled
-caller can continue without polling at the call site. Its own recursion
-and loop polls ensure repeated leaf calls cannot defer collection
-indefinitely.
+Stage 4 introduces compiled entry and return polls. A proven non-allocating
+leaf can omit both. A straight-line leaf needs no polls. A looping leaf
+must poll on backedges covering every cycle. A compiled caller's own polls
+must prevent repeated leaf calls from deferring collection indefinitely.
 
 After validation, fill the reserved slots from the source operands,
 defaults, `*args` and `**kwargs`. Both binder paths tag the resolved
@@ -588,7 +570,8 @@ The target signature gives the logical argument count. Passing a known
 count explicitly is optional. Interpreter-only ports always use the
 generic interpreted entry.
 
-On reservation failure, restore the caller's original SP and propagate
+Once [stack limits](https://github.com/runehol/clovervm/issues/450) are in place,
+a reservation failure must restore the caller's original SP and propagate
 using the instruction PC still in `x22`. For an entry failure, account for
 any machine return already pushed. Only the saved continuation is then
 guaranteed. Its preceding byte locates the protected range. Recovering an
@@ -606,8 +589,7 @@ Uncached resolution can run Python. Resolve once before the first tail
 call and pass the function and optional receiver on to the binder.
 Positional calls reuse the ordinary positional entry. For keyword and
 expanded calls, validate and apply the temporary plan in the same handler.
-The original PC and FP stay available on failure. Once native reservation
-is active, the catch stub restores SP even if validation fails before any
+The original PC and FP stay available on failure. The catch stub restores SP even if validation fails before any
 argument slots are written.
 
 The interpreter declares both sides with C linkage and the six-argument
@@ -636,8 +618,7 @@ The opcode selects the fixed positional binder directly. It passes the
 function in `x23`, a null cache in `x24` and no implicit receiver. The binder
 decodes the source range and instruction length from the PC, copies descending
 temporaries into ascending parameters and uses ordinary tier selection.
-On the native stack this path will use the same fixed reservation stub as
-a positional cache hit.
+It uses the generic fixed reservation stub, including for narrow operands.
 
 ### Shared three-register calling convention
 
@@ -737,7 +718,7 @@ original conversion. For `x or y`, if `x.__len__()` returns 1, reload
 and return the original `x` even after a moving collection. The same
 integer result from `x.__bool__()` raises `TypeError`.
 
-**Descriptors.** Construct the [getter arguments](../src/object_model/attr.cpp#L770-L792)
+**Descriptors.** Construct the [getter arguments](../src/object_model/attr.cpp)
 once before transfer. Preserve `FinishLoadMethod` where required. An exact
 property passes the resolved getter's optional receiver followed by the
 object being accessed.
@@ -756,21 +737,17 @@ reloads the other three operands from caller slots.
 
 ## JIT frames and recovery
 
-The [current JIT thunk](../src/jit/aarch64_jit_entry.S#L146-L221) keeps
-a separate native link while the interpreter and JIT
-[share managed slots](jit-register-allocation.md#managed-jit-frame).
-A single stack lets a side exit retain the incoming machine continuation.
-For a frameless leaf, FP still describes the caller. Secure the live
-registers and link before building the interpreter frame.
+The [AArch64 emitter](../src/jit/aarch64_cfg_emitter.cpp) decides frame
+setup after register allocation and materialization. Spills, calls that
+clobber LR and side exits require a frame record. A frameless leaf leaves
+FP and the incoming link intact. The [vector entry and side-exit thunks](../src/jit/aarch64_jit_entry.S)
+use the same machine stack as the interpreter.
 
-[FrameLayout](https://github.com/runehol/clovervm/blob/5e7fd917d4c669e0d4c877c5a8d5b5ff9132acd4/src/jit/frame_layout.cpp#L19-L70) already projects
-incoming arguments, spills and outgoing arguments into FP-relative
-offsets. Adapt its header size and projections to the new machine record.
-The [AArch64 allocator](https://github.com/runehol/clovervm/blob/5e7fd917d4c669e0d4c877c5a8d5b5ff9132acd4/src/jit/aarch64_allocation_constraints.cpp#L250-L284)
-already assigns excess managed arguments to stack slots. Executing a
-direct managed call still requires backend support.
+[FrameLayout](../src/jit/frame_layout.cpp) projects incoming arguments,
+spills and outgoing arguments into FP-relative offsets. Direct managed
+calls remain planned.
 
-A compiled caller knows its own frame extent at code generation time.
+In the proposed direct-call convention, a compiled caller knows its own frame extent at code generation time.
 Its continuation can restore SP relative to the restored FP without a
 metadata load. Omit that adjustment only when every possible return path
 already leaves SP at the expected address. A register-only call can still
@@ -784,7 +761,7 @@ generating the [transition program](jit-transition-program.md).** Both
 frame layouts are known at compile time. Translate stack sources before
 [ordering parallel moves](https://github.com/runehol/clovervm/blob/5e7fd917d4c669e0d4c877c5a8d5b5ff9132acd4/src/jit/transition_program_emitter.cpp#L121-L156).
 Interpreter destinations already use that base, so the planner sees
-physical overlaps and the [executor](../src/jit/transition_executor.cpp#L42-L75)
+physical overlaps and the [executor](../src/jit/transition_executor.cpp)
 still needs only one frame pointer.
 
 ```text
@@ -802,15 +779,16 @@ the padded parameter size, so zero-argument calls share an FP.
 
 At [stack location conversion](https://github.com/runehol/clovervm/blob/5e7fd917d4c669e0d4c877c5a8d5b5ff9132acd4/src/jit/aarch64_transition.cpp#L18-L29),
 check alignment and signed 16-bit slot range **after** adding the delta
-in wide signed arithmetic. [Stack locations](../src/jit/transition_program.h#L40-L58)
+in wide signed arithmetic. [Stack locations](../src/jit/transition_program.h)
 already support positive offsets.
 
-At exit, secure the incoming FP and LR before parameter stores can
-overwrite them. Keep SP low enough to protect both layouts
-through recovery. Pass the destination FP to the executor, defer any
-overlapping header writes until their sources are safe, then install the
-final interpreter FP, SP and dispatch marker. Which values must stay live
-and which can be derived from the compiled PC or return site remains open.
+The cold block keeps SP at the lower of the two frame boundaries until
+the executor consumes the source slots. Parallel assignment preserves
+the incoming FP and LR even when parameter stores overlap them. The
+executor then installs bytecode state and returns the accumulator.
+`cl_interpreter_resume` restores SP from the recovered FP and code object
+and installs the marker. The [oversized spill test](../tests/test_aarch64_execution.cpp)
+checks the next callee's FP before the caller's epilogue can mask an error.
 
 ### Addressing JIT spills from SP
 
@@ -818,9 +796,9 @@ Using `x29` as both the native and compiled frame pointer could free
 `x21` for allocation. Independently, a fixed SP below the aligned spill
 area gives the backend a second addressing base.
 
-The current [AArch64 emitter](https://github.com/runehol/clovervm/blob/5e7fd917d4c669e0d4c877c5a8d5b5ff9132acd4/src/jit/aarch64_cfg_emitter.cpp#L132-L162)
+The [AArch64 emitter](../src/jit/aarch64_cfg_emitter.cpp)
 checks direct stack accesses against the managed FP. The
-[address encoder](../src/jit/aarch64_assembler.cpp#L94-L117) has two useful
+[address encoder](../src/jit/aarch64_assembler.cpp) has two useful
 forms for individual 64-bit integer and floating-point loads and stores.
 
 | Addressing form | Immediate | Reach for aligned eight-byte slots |
@@ -865,8 +843,9 @@ the instruction immediately after each call.
 `ThreadState` holds a `uint64_t managed_entry_depth_ = 0;` counter.
 It counts outstanding calls from native code into managed code. A
 `ManagedEntryScope` increments it on construction and decrements it on
-destruction, including exceptional returns. C++ selects the outermost
-stub at depth one and the recursive stub at greater depths. The scope
+destruction, including exceptional returns. Before constructing the scope,
+`run_interpreter` selects the outermost stub at depth zero and the recursive
+stub at any greater depth. The scope
 stays alive across the call. Managed-to-managed calls and transitions
 between the interpreter and JIT leave the depth unchanged.
 
@@ -935,7 +914,7 @@ valid walk ends.
 | Caller identified by the return site | How to scan it |
 |---|---|
 | `interpreter_marker` or known interpreter resume site | Visit the code object at `fp[-2]` and saved operand at `fp[-4]`. Use the code object's layout to scan parameters, locals and temporaries. Skip the machine record, raw PC and immediate kind or index. |
-| Compiled call site | Look up the machine PC, mark the exact `JitCodeObject` live and visit the writable root locations in that version's reference map. |
+| Compiled call site (Stage 4) | Look up the machine PC, mark the exact `JitCodeObject` live and visit the writable root locations in that version's reference map. |
 | Native code | Follow the native chain without treating arbitrary spills as tagged values. Visit [registered native roots](native-rooting-policies.md) independently. |
 
 Verify that every collecting path exposes the marked boundary or supplies
@@ -944,11 +923,10 @@ record. Reload repaired values after re-entry.
 
 ### Lifetime of compiled code
 
-On `main`, each [`JitCodeObject`](https://github.com/runehol/clovervm/blob/5e7fd917d4c669e0d4c877c5a8d5b5ff9132acd4/src/jit/jit_code_object.h#L23-L41)
-already owns a frame layout and a [return-PC reference map table](https://github.com/runehol/clovervm/blob/5e7fd917d4c669e0d4c877c5a8d5b5ff9132acd4/src/jit/reference_map_table.h#L13-L27).
-That table answers which roots to visit within a known version. The
-[AArch64 emitter](https://github.com/runehol/clovervm/blob/5e7fd917d4c669e0d4c877c5a8d5b5ff9132acd4/src/jit/aarch64_cfg_emitter.cpp#L1174-L1193)
-still rejects instructions requiring a reference map.
+Each [`JitCodeObject`](../src/jit/jit_code_object.h) owns a frame layout
+and a [return-PC reference map table](../src/jit/reference_map_table.h).
+The table identifies roots within a known version. The [AArch64 emitter](../src/jit/aarch64_cfg_emitter.cpp)
+currently rejects instructions that require a reference map.
 
 The proposed **weak PC index** identifies the version that owns the PC.
 **Each active compiled frame roots that exact
@@ -960,7 +938,7 @@ This requires no dedicated frame slot.
 Give each `JitCodeObject` a strong reference to its source `CodeObject`
 for interpreter recovery. Extend the [JIT scanner](https://github.com/runehol/clovervm/blob/5e7fd917d4c669e0d4c877c5a8d5b5ff9132acd4/src/jit/jit_code_object.h#L59-L68)
 to visit that reference alongside the tagged pool constants. The
-[`CodeObject` scanner](../src/bytecode/code_object_strong_slots.h#L42-L53)
+[`CodeObject` scanner](../src/bytecode/code_object_strong_slots.h)
 already retains the installed version. The tracing collector can reclaim
 the cycle when it becomes unreachable.
 
@@ -1039,8 +1017,7 @@ The tail transfer uses the opcode convention. The accumulator register
 FP, handler bytecode PC, dispatch table, target code object and thread.
 The handler PC takes precedence over the frame's saved normal continuation.
 
-On the managed stack the transfer goes directly to `op_dispatch_catch`.
-On the native stack `cl_interpreter_catch` first adjusts the x86-64 shadow
+`cl_interpreter_catch` first adjusts the x86-64 shadow
 stack if active, installs the target FP and shares SP and marker restoration
 with normal resume. It jumps to `op_dispatch_catch`, which replaces the
 raw count with `None` before dispatch so the accumulator holds a valid tagged
@@ -1089,9 +1066,8 @@ the raising operation. An explicit raise can select its exit directly.
 
 ### Deferred decision on call operands
 
-The single-stack migration can proceed without compiling calls that
-need local exceptional recovery. Until the JIT supports such a site,
-side-exit **before** the call and let the interpreter execute it once.
+For calls that need local exceptional recovery, compiled code exits
+**before** the call and lets the interpreter execute it once.
 
 When adding that support, decide how a call instruction separates its
 variable-length [call arguments](https://github.com/runehol/clovervm/blob/5e7fd917d4c669e0d4c877c5a8d5b5ff9132acd4/src/jit/instruction.def#L462-L496)
@@ -1104,7 +1080,7 @@ counting `x` toward the call's arity.
 ### Future compiled landing pads
 
 Later the same lookup could select either a transition thunk or a
-generated landing pad. Give the [compiled handler](../src/jit/core_bytecode_translator.cpp#L24-L31)
+generated landing pad. Give the [compiled handler](../src/jit/core_bytecode_translator.cpp)
 an entry contract for its live parameters. Each pad resolves parallel
 moves and conversions from one source's allocated snapshot into that
 contract, then branches to the shared handler. Retain interpreter recovery
@@ -1116,7 +1092,7 @@ when conversions cannot be guaranteed.
 Allocate only the compiled frame. If a side exit or exception requires a
 larger interpreter frame, grow the native stack as needed during recovery.
 
-Handle exhaustion under the VM's general stack-overflow policy. Account
+Native stack exhaustion and large-frame probing are open in [#450](https://github.com/runehol/clovervm/issues/450). Account
 for platform stack limits, guard pages and required stack probing. A
 Python recursion limit can bound call depth, but frame sizes vary. How
 to preserve enough space for cleanup near the native limit remains open.
@@ -1180,10 +1156,10 @@ For `P` padded argument slots the return slot changes hands as follows.
 | Caller dispatch after resume | `S - 8` | Reinstalled marker |
 
 Reservation subtracts a multiple of 16, preserving the binder's entry
-alignment. Binding cannot service safepoints, re-enter Python or unwind.
+alignment. Binding cannot service safepoints or re-enter Python.
 It exits by tail jump, so the stub need not copy the marker. The call stub
-discards the unused word before `call`. On reservation failure restore the
-original SP and marker before resuming dispatch or unwinding.
+discards the unused word before `call`. Future stack-limit failures must restore
+the original SP and marker before resuming dispatch or unwinding.
 
 The interpreted callee resets RSP to RBP and pops the caller's RBP.
 `ret` consumes the genuine PC exactly where `call` pushed it. A future
@@ -1225,95 +1201,17 @@ active policy even when CloverVM is embedded.
 uses the low eight bits of its operand. A count above 255 requires multiple
 adjustments, as in [glibc's longjmp](https://codebrowser.dev/glibc/glibc/sysdeps/x86_64/__longjmp.S.html).
 
-## Proposed migration order
+## Implementation boundary
 
-Track the work and verification for each stage in the
-[single-stack implementation plan](single-stack-implementation-plan.md).
+The [migration checklist](single-stack-implementation-plan.md#3-move-execution-and-walking-to-the-native-stack)
+covers ordinary and implicit calls, entry and return, collection, exception
+transfer and AArch64 side exits. Both ports require a walkable native frame
+chain. The separate stack, sentinel and saved frontier are gone.
 
-1. **Prepare independently.** Keep the caller temporaries from #437 and #438.
-   Test the reservation and binder pairs, frame projections, recovery moves and
-   version lookup in isolation. Probe each port's handler prologues and
-   tail transfers before relying on them for collection.
-2. **Migrate the frame layout together.** Change the producers and
-   consumers listed below as a unit. The new slot order and binding
-   direction can be exercised on the managed stack before moving Python
-   frames to the native stack. Update call, return and exception search
-   together when bytecode state changes ownership.
-3. **Switch interpreter calls and walking together.** For each port, pair
-   stack reservation, entry and return with marker installation, stack
-   limits, native callbacks, root discovery and exception transfer.
-   Delete the separate managed stack allocation and its published
-   frontier from [ThreadState](https://github.com/runehol/clovervm/blob/5e7fd917d4c669e0d4c877c5a8d5b5ff9132acd4/src/runtime/thread_state.cpp#L234-L278).
-   Remove `clover_frame_frontier`, `link_native_entry_frame` and
-   `restore_native_caller` along with their callers' bookkeeping.
-   Let a direct native [`poll_safepoint()`](https://github.com/runehol/clovervm/blob/5e7fd917d4c669e0d4c877c5a8d5b5ff9132acd4/src/runtime/thread_state.h#L254-L263)
-   [publish the polling thread's walk](#publishing-a-suspended-stack) before
-   collection without requiring a Python callback. Follow the native
-   chain to the managed caller and visit registered native roots separately.
-   Keep the [native poll regression test](https://github.com/runehol/clovervm/blob/7ed0c5400b6af1f55ead562030c73b86fcecf644/tests/test_interpreter.cpp#L9035-L9064).
-   Replace its sentinel check with a walk to the outer VM entry and verify
-   that collection repairs both the helper's root and the caller's alias.
-   Switch JIT entry and side-exit thunks with the interpreter on JIT ports.
-   Keep compiled code free of managed calls and safepoints at this stage.
-   Defer the compiled `Enter`, return and loop polls described above.
-   A pending request leaves tier selection unchanged. Service it on
-   interpreter re-entry after return or side exit, once the compiled
-   activation is gone. This lets the stack migration proceed before the
-   collector can scan compiled frames.
-   Verify interpreter-only builds on the same stack convention.
-4. **Enable compiled safepoints and direct compiled calls together.**
-   Require working reference maps and active-version rooting before any
-   path can service a safepoint with a compiled activation on the stack.
-   Trace direct call targets from each compiled caller. Apply the leaf
-   poll rules and require exceptional recovery for supported
-   call sites. Keep unsupported calls on the interpreter path. Compiled
-   landing pads and further binder specializations can follow independently.
-
-### Frame layout dependencies
-
-The [frame layout](../src/bytecode/code_object.h#L505-L530) separates the
-two-word machine record from the four interpreter-only slots. Above FP count the record and padded
-arguments. Below FP include both fixed pairs in the extent. Only the
-continuation pair participates in the `Enter` clear.
-
-- Remove the [logical register conversions](https://github.com/runehol/clovervm/blob/5e7fd917d4c669e0d4c877c5a8d5b5ff9132acd4/src/bytecode/code_object.h#L658-L683)
-  from the builder, decoder, disassembler and JIT. Use [signed register
-  numbers](#bytecode-registers-are-frame-offsets) throughout. Assert in the
-  builder that every nonempty explicit range lies entirely within allocated
-  temporaries. Enumerate its elements with `first - i` in bytecode effects.
-  Short loads and stores use the same offsets as their explicit forms.
-- Test the [width selector](https://github.com/runehol/clovervm/blob/7ed0c5400b6af1f55ead562030c73b86fcecf644/src/bytecode/code_object_builder.cpp#L1467-L1503)
-  at both signed byte boundaries. The default width reaches 126 parameters
-  and 124 locals or temporaries. Larger offsets use wide operands.
-  Preserve the width and prefix PC when recovering an operator for retry.
-- Update [free-variable initialization](https://github.com/runehol/clovervm/blob/5e7fd917d4c669e0d4c877c5a8d5b5ff9132acd4/src/runtime/interpreter.cpp#L3518-L3535),
-  [native handle cells](../src/api/extension_handle.h#L103-L115) and the
-  [root walker](../src/memory/managed_frame_roots.h) together. Starting a
-  local range immediately below FP would overwrite or scan bytecode state.
-- Update [JIT frame-state ordering](../src/jit/bytecode_state.h) and
-  [entry constraints](https://github.com/runehol/clovervm/blob/5e7fd917d4c669e0d4c877c5a8d5b5ff9132acd4/src/jit/aarch64_allocation_constraints.cpp#L56-L101)
-  so recovery destinations and physical entry locations agree with the
-  new layout. Compiled entry must remain free to omit interpreter slots.
-- Adjust the [transition executor's padding clear](https://github.com/runehol/clovervm/blob/5e7fd917d4c669e0d4c877c5a8d5b5ff9132acd4/src/jit/transition_executor.cpp#L145-L152).
-  End the half-open range at `fp - 4 - n_locals - n_temporaries`. Restore
-  live continuation state separately or initialize both slots to
-  `not_present` before publishing the recovered frame. Verify that a
-  single recovered local at `fp[-5]` survives the clear and collection.
-- Remove conditional continuation allocation and `has_continuation_slots()`.
-  Keep the 16-bit `Enter` operand `L` independent of both fixed pairs.
-  Compute the clear count as `uint32_t(L) + 2` and the below-FP extent
-  as `uint32_t(L) + 4`. Test `L = 0` and `L = 65,534`. The latter clears
-  65,536 slots and reserves 65,538 below FP.
-- Cache zero-based argument indices for explicit and expanded keywords.
-  Reserve `UnmatchedKeyword` (`-1`) for keywords destined for `**kwargs`.
-  For `def f(a, **kw)`,
-  verify a cache hit on `f(a=1, x=2)` binds `a` at index zero and collects
-  only `x` in `kw`.
-- Handle a separate implicit receiver even on exact positional hits.
-  Write it to `args[0]` and copy only explicit arguments with
-  `args[1 + i] = src[-i]`. Test a descriptor returning a callable instance
-  `c` for `holder.m()`. The binder must supply `c` as `self` without
-  reading an empty argument range.
+Stage 4 must make compiled roots discoverable and writable before a call
+can suspend a compiled frame across collection. That requires PC lookup,
+retaining exact compiled versions and recovering live values on raising
+paths. Compiled landing pads can follow later.
 
 ## Evidence and open questions
 
@@ -1340,29 +1238,20 @@ routes back through the call instruction to establish a valid continuation.
 The inspected path does not establish how V8 handles counts above 255.
 Its generated handlers also leave CloverVM's C++ handoff question open.
 
-### First integration experiment
-
-Start with interpreted A calling interpreted B. In B, a spilling opcode
-handler calls a native helper that calls back into Python. Force collection
-in the callback and check SP, FP and both saved links. Once compiled
-calls are available, repeat with compiled A. Verify that the marker selects
-B's layout and only the return PC into A selects A's reference map.
-Repeat after a return, a side exit and a catch.
-
 ### Decisions still open
 
-- Specify synchronization and invalidation when replacing a published
-  version. Define how a frameless compiled entry exposes register
-  roots and preserves its return address on the poll's slow path.
-- Settle exact PC recovery after entry failure.
-- Account for [class bodies](https://github.com/runehol/clovervm/blob/5e7fd917d4c669e0d4c877c5a8d5b5ff9132acd4/src/runtime/interpreter.cpp#L5778-L5816)
-  entered without a function, [caller introspection](https://github.com/runehol/clovervm/blob/5e7fd917d4c669e0d4c877c5a8d5b5ff9132acd4/src/runtime/interpreter.cpp#L7082-L7121)
-  with the new header, and [tracing](https://github.com/runehol/clovervm/blob/5e7fd917d4c669e0d4c877c5a8d5b5ff9132acd4/src/runtime/interpreter.cpp#L7500-L7538)
-  after the callee's frame has been released.
-- Specify how [extension initialization](https://github.com/runehol/clovervm/blob/5e7fd917d4c669e0d4c877c5a8d5b5ff9132acd4/src/import_system/native_extension_loader.cpp#L168-L189)
-  exposes its handle cells during collection.
+- Define synchronization and invalidation for compiled version replacement
+  and how a frameless poll slow path preserves its return address and roots.
+- Recover the exact instruction PC after failed entry and leave cleanup
+  headroom near the [native stack limit](https://github.com/runehol/clovervm/issues/450).
+- Verify [protected returns](single-stack-implementation-plan.md#platform-follow-ups)
+  on enabled hardware. The x86-64 tests under Rosetta do not cover CET.
 
 ### Verification
+
+These cases span the implemented ABI and planned extensions. See the
+[implementation plan](single-stack-implementation-plan.md) for completed
+checks and outstanding platform coverage.
 
 | Area | Evidence needed |
 |---|---|
@@ -1372,7 +1261,7 @@ Repeat after a return, a side exit and a catch.
 | Argument evaluation | Compare peak temporary counts with #438 and preserve evaluation order. Exercise an unaligned source away from the top of the frame, an empty span and collection during a later argument. Check the ascending destination against the original argument order. |
 | Reservation | Cover zero and odd arities, defaults, keywords and expansion. Compare binding and parameter addresses. Check SP after failed validation, stack exhaustion and both return paths. |
 | Tiering | Trace calls around budget exhaustion. Verify that the threshold call stays interpreted, the next call enters the published version and a declined compilation leaves the interpreter entry usable. |
-| Safepoints | Request collection during binding and verify tier selection is unchanged. Check that interpreted and non-leaf compiled entries service it before the body runs. Verify the interpreter resume poll repairs a live tagged result returned by a poll-free leaf. |
+| Safepoints | Request collection during binding and verify tier selection is unchanged. Check interpreted entry and resume today. Add compiled non-leaf entry in Stage 4. Verify the interpreter resume poll repairs a live tagged result returned by a poll-free leaf. |
 | Compiled leaves | Inspect non-allocating leaves for absence of entry and return polls. Verify a straight-line leaf has no polls and a looping leaf services a request on a backedge. Repeat direct calls to a poll-free leaf in a compiled loop and verify the caller services the request. |
 | JIT | Inspect both sides of a frameless call. Force a guard exit, collect after recovery and return. Repeat with displaced FPs, spills overlapping the new header and both growing and shrinking frames. |
 | Managed entry | Call two closures sharing code but capturing different values through both vector and direct entry. Force a side exit at `CopyFreeVars` and check each result. Verify ordinary direct calls also supply the function in `x20`. |
@@ -1383,4 +1272,4 @@ Repeat after a return, a side exit and a catch.
 | Performance | Compare matched Release runs for short calls, recursion, native helpers, spills, code size and JIT transitions. Measure the cached indirect branch against today's fixed-arity path. |
 
 Keep the regular Debug checks, opcode frame checks and separate Release
-forced-reclamation runs. There are no unified-stack performance results yet.
+forced-reclamation runs. Compare against the [recorded baselines](single-stack-implementation-plan.md#baseline-results).
