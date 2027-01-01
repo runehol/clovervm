@@ -41,11 +41,9 @@ SYM(cl_test_call_interpreted):
     subs x9, x9, #16
     b.ne 1b
 2:
-    mov x21, x29
     mov x24, xzr
     blr x23
-    mov x21, x29
-    ldur x9, [x21, #-16]
+    ldur x9, [x29, #-16]
     cmp sp, x9
     b.eq 3f
     mov x0, #2                  // Value::not_present() on extent mismatch
@@ -55,7 +53,7 @@ SYM(cl_test_call_interpreted):
     ret
 
 // Guard tests return a sentinel instead of reconstructing Python state.
-// x21 already points at the recovery frame. x29 still identifies the link.
+// Skip the transition program and return via the compiled frame record.
 .globl SYM(cl_test_guard_exit)
 SYM(cl_test_guard_exit):
     mov sp, x29

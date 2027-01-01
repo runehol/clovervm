@@ -20,6 +20,7 @@
 
 #include <absl/container/flat_hash_map.h>
 
+#include <algorithm>
 #include <cassert>
 #include <cstddef>
 #include <cstdint>
@@ -138,8 +139,8 @@ namespace cl::jit
         {
             auto fits = [](StackOffset offset) {
                 return aarch64_detail::try_encode_load_store_address(
-                           AArch64ManagedFramePointerRegister,
-                           offset.byte_offset(), sizeof(Value))
+                           AArch64FramePointerRegister, offset.byte_offset(),
+                           sizeof(Value))
                     .has_value();
             };
             auto input_fits = [&](size_t index) {
@@ -507,12 +508,12 @@ namespace cl::jit
     {
         ReferenceMapBindings reference_maps;
         const auto &order = graph.bytecode_state_order();
-        uint32_t spill_slots = assignments.frame_layout().frame_size_in_slots();
+        const uint32_t frame_slots =
+            assignments.frame_layout().frame_size_in_slots();
         if(frame == FrameKind::Framed)
         {
             assembler.push_frame_record();
-            assembler.mov(AArch64ManagedFramePointerRegister, XRegister(29));
-            reserve_stack_slots(assembler, spill_slots);
+            reserve_stack_slots(assembler, frame_slots);
         }
         const std::vector<const Block *> layout =
             ordered_blocks(graph, BlockOrder::Forward);
@@ -696,13 +697,11 @@ namespace cl::jit
                     {
                         case RegisterClass::GPR:
                             assembler.ldr(XRegister(dst.number()),
-                                          AArch64ManagedFramePointerRegister,
-                                          offset);
+                                          AArch64FramePointerRegister, offset);
                             return;
                         case RegisterClass::SIMD:
                             assembler.ldr(DRegister(dst.number()),
-                                          AArch64ManagedFramePointerRegister,
-                                          offset);
+                                          AArch64FramePointerRegister, offset);
                             return;
                         case RegisterClass::Count:
                             break;
@@ -718,13 +717,11 @@ namespace cl::jit
                     {
                         case RegisterClass::GPR:
                             assembler.str(XRegister(src.number()),
-                                          AArch64ManagedFramePointerRegister,
-                                          offset);
+                                          AArch64FramePointerRegister, offset);
                             return;
                         case RegisterClass::SIMD:
                             assembler.str(DRegister(src.number()),
-                                          AArch64ManagedFramePointerRegister,
-                                          offset);
+                                          AArch64FramePointerRegister, offset);
                             return;
                         case RegisterClass::Count:
                             break;
@@ -815,8 +812,7 @@ namespace cl::jit
                     }
                     else
                     {
-                        assembler.ldr(DRegister(0),
-                                      AArch64ManagedFramePointerRegister,
+                        assembler.ldr(DRegister(0), AArch64FramePointerRegister,
                                       source.stack().byte_offset());
                     }
                     assert(gpr(assignments.result(box_instruction.id()))
@@ -1116,28 +1112,23 @@ namespace cl::jit
             }
         }
 
-        assert(side_exit_labels.empty() ||
-               graph.bytecode_state_order().has_value());
+        if(exits.empty())
+            return reference_maps;
+        assert(order.has_value());
+        // Keep the deepest spill live until all parallel moves finish.
+        const uint32_t delta = recovery_delta(graph);
+        const uint32_t recovery_slots = std::max(
+            frame_slots,
+            delta + order->code_object()->get_interpreter_below_fp_slots());
         for(size_t i = 0; i < side_exit_labels.size(); ++i)
         {
             assembler.emitter().resolve(side_exit_labels[i]);
             const SideExitBinding &binding = exits[i];
             std::vector<TransitionInstruction> program =
-                emit_side_exit_transition_program(
-                    *graph.storage(), *graph.bytecode_state_order(), binding);
+                emit_side_exit_transition_program(*graph.storage(), *order,
+                                                  binding);
+            program.front().set_frame_adjustments(delta, recovery_slots);
             ConstantPoolEntry entry = assembler.add_transition_program(program);
-            // Keep all spill sources above SP until the executor consumes
-            // the parallel assignment, including the incoming FP and LR.
-            CodeObject *code = order->code_object();
-            uint32_t delta = recovery_delta(graph);
-            uint32_t recovery_slots =
-                delta + code->get_interpreter_below_fp_slots();
-            if(recovery_slots > spill_slots)
-                reserve_stack_slots(assembler, recovery_slots - spill_slots);
-            if(delta)
-                assembler.emit_arithmetic_imm12(
-                    ArithmeticOp::Sub, AArch64ManagedFramePointerRegister,
-                    XRegister(29), delta * sizeof(Value));
             assembler.adr(XRegister(16), entry);
             assembler.b(targets.side_exit_thunk, XRegister(17));
         }

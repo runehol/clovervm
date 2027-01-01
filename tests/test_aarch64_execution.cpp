@@ -450,14 +450,12 @@ def delete_equality():
         AArch64MacroAssembler a(AArch64ValuePoolMode::NearLiteral);
         constexpr XRegister buffer(16);
         a.push_frame_record();
-        a.mov(XRegister(21), XRegister(29));
         a.emit_arithmetic_imm12(ArithmeticOp::Sub, xsp, xsp, 16);
         a.str(XRegister(0), xsp, 0);
         auto transfer = [&](LoadStoreOp op) {
             a.ldr(buffer, xsp, 0);
             for(int i = 0; i <= 28; ++i)
-                if(i < 16 || i == 19 || i == 20 || (i >= 22 && i <= 24) ||
-                   i >= 26)
+                if(i < 16 || (i >= 19 && i <= 24) || i >= 26)
                     a.emit_load_store_unsigned_offset(op, XRegister(i), buffer,
                                                       i * 8);
             for(int i = 0; i < 30; i += 2)
@@ -497,19 +495,20 @@ def delete_equality():
         ASSERT_TRUE(stubs);
         AArch64MacroAssembler a(AArch64ValuePoolMode::NearLiteral);
         a.push_frame_record();
-        a.mov(XRegister(21), XRegister(29));
         a.emit_arithmetic_imm12(ArithmeticOp::Sub, xsp, xsp, 16);
-        // Three independent roots in X0, X24 and FP[-1]. X3 is a raw
+        // Four independent roots in X0, X21, X24 and FP[-1]. X4 is a raw
         // pointer to the output buffer, outside the reference map.
-        a.mov(XRegister(24), XRegister(1));
+        a.mov(XRegister(21), XRegister(1));
+        a.mov(XRegister(24), XRegister(3));
         a.str(XRegister(2), xsp, 8);
         Label continuation = a.emitter().make_label();
         a.bl((*stubs)->entries().poll);
         a.emitter().resolve(continuation);
         a.ldr(XRegister(2), xsp, 8);
-        a.str(XRegister(0), XRegister(3), 0);
-        a.str(XRegister(24), XRegister(3), 8);
-        a.str(XRegister(2), XRegister(3), 16);
+        a.str(XRegister(0), XRegister(4), 0);
+        a.str(XRegister(21), XRegister(4), 8);
+        a.str(XRegister(2), XRegister(4), 16);
+        a.str(XRegister(24), XRegister(4), 24);
         a.pop_frame_record();
         a.emit_ret();
 
@@ -521,29 +520,29 @@ def delete_equality():
         const MachineAddress pc =
             entry.offset_by(a.emitter().label_offset(continuation));
         ReferenceMapTableBuilder maps;
-        ASSERT_TRUE(maps.add(pc, std::array{-1}, 1u | (1u << 24)));
+        ASSERT_TRUE(maps.add(pc, std::array{-1}, 1u | (1u << 21) | (1u << 24)));
         ASSERT_TRUE(cache.publish(code));
 
         // The mapped frame is the only root for both the owner and the floats.
         struct Observation
         {
             JitCodeObject *owner;
-            std::array<HeapObject *, 3> originals{};
-            std::array<HeapObject *, 3> forwarded{};
+            std::array<HeapObject *, 4> originals{};
+            std::array<HeapObject *, 4> forwarded{};
             unsigned collections = 0;
         } state{thread->make_internal_raw<JitCodeObject>(
             &vm, nullptr, code.code,
             select_aarch64_interpreter_tail_jit_entry_thunk(4),
             code.constant_pool(), 0, code.encoded_code_size(),
             FrameLayout(0, 1, 0), maps.finalize())};
-        std::array<HeapObject *, 3> resumed{};
+        std::array<HeapObject *, 4> resumed{};
         std::array<uint64_t, MaxRegisterEntryParameters> args{};
         for(size_t i = 0; i < resumed.size(); ++i)
         {
             state.originals[i] = thread->make_object_raw<Float>(i + 1);
             args[i] = reinterpret_cast<uintptr_t>(state.originals[i]);
         }
-        args[3] = reinterpret_cast<uintptr_t>(resumed.data());
+        args[4] = reinterpret_cast<uintptr_t>(resumed.data());
         vm.set_safepoint_trace_observer_for_testing(
             [](void *opaque, const gc::CloverHeapAdapter &marks) {
                 auto &observed = *static_cast<Observation *>(opaque);
@@ -1022,7 +1021,7 @@ def delete_equality():
         PublishedCode code = std::move(emission).value();
         const void *instructions =
             reinterpret_cast<const void *>(code.entry().bits());
-        EXPECT_EQ(0xfc5f82a0u, instruction_at(instructions, 4));
+        EXPECT_EQ(0xfc5f83a0u, instruction_at(instructions, 3));
     }
 
     TEST(AArch64Execution, EmitsFramedPollWithExactContinuation)
@@ -1065,17 +1064,17 @@ def delete_equality():
         const PublishedCode &code = emission.value();
         const void *instructions =
             fixture.platform->last_slab->write_pointer_at(0);
-        ASSERT_EQ(40u, code.encoded_code_size());
+        ASSERT_EQ(36u, code.encoded_code_size());
         EXPECT_EQ(0xa9bf7bfdu, instruction_at(instructions, 0));  // stp fp, lr
-        EXPECT_EQ(0xb0000010u, instruction_at(instructions, 3));  // adrp x16
+        EXPECT_EQ(0xb0000010u, instruction_at(instructions, 2));  // adrp x16
         EXPECT_EQ(0x39400210u,
-                  instruction_at(instructions, 4));  // ldrb w16, [x16]
-        EXPECT_EQ(0x34000050u, instruction_at(instructions, 5));  // cbz w16, +8
-        EXPECT_EQ(0x9400003au, instruction_at(instructions, 6));  // bl stub
-        EXPECT_EQ(0xa8c17bfdu, instruction_at(instructions, 8));  // ldp fp, lr
+                  instruction_at(instructions, 3));  // ldrb w16, [x16]
+        EXPECT_EQ(0x34000050u, instruction_at(instructions, 4));  // cbz w16, +8
+        EXPECT_EQ(0x9400003bu, instruction_at(instructions, 5));  // bl stub
+        EXPECT_EQ(0xa8c17bfdu, instruction_at(instructions, 7));  // ldp fp, lr
         auto maps = code.reference_maps().entries();
         ASSERT_EQ(1u, maps.size());
-        EXPECT_EQ(code.entry().offset_by(28), maps[0].pc);
+        EXPECT_EQ(code.entry().offset_by(24), maps[0].pc);
         EXPECT_EQ(1u, decode_reference_map(maps[0].map).register_mask);
     }
 
@@ -1113,14 +1112,14 @@ def delete_equality():
         const PublishedCode &code = emission.value();
         auto maps = code.reference_maps().entries();
         ASSERT_EQ(2u, maps.size());
-        // Three prologue words, eleven per poll and two for the far pool load.
-        EXPECT_EQ(code.entry().offset_by(56), maps[0].pc);
-        EXPECT_EQ(code.entry().offset_by(108), maps[1].pc);
+        // Two prologue words, eleven per poll and two for the far pool load.
+        EXPECT_EQ(code.entry().offset_by(52), maps[0].pc);
+        EXPECT_EQ(code.entry().offset_by(104), maps[1].pc);
         EXPECT_EQ(0u, *maps[0].map);
         EXPECT_EQ(1u, decode_reference_map(maps[1].map).register_mask);
         const void *instructions =
             fixture.platform->last_slab->write_pointer_at(0);
-        for(size_t resume: {14u, 27u})
+        for(size_t resume: {13u, 26u})
         {
             EXPECT_EQ(0x340000d0u, instruction_at(instructions, resume - 6));
             EXPECT_EQ(0xd63f0200u, instruction_at(instructions, resume - 1));
@@ -1176,14 +1175,14 @@ def delete_equality():
                 EXPECT_TRUE(code.constant_pool().empty());
                 const void *instructions =
                     reinterpret_cast<const void *>(code.entry().bits());
-                EXPECT_EQ(0x1e6f1000u, instruction_at(instructions, 3));
+                EXPECT_EQ(0x1e6f1000u, instruction_at(instructions, 2));
             }
             else if(bits == uint64_t{0x0000000000000000})
             {
                 EXPECT_TRUE(code.constant_pool().empty());
                 const void *instructions =
                     reinterpret_cast<const void *>(code.entry().bits());
-                EXPECT_EQ(0x2f00e400u, instruction_at(instructions, 3));
+                EXPECT_EQ(0x2f00e400u, instruction_at(instructions, 2));
             }
             else if(bits == uint64_t{0x8000000000000000})
             {
@@ -1679,7 +1678,7 @@ def delete_equality():
     {
         PythonJitExecutionFixture fixture;
         fixture.execute_module(L"def inner(x): return x\n"
-                               L"def outer(x): return inner(x)\n");
+                               L"def outer(x, y): return inner(x)\n");
         ThreadState *thread = fixture.thread();
         CodeObject *outer = fixture.code_object(L"outer");
         constexpr int32_t spill_slots = 32;
@@ -1695,20 +1694,29 @@ def delete_equality():
         builder.set_bytecode_state_order(order);
         Block *entry = builder.emplace_block();
         auto arg = builder.emplace_parameter<ParameterInstruction>(entry);
+        auto second = builder.emplace_parameter<ParameterInstruction>(entry);
         auto fp = builder.emplace_parameter<ParameterPointerInstruction>(entry);
         auto lr = builder.emplace_parameter<ParameterPointerInstruction>(entry);
         builder.emplace_instruction<RegisterStoreStackInstruction>(
             entry, StackOffset(offset), x0);
+        // Keep the accumulator live in x21 until the thunk saves it.
+        constexpr PhysicalRegister x21(RegisterClass::GPR, 21);
+        builder.emplace_instruction<RegisterMoveInstruction>(entry, x21, x1);
         // Replace the register copy with the function so only the spill
         // can supply the argument on exit.
         builder.emplace_instruction<RegisterMoveInstruction>(
             entry, x0, PhysicalRegister(RegisterClass::GPR, 20));
 
         auto value = builder.make_instruction<ParameterInstruction>();
+        auto accumulator = builder.make_instruction<ParameterInstruction>();
         auto caller = builder.make_instruction<ParameterPointerInstruction>();
         auto link = builder.make_instruction<ParameterPointerInstruction>();
         std::vector<ProgramValueRef> state(order.size(),
                                            ProgramValueRef(value));
+        state[BytecodeStateOrder::AccumulatorPosition] =
+            ProgramValueRef(accumulator);
+        state[order.position_for_frame_offset(parameter_register(1))] =
+            ProgramValueRef(accumulator);
         state[order.position_for_frame_offset(FrameHeaderPreviousFpOffset)] =
             ProgramValueRef(caller);
         state[order.position_for_frame_offset(
@@ -1716,18 +1724,22 @@ def delete_equality():
         auto exit = builder.make_instruction<ExitToInterpreterInstruction>(
             state, bytecode_length(Bytecode::Enter));
         auto region = builder.make_side_exit_region(
-            std::array{value.id(), caller.id(), link.id()},
+            std::array{value.id(), caller.id(), link.id(), accumulator.id()},
             std::array{exit.id()});
         auto resume = builder.emplace_instruction<
             ResumeInInterpreterWithSideExitInstruction>(
             entry,
             std::array{ProgramValueRef(arg), ProgramValueRef(fp),
-                       ProgramValueRef(lr)},
+                       ProgramValueRef(lr), ProgramValueRef(second)},
             region->id());
         auto *graph = builder.finalize();
 
         HandAssignedLocations locations;
         locations.assign_result(arg.id(), PhysicalLocation::reg(x0));
+        locations.assign_result(second.id(), PhysicalLocation::reg(x1));
+        locations.assign_input(resume,
+                               resume.side_exit_arguments_operand_index + 3,
+                               PhysicalLocation::reg(x21));
         locations.assign_result(
             fp.id(), PhysicalLocation::stack(
                          StackLocation(StackLocationKind::FrameHeader, 0)));
@@ -1744,9 +1756,13 @@ def delete_equality():
             side_exit_targets(aarch64_jit_side_exit_target()));
         ASSERT_TRUE(emission);
         PublishedCode compiled = std::move(emission).value();
+        const auto *header = reinterpret_cast<const TransitionInstruction *>(
+            compiled.constant_pool().data());
+        EXPECT_EQ(2u, header->fp_delta_slots());
+        EXPECT_EQ(spill_slots, header->recovery_frame_slots());
         outer->publish_jit_code(thread->make_internal_raw<JitCodeObject>(
             thread->get_machine(), outer, compiled.code(),
-            select_aarch64_interpreter_tail_jit_entry_thunk(1),
+            select_aarch64_interpreter_tail_jit_entry_thunk(2),
             compiled.constant_pool(), compiled.tagged_value_count(),
             compiled.encoded_code_size(), compiled.frame_layout(),
             compiled.take_reference_maps()));
@@ -1769,7 +1785,7 @@ def delete_equality():
                     return;
                 if(code == seen.outer)
                 {
-                    EXPECT_EQ(Value::from_smi(42), accumulator);
+                    EXPECT_EQ(Value::from_smi(73), accumulator);
                     seen.recovered = fp;
                 }
                 if(code == seen.inner)
@@ -1783,8 +1799,9 @@ def delete_equality():
             },
             &observation);
         vm->start_forcing_safepoints(SafepointAction::ExplicitFullCollection);
-        EXPECT_EQ(Value::from_smi(42),
-                  fixture.call(L"outer", Value::from_smi(42)));
+        EXPECT_EQ(
+            Value::from_smi(42),
+            fixture.call(L"outer", Value::from_smi(42), Value::from_smi(73)));
         vm->stop_forcing_safepoints();
         vm->set_safepoint_callback_for_testing(nullptr, nullptr);
         EXPECT_TRUE(observation.called);
@@ -2356,11 +2373,11 @@ def delete_equality():
 
         const void *emitted =
             reinterpret_cast<const void *>(code.entry().bits());
-        EXPECT_EQ(0x9345fc23u, instruction_at(emitted, 3));
-        EXPECT_EQ(0x9b037c02u, instruction_at(emitted, 4));
-        EXPECT_EQ(0x9b437c03u, instruction_at(emitted, 5));
-        EXPECT_EQ(0xeb82fc7fu, instruction_at(emitted, 6));
-        EXPECT_EQ(0x54000001u, instruction_at(emitted, 7) & 0xff00001fu);
+        EXPECT_EQ(0x9345fc23u, instruction_at(emitted, 2));
+        EXPECT_EQ(0x9b037c02u, instruction_at(emitted, 3));
+        EXPECT_EQ(0x9b437c03u, instruction_at(emitted, 4));
+        EXPECT_EQ(0xeb82fc7fu, instruction_at(emitted, 5));
+        EXPECT_EQ(0x54000001u, instruction_at(emitted, 6) & 0xff00001fu);
 
         EXPECT_EQ(
             static_cast<uint64_t>(Value::from_smi(-42).as.integer),
@@ -4472,17 +4489,17 @@ target = make(42)
         const auto *code =
             reinterpret_cast<const uint32_t *>(emission.value().entry().bits());
         EXPECT_EQ(0xa9bf7bfdu, code[0]);  // stp x29, x30, [sp, #-16]!
-        const auto *body = code + 4;  // frame record, x21 and spill reservation
-        EXPECT_EQ(0xf94012b0u, instruction_at(body, 0));  // ldr x16, [x21, #32]
+        const auto *body = code + 3;      // frame record and spill reservation
+        EXPECT_EQ(0xf94013b0u, instruction_at(body, 0));  // ldr x16, [x29, #32]
         EXPECT_EQ(0xaa1003f1u, instruction_at(body, 1));  // mov x17, x16
         EXPECT_EQ(0xaa1103f1u, instruction_at(body, 2));  // mov x17, x17
-        EXPECT_EQ(0xf81002b1u,
-                  instruction_at(body, 3));  // stur x17, [x21, #-256]
-        EXPECT_EQ(0xfd4012beu, instruction_at(body, 4));  // ldr d30, [x21, #32]
+        EXPECT_EQ(0xf81003b1u,
+                  instruction_at(body, 3));  // stur x17, [x29, #-256]
+        EXPECT_EQ(0xfd4013beu, instruction_at(body, 4));  // ldr d30, [x29, #32]
         EXPECT_EQ(0x1e6043dfu, instruction_at(body, 5));  // fmov d31, d30
         EXPECT_EQ(0x1e6043ffu, instruction_at(body, 6));  // fmov d31, d31
-        EXPECT_EQ(0xfc1002bfu,
-                  instruction_at(body, 7));  // stur d31, [x21, #-256]
+        EXPECT_EQ(0xfc1003bfu,
+                  instruction_at(body, 7));  // stur d31, [x29, #-256]
     }
 
     TEST(AArch64Execution, EmitsManagedFrameRelativeStackTransfers)
@@ -4515,10 +4532,10 @@ target = make(42)
         const auto *code =
             reinterpret_cast<const uint32_t *>(emission.value().entry().bits());
         EXPECT_EQ(0xa9bf7bfdu, code[0]);  // stp x29, x30, [sp, #-16]!
-        const auto *body = code + 4;  // frame record, x21 and spill reservation
-        EXPECT_EQ(0xf94012a1, instruction_at(body, 0));
-        EXPECT_EQ(0xf81f82a1, instruction_at(body, 1));
-        EXPECT_EQ(0xf85f82a0, instruction_at(body, 2));
+        const auto *body = code + 3;      // frame record and spill reservation
+        EXPECT_EQ(0xf94013a1, instruction_at(body, 0));
+        EXPECT_EQ(0xf81f83a1, instruction_at(body, 1));
+        EXPECT_EQ(0xf85f83a0, instruction_at(body, 2));
         EXPECT_EQ(0x910003bfu, body[3]);  // mov sp, x29
         EXPECT_EQ(0xa8c17bfdu, body[4]);  // ldp x29, x30, [sp], #16
         EXPECT_EQ(0xd65f03c0u, body[5]);  // ret
@@ -4575,15 +4592,15 @@ target = make(42)
         const auto *code =
             reinterpret_cast<const uint32_t *>(emission.value().entry().bits());
         EXPECT_EQ(0xa9bf7bfdu, code[0]);  // stp x29, x30, [sp, #-16]!
-        const auto *body = code + 4;  // frame record, x21 and spill reservation
-        EXPECT_EQ(0xfd4012a1u, instruction_at(body, 0));
+        const auto *body = code + 3;      // frame record and spill reservation
+        EXPECT_EQ(0xfd4013a1u, instruction_at(body, 0));
         EXPECT_EQ(0x1e612822u, instruction_at(body, 1));
         EXPECT_EQ(0x1e613843u, instruction_at(body, 2));
         EXPECT_EQ(0x1e620864u, instruction_at(body, 3));
         EXPECT_EQ(0x1e621884u, instruction_at(body, 4));
         EXPECT_EQ(0x1e604085u, instruction_at(body, 5));
-        EXPECT_EQ(0xfc1f82a5u, instruction_at(body, 6));
-        EXPECT_EQ(0xfc5f82a0u, instruction_at(body, 7));
+        EXPECT_EQ(0xfc1f83a5u, instruction_at(body, 6));
+        EXPECT_EQ(0xfc5f83a0u, instruction_at(body, 7));
         EXPECT_EQ(0x910003bfu, body[8]);   // mov sp, x29
         EXPECT_EQ(0xa8c17bfdu, body[9]);   // ldp x29, x30, [sp], #16
         EXPECT_EQ(0xd65f03c0u, body[10]);  // ret
@@ -6669,8 +6686,8 @@ subtract(5.0, 2.0)
         ASSERT_EQ(sizeof(NegativeZeroBits), code.constant_pool().size());
         const void *instructions =
             reinterpret_cast<const void *>(code.entry().bits());
-        EXPECT_EQ(0x90000000u, instruction_at(instructions, 3) & 0x9f000000u);
-        EXPECT_EQ(0x91000000u, instruction_at(instructions, 4) & 0xffc00000u);
+        EXPECT_EQ(0x90000000u, instruction_at(instructions, 2) & 0x9f000000u);
+        EXPECT_EQ(0x91000000u, instruction_at(instructions, 3) & 0xffc00000u);
 
         Value result;
         result.as.integer = static_cast<int64_t>(

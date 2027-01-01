@@ -205,10 +205,21 @@ generate graph-style instruction views speculatively.
 BeginTransition
     attribute:
         scratch_slot_count : uint32_t
+        fp_delta_slots : uint32_t
+        recovery_frame_slots : uint32_t
 ```
 
-It has no operands or result. The executor reads it before dispatching the
-remaining entries and grows the current thread's scratch buffer when necessary.
+The [AArch64 emitter](../src/jit/aarch64_cfg_emitter.cpp) fills the last
+two words before adding the program to the constant pool. They measure
+the distances from the compiled FP to the destination interpreter FP and
+to the bottom of the combined recovery area, respectively. The shared
+thunk loads both counts after saving the registers. Stack operands are
+already relative to the destination FP, so the executor receives the
+adjusted pointer and applies no further displacement.
+
+The header has no operands or result. Before dispatching the remaining
+entries, the executor reads the scratch count and grows the current
+thread's scratch buffer when necessary.
 The count may be zero. Because the header occupies one
 `TransitionInstruction`, the first dispatched instruction begins at the next
 entry.
@@ -416,7 +427,7 @@ A published transition program is a self-delimiting sequence in immutable
 code-object metadata:
 
 ```text
-BeginTransition {scratch_slot_count = N}
+BeginTransition {scratch_slot_count = N, fp_delta_slots = D, recovery_frame_slots = R}
 ...
 terminal handoff
 ```

@@ -28,26 +28,22 @@ boundary:
 
 ```text
 function on entry    -> x20 (compiled body requires it only with free variables)
-compiled frame base  -> x21 (when framed)
 active ThreadState * -> x25
 native stack pointer  -> sp
-native frame pointer  -> x29
+native and compiled FP -> x29
 parameter 0..7       -> x0..x7
 parameter i >= 8     -> [entry SP + 8 * (i - 8)]
 result               -> x0
 ```
 
-`x25` is the fixed Clover JIT thread register. The active `ThreadState *` is
-reserved machine context alongside the managed frame pointer in `x21`; it is
-not a Python argument, Core SSA value, bytecode-state position, Snapshot value,
-allocator member, or backend scratch register. Every compiled function
-preserves it simply by never writing it. Cross-engine entry installs it and
-ordinary platform-ABI calls preserve it.
+The active `ThreadState *` stays in `x25` throughout compiled execution.
+Cross-engine entry installs it and ordinary platform-ABI calls preserve it.
 
-A framed function copies `x29` into reserved register `x21` for
-frame-relative addressing. A frameless leaf leaves `sp` and `x29`
-untouched. Compiled code may reuse `x22`, `x23` and `x24`. Interpreter
-resume reloads the caller's code object and bytecode position from
+A framed function uses `x29` directly for frame-relative addressing.
+A frameless leaf leaves `sp` and `x29` untouched. Compiled code can allocate
+`x21` through `x24`. The interpreter uses `x21` as the explicit frame pointer
+argument to its C++ handlers. Interpreter resume restores this argument
+from `x29` and reloads the caller's code object and bytecode position from
 its frame and the dispatch table from the thread.
 
 The initial JIT relies on inlining to eliminate boxing. It does not introduce
@@ -156,10 +152,10 @@ allocated value. Managed calls inherit the active thread context. Native-helper
 lowering adds physical source `x25` to its argument shuffle when producing the
 platform-ABI `x0` thread argument.
 
-The ordinary GPR allocation set is `x0` through `x15`, followed by `x19`,
-`x20`, `x22`, `x23`, `x24`, and `x26` through `x28`. Registers `x16` and `x17`
-are backend scratch; `x18` is platform-reserved; `x21` and `x25` are fixed JIT
-context; and `x29`, `x30`, and `sp` keep their architectural roles.
+The 25 allocatable GPRs are `x0` through `x15`, `x19` through `x24`, and
+`x26` through `x28`. Registers `x16` and `x17` are backend scratch.
+The platform reserves `x18`. The JIT reserves `x25` for the thread,
+`x29` for the frame pointer and `x30` for the link register.
 
 Mapped calls reserve every allocatable register at Late, including the
 fixed result in `x0`. Every mapped call also clobbers the entire
@@ -297,18 +293,26 @@ a sentinel to the test.
 
 ## Side-Exit Register-Save Thunk
 
-The cold block reserves enough space for the spill sources and the
-interpreter destination. It sets `x21` to the recovered interpreter FP.
+The cold block addresses its [transition program](jit-transition-program.md)
+in `x16` and branches to the shared thunk. The thunk saves all
+allocator-visible registers, including `x21`, before reading two counts
+from `BeginTransition`. Both measure eight-byte slots below `x29`.
+
+- `fp_delta_slots` gives the distance D to the interpreter FP. The thunk
+  keeps this FP in `x21` across the C++ call.
+- `recovery_frame_slots` gives the distance to SP. It is the larger of
+  the compiled frame extent and D plus the interpreter's below-FP slots.
+  This keeps all spill sources available throughout recovery.
+
 The recovered FP is D slots below the compiled FP. The transition program
 rebases every stack source by D before resolving parallel moves. With
 eleven parameters, compiled `fp[2]` and recovered `fp[10]` both name
 argument 8. An unchanged argument needs no move. Reassigned arguments
 still participate in recovery, including cycles between stack slots.
 
-The side-exit thunk saves the allocator-visible registers, then calls the
-transition executor with the thread, program and destination FP. The
-executor restores the interpreter frame and returns the accumulator in
-`x0`. The thunk installs `x21` in `x29` and branches to
+The thunk calls the transition executor with the thread, program and
+destination FP. The executor restores the interpreter frame and returns
+the accumulator in `x0`. The thunk installs `x21` in `x29` and branches to
 `cl_interpreter_resume`.
 
 ## Returns
@@ -318,8 +322,8 @@ machine link. The interpreter continuation restores its own stack extent,
 marker and dispatch state. Caller cleanup works for every supported arity.
 
 An interpreted callee returns with SP pointing at its argument vector
-and `x29` restored. A framed compiled caller must restore `x21` from
-`x29` and reset SP from its own frame extent. The
+and `x29` restored. A framed compiled caller resets SP using `x29` and
+its own frame extent. The
 [test caller](../tests/aarch64_test_entry.S) checks the returned SP
 before cleanup. Production emission of indirect calls remains planned.
 
@@ -377,8 +381,8 @@ compiled unwinding and stack walking.
   mechanism for avoiding boxing.
 - `x25` contains the active `ThreadState *` throughout compiled execution. It
   is reserved machine context, not an allocator-visible value.
-- Framed code uses `x21` as its frame base. On recovery it points at
-  the destination interpreter frame.
+- Framed code uses `x29` as its frame base. The side-exit thunk saves
+  the allocated value in `x21` before using it for the interpreter FP.
 - Frame allocation and spills use the native stack. The machine record
   holds the incoming FP and LR.
 - Compiled arguments zero through seven use `x0` through `x7`. Ordinary

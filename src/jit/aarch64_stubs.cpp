@@ -121,12 +121,11 @@ namespace cl::jit
             for(int i = 0; i < 16; i += 2)
                 a.emit_load_store_pair(op, XRegister(i), XRegister(i + 1),
                                        thread, i * 8);
-            for(int i: {19, 22, 26})
+            for(int i: {19, 21, 23, 26})
                 a.emit_load_store_pair(op, XRegister(i), XRegister(i + 1),
                                        thread, i * 8);
-            for(int i: {24, 28})
-                a.emit_load_store_unsigned_offset(op, XRegister(i), thread,
-                                                  i * 8);
+            a.emit_load_store_unsigned_offset(op, XRegister(28), thread,
+                                              28 * 8);
             for(int i = 0; i < 30; i += 2)
             {
                 if(i >= 8 && i < 16)

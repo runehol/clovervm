@@ -218,8 +218,8 @@ entry path and planned call transport are described separately in
 [AArch64 JIT Calling Convention](aarch64-jit-calling-convention.md).
 The active `ThreadState *` is reserved execution context rather than an SSA
 entry value. On AArch64 it remains in fixed `x25` throughout compiled
-execution, the current managed frame remains in fixed `x21`, and native `sp`
-and `x29` retain their platform meanings. Tagged Python arguments zero through
+execution. Framed functions use `x29` directly as the compiled frame pointer
+and can allocate `x21`. Tagged Python arguments zero through
 seven use `x0` through `x7`. Native-helper lowering moves `x25` into platform
 argument register `x0` when calling a helper whose first C ABI argument is
 `ThreadState *`.

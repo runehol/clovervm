@@ -76,7 +76,11 @@ namespace cl::jit
         instructions.push_back(
             TransitionInstruction::resume_interpreter(code_object, 0));
 
+        instructions.front().set_frame_adjustments(6, 32);
         instructions.front().set_scratch_slot_count(4);
+
+        EXPECT_EQ(6u, instructions.front().fp_delta_slots());
+        EXPECT_EQ(32u, instructions.front().recovery_frame_slots());
 
         EXPECT_EQ(4u, instructions.front().scratch_slot_count());
         EXPECT_EQ(TransitionInstructionKind::Transfer, instructions[1].kind());
@@ -210,14 +214,16 @@ namespace cl::jit
         std::vector<TransitionInstruction> instructions =
             std::move(builder).finalize();
 
-        EXPECT_EQ("transition {\n"
-                  "  0: begin_transition {scratch_slots = 1}\n"
-                  "  1: transfer scratch[0], register_file[1]\n"
-                  "  2: transfer stack[-3], scratch[0]\n"
-                  "  3: resume_interpreter "
-                  "{code_object = <embedded>, resume_pc_offset = 0}\n"
-                  "}\n",
-                  format_transition_program(instructions));
+        EXPECT_EQ(
+            "transition {\n"
+            "  0: begin_transition {scratch_slots = 1, fp_delta_slots = 0, "
+            "recovery_frame_slots = 0}\n"
+            "  1: transfer scratch[0], register_file[1]\n"
+            "  2: transfer stack[-3], scratch[0]\n"
+            "  3: resume_interpreter "
+            "{code_object = <embedded>, resume_pc_offset = 0}\n"
+            "}\n",
+            format_transition_program(instructions));
     }
 
     TEST(TransitionProgram, FormatsBoxF64)
@@ -232,14 +238,16 @@ namespace cl::jit
         std::vector<TransitionInstruction> instructions =
             std::move(builder).finalize();
 
-        EXPECT_EQ("transition {\n"
-                  "  0: begin_transition {scratch_slots = 2}\n"
-                  "  1: box_f64 register_file[32]\n"
-                  "  2: transfer scratch[0], scratch[1]\n"
-                  "  3: resume_interpreter "
-                  "{code_object = <embedded>, resume_pc_offset = 0}\n"
-                  "}\n",
-                  format_transition_program(instructions));
+        EXPECT_EQ(
+            "transition {\n"
+            "  0: begin_transition {scratch_slots = 2, fp_delta_slots = 0, "
+            "recovery_frame_slots = 0}\n"
+            "  1: box_f64 register_file[32]\n"
+            "  2: transfer scratch[0], scratch[1]\n"
+            "  3: resume_interpreter "
+            "{code_object = <embedded>, resume_pc_offset = 0}\n"
+            "}\n",
+            format_transition_program(instructions));
     }
 
 }  // namespace cl::jit

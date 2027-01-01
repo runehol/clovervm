@@ -840,8 +840,8 @@ exercise this path with published maps. The
 [AArch64 execution tests](../tests/test_aarch64_execution.cpp) also call
 the [shared poll stub](aarch64-jit-calling-convention.md#shared-poll-stub)
 from a hand-assembled caller inside a managed entry. A full collection
-marks the caller's exact code object and moves three independent objects.
-The caller resumes with the forwarded addresses in `x0`, `x24` and `fp[-1]`.
+marks the caller's exact code object and moves four independent objects.
+The caller resumes with the forwarded addresses in `x0`, `x21`, `x24` and `fp[-1]`.
 
 For an explicit `PollWithRefMap`, the [emitter](../src/jit/aarch64_cfg_emitter.cpp)
 requires a frame to preserve the incoming LR. It loads the VM's pending

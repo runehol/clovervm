@@ -360,6 +360,9 @@ namespace cl::jit
                 emit_side_exit_transition_program(
                     *graph->storage(), state_order,
                     {first_region, {TransitionLocation::register_file(0)}});
+            const uint32_t extent =
+                2 + code_object->get_interpreter_below_fp_slots();
+            expected.front().set_frame_adjustments(2, extent);
             const bool separate_exits =
                 change == Change::RecoveryLocation || change == Change::Region;
             if(separate_exits)
@@ -370,6 +373,7 @@ namespace cl::jit
                     emit_side_exit_transition_program(
                         *graph->storage(), state_order,
                         {second_region, {source}});
+                other.front().set_frame_adjustments(2, extent);
                 expected.insert(expected.end(), other.begin(), other.end());
             }
             EXPECT_TRUE(std::ranges::equal(code.constant_pool(),
@@ -404,12 +408,10 @@ namespace cl::jit
             ASSERT_EQ(separate_exits ? 2u : 1u, exits.size());
             ASSERT_EQ(change == Change::ForwardedName ? 1u : 2u,
                       targets.size());
-            // Each cold block reserves its recovery area before loading
-            // the transition program. Branches must reach the same block
-            // exactly when the two guards share a binding.
+            // The first instruction in each cold block addresses its program.
             EXPECT_EQ(separate_exits, targets.front() != targets.back());
-            EXPECT_LE(targets.front(), exits.front());
-            EXPECT_LE(targets.back(), exits.back());
+            EXPECT_EQ(targets.front(), exits.front());
+            EXPECT_EQ(targets.back(), exits.back());
             if(separate_exits)
                 EXPECT_GT(targets.back(), exits.front());
         };

@@ -5,7 +5,7 @@
 
 namespace cl::jit
 {
-    inline constexpr XRegister AArch64ManagedFramePointerRegister{21};
+    inline constexpr XRegister AArch64FramePointerRegister{29};
     inline constexpr XRegister AArch64InterpreterPcRegister{22};
     inline constexpr XRegister AArch64CodeObjectRegister{24};
     inline constexpr XRegister AArch64ThreadStateRegister{25};

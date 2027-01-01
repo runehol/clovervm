@@ -96,8 +96,8 @@ interpreter_entry CL_ASM_SYMBOL(cl_aarch64_jit_tail_enter_interpreter_4), 4
 interpreter_entry CL_ASM_SYMBOL(cl_aarch64_jit_tail_enter_interpreter_6), 6
 interpreter_entry CL_ASM_SYMBOL(cl_aarch64_jit_tail_enter_interpreter_8), 8
 
-// The cold block has reserved both layouts and set x21 to the destination
-// FP. Preserve the register file until the parallel moves consume it.
+// x16 points to BeginTransition. Preserve all allocated registers before
+// computing the interpreter frame and stack pointers.
 .globl CL_ASM_SYMBOL(cl_aarch64_jit_side_exit)
 CL_ASM_HIDDEN(cl_aarch64_jit_side_exit)
 CL_ASM_SYMBOL(cl_aarch64_jit_side_exit):
@@ -113,8 +113,8 @@ CL_ASM_SYMBOL(cl_aarch64_jit_side_exit):
     stp x12, x13, [x25, #96]
     stp x14, x15, [x25, #112]
     stp x19, x20, [x25, #152]
-    stp x22, x23, [x25, #176]
-    str x24, [x25, #192]
+    stp x21, x22, [x25, #168]
+    stp x23, x24, [x25, #184]
     stp x26, x27, [x25, #208]
     str x28, [x25, #224]
 
@@ -132,8 +132,12 @@ CL_ASM_SYMBOL(cl_aarch64_jit_side_exit):
     stp d26, d27, [x25, #464]
     stp d28, d29, [x25, #480]
 
-    // Execute x16's transition program against the destination interpreter frame. The
-    // executor returns the recovered tagged accumulator in x0.
+    // BeginTransition words 1 and 2 count slots below the compiled FP.
+    // Reserve both layouts while the executor reads the compiled spills.
+    ldp w9, w10, [x16, #4]
+    sub x21, x29, x9, lsl #3
+    sub sp, x29, x10, lsl #3
+
     mov x0, x25  // ThreadState *
     mov x1, x16  // const TransitionInstruction * selected by the side exit
     mov x2, x21  // Value * for the destination interpreter frame

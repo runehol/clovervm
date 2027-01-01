@@ -792,8 +792,9 @@ check alignment and signed 16-bit slot range **after** adding the delta
 in wide signed arithmetic. [Stack locations](../src/jit/transition_program.h)
 already support positive offsets.
 
-The cold block keeps SP at the lower of the two frame boundaries until
-the executor consumes the source slots. Parallel assignment preserves
+The shared side-exit thunk uses the transition header to set SP to the
+lower of the two frame boundaries until the executor consumes the source
+slots. Parallel assignment preserves
 the incoming FP and LR even when parameter stores overlap them. The
 executor then installs bytecode state and returns the accumulator.
 `cl_interpreter_resume` restores SP from the recovered FP and code object
@@ -802,9 +803,9 @@ checks the next callee's FP before the caller's epilogue can mask an error.
 
 ### Addressing JIT spills from SP
 
-Using `x29` as both the native and compiled frame pointer could free
-`x21` for allocation. Independently, a fixed SP below the aligned spill
-area gives the backend a second addressing base.
+The JIT uses `x29` as both the native and compiled frame pointer, freeing
+`x21` for allocation. A fixed SP below the aligned spill area could give
+the backend a second addressing base.
 
 The [AArch64 emitter](../src/jit/aarch64_cfg_emitter.cpp)
 checks direct stack accesses against the managed FP. The
