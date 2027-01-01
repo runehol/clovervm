@@ -155,6 +155,8 @@ predates that additional test.
 - [x] Add the VM's direct-mapped reference map cache. Keep lookups read-only
   throughout stack walks. Require exclusive access to publish and
   unpublish entries. Verify that tombstones preserve colliding maps.
+- [x] Return the exact borrowed `JitCodeObject` alongside a JIT map on
+  both lookup paths. Allow maps without an owner in the cache.
 - [ ] Check the linked static adapter range before slab lookup. Verify
   adapter lookup on both ports without JIT slabs.
 - [ ] Use static intrinsic and extension adapters on both ports. Verify

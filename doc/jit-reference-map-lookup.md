@@ -7,11 +7,11 @@
 | Implementation | Partial. The VM caches JIT reference maps by exact return PC. Static adapter lookup remains planned. |
 | Scope | Shared executable range lookup, exact reference maps and cache lifecycle for static adapters and JIT code |
 | Owning layers | The runtime owns map construction, lookup and the per-VM cache. Assembly supplies adapter labels. Each JIT code object owns its compiled maps. |
-| Validated against | `4363c9a2` (2027-01-01) |
+| Validated against | `31dc67cd` (2027-01-01) |
 | Supersedes | N/A |
 
-Given a return PC, the stack walker needs either a pointer to a complete
-reference map or an answer that this PC has no registered map. A cache hit
+Given a return PC, the stack walker needs the exact reference map and
+any compiled object it must keep alive. A cache hit
 should take one PC comparison. An empty bucket should rule out every PC
 that hashes there, including native return addresses we have never seen.
 
@@ -75,7 +75,7 @@ to reject gaps.
 | `VirtualMachine` | Full executable address span of a JIT slab | Borrowed `CodeCacheSlab *` |
 | `CodeCacheSlab` | `[start, start + encoded_code_size)` | Borrowed `const JitCodeObject *` |
 
-The [VM creates a code cache per thread](../src/runtime/virtual_machine.cpp#L760).
+The [VM creates a code cache per thread](../src/runtime/virtual_machine.cpp#L767).
 Each regular thread cache registers the full slab once at its executable
 address and removes it at destruction. Separate writable aliases and the
 private AArch64 helper cache stay outside the index. A constant pool,
@@ -96,9 +96,20 @@ path stays separate because an empty reference map cache bucket says
 nothing about exception coverage.
 
 [Uncached map lookup](../src/runtime/virtual_machine.cpp#L688) searches
-the object's table for the exact return PC without adjustment. It returns
-a borrowed header even for a map with no roots. A missing object or map
-returns `nullptr`. The stack walker must reject a miss at a known safepoint.
+the object's table for the exact return PC without adjustment. Cached and
+uncached lookups return the same [`ReferenceMapLookup`](../src/runtime/virtual_machine.h#L69)
+by value. Both pointers are borrowed.
+
+| Result | `map` | `owner` |
+|---|---|---|
+| No exact map, including an unmapped instruction inside JIT code | Null | Null |
+| Compiled continuation, including a map with zero roots | Header | Exact `JitCodeObject` |
+| Static adapter continuation (planned) | Header | Null |
+
+On a miss the walker continues without a second lookup to classify the
+frame. The execution protocol must supply maps for every collecting site.
+On a hit the future walker will visit the owner if present and scan the
+map even when the owner is null. The cache itself keeps no object alive.
 
 When static adapters are available, check their linked half-open range
 before slab lookup and search their table directly for PCs in that range.
@@ -111,25 +122,26 @@ share ordinary, non-atomic entries because the VM keeps the lookup data
 stable until all walkers finish. The collector can still repair the root
 slots described by the maps.
 
-The [VM](../src/runtime/virtual_machine.h#L115) uses a
-[`DirectMappedPcCache<uint32_t, 1024>`](../src/runtime/direct_mapped_pc_cache.h).
-Each slot holds a machine PC and a borrowed pointer to the header, 16 bytes
-on a 64-bit host. The array occupies 16 KiB per VM. Zero and all ones are
-reserved PC keys.
+The [VM](../src/runtime/virtual_machine.h#L124) uses a
+[`DirectMappedPcCache<ReferenceMapLookup, 1024>`](../src/runtime/direct_mapped_pc_cache.h).
+Each slot holds the PC, map header pointer and owner pointer. That costs
+24 bytes per slot and 24 KiB per VM on a 64-bit host. The sorted per-object
+table still uses 16 bytes per entry. Only the key determines occupancy,
+so the generic cache can also store a null pointer as a valid payload.
 
-The cache accepts a payload type and a power-of-two capacity of at least
+The cache accepts a trivially copyable payload type and a power-of-two capacity of at least
 two. It multiplies the full PC by `0x9e3779b97f4a7c15` modulo 2⁶⁴ and uses
 the high log₂(capacity) bits as the index. The compiler derives the shift
 from the capacity. With 1,024 entries the shift is 54.
 
-| Cached PC | Map pointer | Meaning |
+| Cached PC | Payload | Meaning |
 |---|---|---|
-| Zero | Null | No registered PC hashes here |
-| Valid PC | Header address | One representative of this bucket |
-| All ones | Null | Tombstone. The bucket may still contain registered PCs |
+| Zero | `T{}` | No registered PC hashes here |
+| Valid PC | Published value | One representative of this bucket |
+| All ones | `T{}` | Tombstone. The bucket may still contain registered PCs |
 
 The walker supplies a valid, normalized return PC. A match returns its
-payload directly. An empty bucket returns `nullptr` without a range lookup.
+payload directly. An empty bucket returns `T{}` without a range lookup.
 A collision or tombstone takes the uncached path. Return its result
 directly, leaving the bucket unchanged on both success and failure.
 
@@ -140,17 +152,18 @@ writers with exclusive access outside stack walks can change the cache.
 The emitter must bind each mapped return PC to a continuation instruction
 inside the encoded code range. This keeps cache hits consistent with slab
 lookup. The constructor registers the object in its slab and
-[publishes every entry](../src/runtime/virtual_machine.cpp#L694) before
+[publishes every entry](../src/runtime/virtual_machine.cpp#L699) before
 the code can run. Future static adapters must publish their PCs
 before the first call and keep the table alive while reachable.
 
 During [JitCodeObject destruction](../src/jit/jit_code_object.cpp#L56),
 the hook removes the object from its slab and calls
-[`unpublish_reference_maps`](../src/runtime/virtual_machine.cpp#L701)
+[`unpublish_reference_maps`](../src/runtime/virtual_machine.cpp#L707)
 before freeing storage. The cache replaces each matching
-`(pc, header address)` pair with a tombstone and leaves other pairs untouched.
+`(pc, header address, owner)` triple with a tombstone and leaves other
+entries untouched.
 Keep the indexes available through heap teardown,
-following the [VM's code cache destruction order](../src/runtime/virtual_machine.h#L601).
+following the [VM's code cache destruction order](../src/runtime/virtual_machine.h#L613).
 
 For example, compiled calls A and B hash to the same bucket. Publishing B
 displaces A. Looking up A finds its map through the slab and leaves B
@@ -165,8 +178,8 @@ capacity and hash. Defer explicit rebuilds until measurements justify them.
 
 This is the lookup work in [stage 4](single-stack-implementation-plan.md#4-enable-compiled-safepoints-and-direct-calls).
 [Executing code lifetime](single-stack-interpreter.md#lifetime-of-compiled-code)
-is a separate decision. The map contains no owner pointer. Unpublish its entry
-only once reclamation is permitted.
+is a separate decision. The cached owner pointer is weak. Unpublish the
+object's maps only once reclamation is permitted.
 
 - [x] **Pack the JIT maps in place.** Preserve absolute return PCs, validate
   representability and test standalone decoding, empty, register-only,
@@ -189,9 +202,10 @@ only once reclamation is permitted.
   of map presence. [Tests](../tests/test_jit_code_object.cpp) cover exact
   hits, empty maps, unmapped instructions, native misses and reclamation.
 - [x] **Add the direct-mapped cache.** [Cache tests](../tests/test_direct_mapped_pc_cache.cpp)
-  cover fast misses, pair matching, collisions, tombstones and parallel
+  cover fast misses, payload matching, collisions, tombstones and parallel
   readers. [VM tests](../tests/test_jit_code_object.cpp) compare cached and
-  uncached JIT lookups and verify that collection removes dead entries.
+  uncached maps and owners, exercise a null owner on a cache hit and verify
+  that collection removes dead entries.
 - [ ] **Connect static adapter lookup.** Check the linked adapter range
   directly before slab lookup. Test linked continuation labels on both
   ports with the JIT off and no slabs. Verify adapter/JIT cache collisions.

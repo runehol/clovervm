@@ -26,8 +26,12 @@ it must read the repaired copy. A stale copy in a dead location is harmless.
 | Active poll | The current frame resumes at the poll continuation | Tagged spills, incoming parameters, staged outgoing arguments and saved GPRs |
 | Suspended call | The caller resumes after the callee returns | Tagged spills and incoming parameters |
 
-The [caller code cell](#protecting-the-frame-header) is a structural root
-that the frame walker visits separately. [Side exits](jit-side-exit-lowering.md) reconstruct Python
+The [VM lookup](jit-reference-map-lookup.md#shared-executable-range-lookup)
+returns a borrowed compiled owner alongside the map. The single-stack
+walker will root this owner separately. References below to a caller code
+cell at FP + 16 and a four-word header describe the older dual-stack
+proposal. The [single-stack layout](single-stack-interpreter.md#stack-walking-and-collection)
+supersedes those parts. [Side exits](jit-side-exit-lowering.md) reconstruct Python
 state. A reference map needs no variable names, interpreter destinations
 or boxing recipes. A value needed only by a later side exit still counts
 as live. The [bytecode translator](../src/jit/core_bytecode_translator.cpp)
@@ -546,11 +550,10 @@ gaps and touching definitions, even on slices with no occurrences.
 There is no extra traversal of the graph or the assigned slices.
 
 The map stores each live tagged location by value. Entry order has no
-significance. Publication skips the frame header because the
-[frame walker](../src/memory/managed_frame_roots.h) visits the tagged
-caller code cell at `FrameHeader(16)` independently of SSA liveness.
-The other header words are raw. A live copy of the caller code in a
-spill or a poll register still needs its own entry.
+significance. Publication skips the frame record. Its previous FP and
+return PC are raw machine words. The walker gets the compiled owner from
+the exact return PC. Any live tagged copy in a spill or poll register
+still needs its own entry.
 
 ### Example with reordered IDs
 
@@ -764,8 +767,8 @@ sorted by absolute PC. The ID and opcode stay in the compiler.
 
 `lookup(return_pc)` uses binary search and returns a borrowed pointer to
 the header or `nullptr` if the exact PC is absent. A map with no roots
-still has a header. The stack walker must treat a miss at a known
-safepoint as fatal. Given a non-null pointer, `decode_reference_map`
+still has a header. The execution protocol must provide a map for every
+collecting site. Given a non-null pointer, `decode_reference_map`
 returns a `ReferenceMapView` with the highest slot,
 a register mask and a borrowed span of bitmap words.
 
@@ -822,7 +825,7 @@ remain unchanged during collection.
 
 **Proposed runtime protocol.** The table and its lookup API are available.
 The [managed frame walker](../src/memory/managed_frame_roots.h) currently
-treats every active frame as interpreted. Executable stops still need
+visits only interpreted frames. Executable stops still need
 instruction emission, publication of the stopped frame, root scanning
 and resumption from the repaired cells.
 
@@ -832,24 +835,15 @@ fused closure entry and native reentry are separate extensions.
 
 ### Finding a map from a stopped frame
 
-On the dual-stack VM, the tagged owner identifies the execution mode.
-The top frame gets its owner from the published state. For each older
-frame, the **younger managed frame** supplies the caller's owner in the
-[header](../src/bytecode/code_object.h) at FP + 16. This is an ordinary
-tagged `Value` slot. Its native layout selects the scan.
+The [single-stack walk](single-stack-interpreter.md#stack-walking-and-collection)
+identifies interpreted frames by their marker or resume PC. For other
+frames the planned walker will use the [VM lookup](jit-reference-map-lookup.md#shared-executable-range-lookup)
+with the normalized machine PC. A miss skips the frame. A hit supplies a
+map header and an optional borrowed `JitCodeObject` pointer.
 
-| Owner layout | How to scan that activation |
-|---|---|
-| `NativeLayoutId::CodeObject` | Use the interpreter's parameter, local, temporary and continuation layout. |
-| `NativeLayoutId::JitCodeObject` | Look up the exact machine continuation in this compiled version's reference map table. |
-
-The saved owner roots the executing version even if the same bytecode
-has another compiled version. Interpreter recovery also needs a traced
-link from that version to its bytecode owner. Neither scanning nor
-unwinding needs a global PC registry to discover the owner.
-
-Only committed managed frames have this header. Native stack words
-must never be interpreted as managed headers.
+An active compiled frame must root that exact object even when its map
+contains no roots. An adapter can supply a map without a compiled owner.
+The lookup result alone does not root the object.
 
 ### Continuation placement
 
@@ -872,18 +866,13 @@ Both types of stop use the same [binding mechanism](#registering-continuations).
    `JitCodeObject`, incoming LR and writable register image. It saves
    allocated registers before using them as scratch. In particular,
    `x24` can contain a live value.
-2. For a compiled activation, binary-search its table for the exact
-   continuation. A miss is a broken VM invariant. Even a stop with no
-   roots has an entry. The subtraction of one byte used by
-   [interpreter exception dispatch](../src/runtime/interpreter.cpp)
-   for protected ranges does not apply.
+2. Use the exact continuation without subtracting one byte. Skip unmapped
+   native frames. For a mapped frame, visit the compiled owner if present.
 3. Visit the selected stack cells and any selected saved GPR cells
    through their writable addresses. Resume from the repaired storage.
    Lookup and scanning allocate nothing and invoke no managed code.
-4. Visit the structural caller owner at FP + 16 once, then follow the
-   previous FP. Stop at the sentinel. Otherwise dispatch on the repaired
-   owner's layout. A compiled caller uses the saved PC at FP + 8.
-   FP + 24 is the separate interpreter continuation.
+4. Follow the native frame record. The saved FP and return PC describe
+   the caller. Stop at the outermost return marker.
 
 ### First executable poll
 
@@ -919,11 +908,8 @@ with a relocated object.
    mapped outgoing cells and saved GPRs.
    Pass their actual addresses as [`HeapReferenceSlot`](../src/memory/heap_reference_slot.h)
    views. Never run the interpreter locals or continuation scan over raw
-   spills. Visit the caller code cell at FP + 16 exactly once as a
-   structural root, even if allocation also names that tagged location.
-   Exclude that exact cell from the bitmap. A separately live copy in a
-   spill or register still needs its own entry. Follow the repaired caller
-   code cell and previous FP into the interpreter walk. A standalone test
+   spills. Use the returned owner to keep the active compiled object
+   alive and follow the native record to the caller. A standalone test
    frame outside the thread's managed stack requires its own valid
    publication protocol before it may execute a collecting poll.
 
@@ -1082,6 +1068,9 @@ before inspecting a header, such as distinguished adapter returns.
   and supplies its own table.
 
 ## Possible frame elision
+
+This earlier proposal predates the [implemented PC indexes](jit-reference-map-lookup.md#shared-executable-range-lookup)
+and the single-stack calling convention.
 
 Keep the [four-word header](#caller-owned-frame-setup) as the baseline.
 Machine IR needs neither a global registry nor a change
