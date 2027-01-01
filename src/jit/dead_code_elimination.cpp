@@ -23,10 +23,8 @@ namespace cl::jit
         bool instruction_can_be_eliminated(const Instruction &instruction)
         {
             return instruction.result_class() != ResultClass::None &&
-                   !has_any_effects(
-                       instruction_kind_metadata(instruction.kind())
-                           .may_effects,
-                       NonEliminableEffects);
+                   !has_any_effects(instruction.effects(),
+                                    NonEliminableEffects);
         }
 
         class DeadCodeRewrite

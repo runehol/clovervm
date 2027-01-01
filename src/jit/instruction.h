@@ -945,11 +945,14 @@ namespace cl::jit
                 EffectProfile::TerminateBlock);
         }
 
+        EffectProfile effects() const
+        {
+            return instruction_kind_metadata(kind()).may_effects;
+        }
+
         bool may_enter_safepoint() const
         {
-            return has_all_effects(
-                instruction_kind_metadata(kind()).may_effects,
-                EffectProfile::MayEnterSafepoint);
+            return has_any_effects(effects(), EffectProfile::MayEnterSafepoint);
         }
 
         bool has_reference_map() const

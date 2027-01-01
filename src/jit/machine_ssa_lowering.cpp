@@ -61,8 +61,7 @@ namespace cl::jit
                 return false;
             }
 
-            EffectProfile may_effects =
-                instruction_kind_metadata(instruction.kind()).may_effects;
+            const EffectProfile may_effects = instruction.effects();
             if(may_effects != EffectProfile::None &&
                may_effects != EffectProfile::Allocate)
             {
@@ -336,15 +335,13 @@ namespace cl::jit
         {
             // Recursive descent can run indefinitely without a loop backedge.
             // Allocation alone and bounded native helpers do not qualify.
-            constexpr EffectProfile effects =
+            constexpr EffectProfile required_effects =
                 EffectProfile::CallPython | EffectProfile::MayEnterSafepoint;
             for(const Block *block: graph.blocks())
             {
                 for(Instruction instruction: block->instructions())
                 {
-                    const auto &metadata =
-                        instruction_kind_metadata(instruction.kind());
-                    if(has_all_effects(metadata.may_effects, effects))
+                    if(has_all_effects(instruction.effects(), required_effects))
                         return true;
                 }
             }
