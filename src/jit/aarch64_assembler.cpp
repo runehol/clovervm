@@ -136,6 +136,15 @@ namespace cl::jit
         int64_t displacement = source.displacement_to(target);
         switch(kind_)
         {
+            case AArch64RelaxationKind::PageAddress:
+                if(aarch64_detail::fits_signed_scaled_displacement(
+                       source.aligned_displacement_to(target, 12), 21, 12))
+                {
+                    mode_ = NearMode;
+                    return 4;
+                }
+                mode_ = FarMode;
+                return 16;
             case AArch64RelaxationKind::UnconditionalBranch:
             case AArch64RelaxationKind::Call:
                 if(aarch64_detail::fits_signed_scaled_displacement(displacement,
@@ -177,6 +186,11 @@ namespace cl::jit
             case NearMode:
                 switch(kind_)
                 {
+                    case AArch64RelaxationKind::PageAddress:
+                        assembler.emit_adrp_page_immediate_21(
+                            XRegister(register_number_),
+                            source.aligned_displacement_to(target, 12));
+                        return;
                     case AArch64RelaxationKind::UnconditionalBranch:
                         assembler.emit_b_immediate_26(displacement);
                         return;
@@ -204,6 +218,7 @@ namespace cl::jit
         {
             case AArch64RelaxationKind::UnconditionalBranch:
             case AArch64RelaxationKind::Call:
+            case AArch64RelaxationKind::PageAddress:
                 break;
             case AArch64RelaxationKind::CompareAndBranchZero:
             case AArch64RelaxationKind::ConditionalBranch:
@@ -223,6 +238,8 @@ namespace cl::jit
 
         XRegister scratch(register_number_);
         uintptr_t address = target.bits();
+        if(kind_ == AArch64RelaxationKind::PageAddress)
+            address -= target.offset_within(12);
         assembler.emit_move_wide_imm16(MoveWideOp::Movz, scratch,
                                        static_cast<uint16_t>(address),
                                        MoveWideHalfword::Bits0);
@@ -242,6 +259,8 @@ namespace cl::jit
                 return;
             case AArch64RelaxationKind::Call:
                 assembler.emit_blr(scratch);
+                return;
+            case AArch64RelaxationKind::PageAddress:
                 return;
             case AArch64RelaxationKind::CompareAndBranchZero:
             case AArch64RelaxationKind::ConditionalBranch:
@@ -507,6 +526,13 @@ namespace cl::jit
             sizeof(uint32_t),
             AArch64Relocation(entry,
                               AArch64RelocationKind::PageOffset12Scaled8));
+    }
+
+    void AArch64MacroAssembler::load_page_address(XRegister destination,
+                                                  MachineAddress target)
+    {
+        emitter().emit_relaxation(
+            AArch64Relaxation::page_address(destination, target));
     }
 
     void AArch64MacroAssembler::adr(XRegister destination,

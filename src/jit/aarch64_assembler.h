@@ -346,6 +346,7 @@ namespace cl::jit
         Call,
         ConditionalBranch,
         CompareAndBranchZero,
+        PageAddress,
     };
 
     namespace aarch64_detail
@@ -621,6 +622,14 @@ namespace cl::jit
                 static_cast<uint8_t>(source.encoding()), condition);
         }
 
+        static AArch64Relaxation page_address(XRegister destination,
+                                              MachineAddress target)
+        {
+            return AArch64Relaxation(
+                target, AArch64RelaxationKind::PageAddress,
+                static_cast<uint8_t>(destination.encoding()));
+        }
+
         const CodeTarget &target() const { return target_; }
         uint32_t min_size() const { return 4; }
         uint32_t max_size() const
@@ -630,6 +639,8 @@ namespace cl::jit
                 case AArch64RelaxationKind::UnconditionalBranch:
                 case AArch64RelaxationKind::Call:
                     return 20;
+                case AArch64RelaxationKind::PageAddress:
+                    return 16;
                 case AArch64RelaxationKind::CompareAndBranchZero:
                 case AArch64RelaxationKind::ConditionalBranch:
                     return 8;
@@ -1304,6 +1315,8 @@ namespace cl::jit
         void ldr(XRegister destination, Value value);
         void ldr(XRegister destination, HeapObject *object);
         void adr(XRegister destination, ConstantPoolEntry target);
+        // Materialize the 4 KiB architectural page containing target.
+        void load_page_address(XRegister destination, MachineAddress target);
         ConstantPoolEntry
         add_transition_program(std::span<const TransitionInstruction> program);
         void str(XRegister source, XRegisterOrSP base, int64_t byte_offset);

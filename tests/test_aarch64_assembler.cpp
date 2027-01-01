@@ -676,6 +676,52 @@ namespace cl::jit
         EXPECT_EQ(0xd63f0200, instruction_at(code, 5));
     }
 
+    TEST(AArch64Assembler, PageAddressUsesArchitecturalPageOfInstruction)
+    {
+        using cl::detail::MachineAddressAccess;
+        constexpr int64_t Base = 0x1234000200000000;
+        constexpr int64_t Limit = int64_t{1} << 32;
+        const MachineAddress source =
+            MachineAddressAccess::from_bits(Base + 4092);
+        struct PageCase
+        {
+            int64_t offset;
+            uint32_t instruction;
+        };
+        // Byte distances differ from the displacement between page bases.
+        constexpr PageCase cases[] = {{-Limit, 0x90800005u},
+                                      {4096, 0xb0000005u},
+                                      {-1, 0xf0ffffe5u},
+                                      {Limit - 1, 0xf07fffe5u}};
+        for(const auto &[offset, instruction]: cases)
+        {
+            SCOPED_TRACE(offset);
+            auto target = MachineAddressAccess::from_bits(Base + offset);
+            auto page = AArch64Relaxation::page_address(XRegister(5), target);
+            ASSERT_EQ(4u, page.select(source, target));
+            uint32_t word;
+            page.encode(&word, source, target);
+            EXPECT_EQ(instruction, word);
+        }
+
+        for(int64_t offset: {-Limit - 1, Limit + 123})
+        {
+            SCOPED_TRACE(offset);
+            auto target = MachineAddressAccess::from_bits(Base + offset);
+            auto page = AArch64Relaxation::page_address(XRegister(5), target);
+            ASSERT_EQ(16u, page.select(source, target));
+            std::array<uint32_t, 4> code{};
+            page.encode(code.data(), source, target);
+            uintptr_t address = target.bits() & ~uintptr_t{4095};
+            for(unsigned i = 0; i < 4; ++i)
+            {
+                const uint32_t opcode = i == 0 ? 0xd2800005u : 0xf2800005u;
+                const uint32_t part = (address >> (16 * i)) & 0xffffu;
+                EXPECT_EQ(opcode | (i << 21) | (part << 5), code[i]);
+            }
+        }
+    }
+
     TEST(AArch64Assembler, SelectsCallEncodingAtDisplacementLimits)
     {
         constexpr uintptr_t Base = 0x10000000;
