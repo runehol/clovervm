@@ -3,6 +3,7 @@
 #include "builtin_types/float.h"
 #include "bytecode/code_object.h"
 #include "jit/aarch64_assembler.h"
+#include "jit/aarch64_jit_entry.h"
 #include "jit/aarch64_jit_registers.h"
 #include "jit/aarch64_transition.h"
 #include "jit/block_order.h"
@@ -470,12 +471,14 @@ namespace cl::jit
         }
     }  // namespace
 
-    // Vector entry releases the padded arguments. The machine record sits
-    // that many words above the recovered interpreter FP.
+    // Only the register prefix was popped. Incoming stack arguments
+    // already occupy their recovered interpreter slots.
     static int32_t recovery_delta(const ControlFlowGraph &graph)
     {
         const auto &order = graph.bytecode_state_order();
-        return order ? order->code_object()->get_padded_n_parameters() : 0;
+        return order
+                   ? aarch64_entry_stack_adjustment_slots(order->n_parameters())
+                   : 0;
     }
 
     enum class FrameKind

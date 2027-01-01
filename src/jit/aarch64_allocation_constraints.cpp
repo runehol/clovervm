@@ -1,5 +1,6 @@
 #include "jit/aarch64_allocation_constraints.h"
 
+#include "jit/aarch64_calling_convention.h"
 #include "jit/compilation_storage.h"
 #include "jit/control_flow_graph.h"
 #include "runtime/fatal.h"
@@ -17,7 +18,8 @@ namespace cl::jit
 {
     namespace
     {
-        constexpr uint8_t PlatformIntegerArgumentRegisterCount = 8;
+        constexpr uint8_t PlatformIntegerArgumentRegisterCount =
+            MaxRegisterEntryParameters;
 
         constexpr PhysicalRegister gpr(uint8_t number)
         {
@@ -228,10 +230,8 @@ namespace cl::jit
                         continue;
                     const uint32_t arity = instruction.operand_count() -
                                            first_managed_argument(instruction);
-                    if(arity > PlatformIntegerArgumentRegisterCount)
-                        slots = std::max(
-                            slots,
-                            arity - PlatformIntegerArgumentRegisterCount);
+                    slots =
+                        std::max(slots, aarch64_stack_parameter_count(arity));
                 }
             }
             return slots;
@@ -364,11 +364,8 @@ namespace cl::jit
             fatal("JIT incoming parameter offset exceeds the signed 32-bit "
                   "range");
 
-        const uint32_t incoming_parameter_slots =
-            parameter_count > PlatformIntegerArgumentRegisterCount
-                ? static_cast<uint32_t>(parameter_count -
-                                        PlatformIntegerArgumentRegisterCount)
-                : 0;
+        const uint32_t incoming_parameter_slots = aarch64_stack_parameter_count(
+            static_cast<uint32_t>(parameter_count));
         const uint32_t outgoing_argument_slots =
             count_outgoing_argument_slots(graph);
         std::vector<InstructionAllocationConstraints> overrides;

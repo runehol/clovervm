@@ -28,7 +28,7 @@
 .p2align 2
 
 // The interpreter calls the vector entry with the function in x20 and
-// its CodeObject in x24. Load the padded pairs, release the vector, and
+// its CodeObject in x24. Pop the register pairs, leave any stack arguments in place, and
 // preserve the original link to cl_interpreter_resume.
 .macro vector_entry name, count
     .globl \name

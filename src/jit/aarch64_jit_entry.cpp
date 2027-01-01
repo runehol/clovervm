@@ -39,22 +39,16 @@ namespace cl::jit
     select_aarch64_interpreter_tail_jit_entry_thunk(uint32_t logical_arity)
     {
 #if defined(__aarch64__)
-        switch(logical_arity)
+        switch(aarch64_entry_stack_adjustment_slots(logical_arity))
         {
             case 0:
                 return thunk_address(&cl_aarch64_interpreter_tail_enter_jit_0);
-            case 1:
             case 2:
                 return thunk_address(&cl_aarch64_interpreter_tail_enter_jit_2);
-            case 3:
             case 4:
                 return thunk_address(&cl_aarch64_interpreter_tail_enter_jit_4);
-            case 5:
             case 6:
                 return thunk_address(&cl_aarch64_interpreter_tail_enter_jit_6);
-            case 7:
-            case 8:
-                return thunk_address(&cl_aarch64_interpreter_tail_enter_jit_8);
             default:
                 return thunk_address(&cl_aarch64_interpreter_tail_enter_jit_8);
         }

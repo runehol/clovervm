@@ -1,13 +1,19 @@
 #ifndef CL_AARCH64_JIT_ENTRY_H
 #define CL_AARCH64_JIT_ENTRY_H
 
+#include "bytecode/code_object.h"
+#include "jit/aarch64_calling_convention.h"
 #include "runtime/machine_address.h"
 
 #include <cstdint>
 
 namespace cl::jit
 {
-    inline constexpr uint32_t MaxRegisterEntryParameters = 8;
+    constexpr uint32_t aarch64_entry_stack_adjustment_slots(uint32_t arity)
+    {
+        return round_up_to_abi_alignment(
+            aarch64_register_parameter_count(arity));
+    }
 
     MachineAddress
     select_aarch64_interpreter_tail_jit_entry_thunk(uint32_t logical_arity);

@@ -4,6 +4,7 @@
 #include "jit/aarch64_allocation_constraints.h"
 #include "jit/aarch64_backend.h"
 #include "jit/aarch64_cfg_emitter.h"
+#include "jit/aarch64_jit_entry.h"
 #include "jit/bytecode_state.h"
 #include "jit/compilation_session.h"
 #include "jit/emission_assignments.h"
@@ -83,6 +84,44 @@ namespace cl::jit
 
         void unused_side_exit_thunk() {}
     }  // namespace
+
+    TEST(AArch64Transition, RecoveryReversesOnlyThePoppedRegisterPrefix)
+    {
+        struct Counts
+        {
+            uint32_t arity;
+            uint32_t registers;
+            uint32_t stack;
+            uint32_t adjustment;
+        };
+        constexpr Counts cases[] = {{0, 0, 0, 0}, {1, 1, 0, 2},  {3, 3, 0, 4},
+                                    {5, 5, 0, 6}, {7, 7, 0, 8},  {8, 8, 0, 8},
+                                    {9, 8, 1, 8}, {10, 8, 2, 8}, {11, 8, 3, 8}};
+        for(auto [arity, registers, stack, adjustment]: cases)
+        {
+            SCOPED_TRACE(arity);
+            EXPECT_EQ(registers, aarch64_register_parameter_count(arity));
+            EXPECT_EQ(stack, aarch64_stack_parameter_count(arity));
+            EXPECT_EQ(adjustment, aarch64_entry_stack_adjustment_slots(arity));
+        }
+
+        const int32_t delta = aarch64_entry_stack_adjustment_slots(11);
+        auto recovered = [delta](int32_t slot) {
+            return aarch64_transition_location(
+                ResolvedLocation::stack(
+                    StackOffset(slot * int32_t(sizeof(Value)))),
+                delta);
+        };
+        // Spills can overlap the recovered links, and the links themselves
+        // occupy the homes of the last two register arguments.
+        EXPECT_EQ(TransitionLocation::stack(FrameHeaderPreviousFpOffset),
+                  recovered(-8));
+        EXPECT_EQ(TransitionLocation::stack(FrameHeaderCompiledReturnPcOffset),
+                  recovered(-7));
+        for(int i = 6; i < 11; ++i)
+            EXPECT_EQ(TransitionLocation::stack(parameter_register(i)),
+                      recovered(i - 6));
+    }
 
     TEST(AArch64Transition, MapsResolvedLocationsIntoSavedState)
     {
