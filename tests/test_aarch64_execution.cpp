@@ -4859,6 +4859,81 @@ def consume(value): return value
         invoke(L"through_exit", 43);
     }
 
+    TEST(AArch64Execution, ExceptionCrossesDirectAndIndirectManagedCalls)
+    {
+        PythonJitExecutionFixture fixture;
+        fixture.execute_module(LR"(
+def outer(fn): pass
+def inner(fn): pass
+
+calls = []
+error = ValueError("from leaf")
+def leaf():
+    calls.append(1)
+    raise error
+
+def run():
+    before = len(calls)
+    try:
+        outer(leaf)
+    except ValueError as caught:
+        return caught is error and len(calls) == before + 1
+    return False
+)");
+        ASSERT_FALSE(fixture.thread()->has_pending_exception());
+
+        // inner(fn) calls fn through its current JIT entry.
+        {
+            CompilationSession session{*fixture.thread()};
+            auto builder = GraphBuilder::core(session);
+            Block *entry = builder.emplace_block();
+            TaggedValueRef fn(
+                builder.emplace_parameter<ParameterInstruction>(entry));
+            auto call =
+                builder.emplace_instruction<IndirectManagedCallInstruction>(
+                    entry, fn, std::span<const TaggedValueRef>{},
+                    BytecodePCOffset{7});
+            builder.emplace_instruction<BareReturnInstruction>(
+                entry, TaggedValueRef(call));
+            ASSERT_NO_FATAL_FAILURE(publish_managed_caller(
+                fixture, L"inner", session, *builder.finalize()));
+        }
+        // outer(fn) calls compiled inner directly, without an adapter.
+        {
+            CompilationSession session{*fixture.thread()};
+            auto builder = GraphBuilder::core(session);
+            Block *entry = builder.emplace_block();
+            TaggedValueRef fn(
+                builder.emplace_parameter<ParameterInstruction>(entry));
+            auto call =
+                builder.emplace_instruction<DirectManagedCallInstruction>(
+                    entry, std::array{fn},
+                    fixture.code_object(L"inner")->get_jit_code(),
+                    BytecodePCOffset{7});
+            builder.emplace_instruction<BareReturnInstruction>(
+                entry, TaggedValueRef(call));
+            ASSERT_NO_FATAL_FAILURE(publish_managed_caller(
+                fixture, L"outer", session, *builder.finalize()));
+        }
+
+        auto check = [&]() {
+            EXPECT_EQ(Value::True(), fixture.call(L"run"));
+            ASSERT_FALSE(fixture.thread()->has_pending_exception());
+
+            // Without run's handler, the native entry adapter catches it.
+            Value result =
+                fixture.call(L"outer", fixture.function(L"leaf").raw_value());
+            EXPECT_TRUE(result.is_exception_marker());
+            EXPECT_TRUE(fixture.thread()->has_pending_exception());
+            fixture.thread()->clear_pending_exception();
+        };
+        ASSERT_FALSE(fixture.is_jit_compiled(L"leaf"));
+        ASSERT_NO_FATAL_FAILURE(check());
+        // The compiled leaf side-exits before executing the Python body.
+        ASSERT_TRUE(fixture.jit_compile(L"leaf"));
+        ASSERT_NO_FATAL_FAILURE(check());
+    }
+
     TEST(AArch64Execution, IndirectManagedCallRecoversSelectedClosure)
     {
         PythonJitExecutionFixture fixture;
