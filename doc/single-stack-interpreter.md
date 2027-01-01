@@ -557,10 +557,18 @@ entry polls after initialization and any compilation. AArch64 polls at
 the condition. The interpreter polls on return or side exit with its frame restored
 and the result in the accumulator.
 
-Stage 4 introduces compiled entry and return polls. A proven non-allocating
-leaf can omit both. A straight-line leaf needs no polls. A looping leaf
-must poll on backedges covering every cycle. A compiled caller's own polls
-must prevent repeated leaf calls from deferring collection indefinitely.
+Stage 4 adds a poll at compiled entry when the optimized body can call
+managed code, including through a helper that can re-enter Python. Use
+the existing pending flag and mapped poll once the frame is walkable.
+This covers recursive descent. Boxing and bounded, non-reentrant native
+helpers alone do not require an entry poll. Allocation can leave a request
+pending until the next poll.
+
+Keep backedge polls in every loop, including loops that call only
+poll-free leaves. Omit compiled return polls. A chain of returns without
+further calls or loops can unwind only the frames already on the stack.
+This bounds the number of returns, but a request made during unwinding
+can still wait until the next poll. Interpreter resume polls stay in place.
 
 After validation, fill the reserved slots from the source operands,
 defaults, `*args` and `**kwargs`. Both binder paths tag the resolved
@@ -1103,6 +1111,11 @@ to preserve enough space for cleanup near the native limit remains open.
 When obtaining platform stack limits, revisit using the upper bound to
 reject out-of-range frame records before reading them.
 
+After #450, [combine the compiled entry poll with the stack limit check](https://github.com/runehol/clovervm/issues/452).
+A pending request raises the effective stack limit so the next entry takes
+the slow path. The real limit distinguishes stack exhaustion from a request.
+Loop backedges continue to check the pending flag.
+
 ### Apple Silicon and other AArch64 targets
 
 Under Apple's [arm64 ABI](https://developer.apple.com/documentation/xcode/writing-arm64-code-for-apple-platforms),
@@ -1265,8 +1278,8 @@ checks and outstanding platform coverage.
 | Argument evaluation | Compare peak temporary counts with #438 and preserve evaluation order. Exercise an unaligned source away from the top of the frame, an empty span and collection during a later argument. Check the ascending destination against the original argument order. |
 | Reservation | Cover zero and odd arities, defaults, keywords and expansion. Compare binding and parameter addresses. Check SP after failed validation, stack exhaustion and both return paths. |
 | Tiering | Trace calls around budget exhaustion. Verify that the threshold call stays interpreted, the next call enters the published version and a declined compilation leaves the interpreter entry usable. |
-| Safepoints | Request collection during binding and verify tier selection is unchanged. Check interpreted entry and resume today. Add compiled non-leaf entry in Stage 4. Verify the interpreter resume poll repairs a live tagged result returned by a poll-free leaf. |
-| Compiled leaves | Inspect non-allocating leaves for absence of entry and return polls. Verify a straight-line leaf has no polls and a looping leaf services a request on a backedge. Repeat direct calls to a poll-free leaf in a compiled loop and verify the caller services the request. |
+| Safepoints | Request collection during binding and verify tier selection is unchanged. Check interpreted entry and resume today. Exercise a pending request during managed recursion at compiled entry. Verify the interpreter resume poll repairs a live tagged result returned by a poll-free leaf. |
+| Compiled leaves | Check that boxing and bounded, non-reentrant helpers alone introduce no boundary polls. Verify a straight-line leaf has no polls and a looping leaf services a request on a backedge. Repeat direct calls to a poll-free leaf in a compiled loop and verify the caller services the request. |
 | JIT | Inspect both sides of a frameless call. Force a guard exit, collect after recovery and return. Repeat with displaced FPs, spills overlapping the new header and both growing and shrinking frames. |
 | Managed entry | Call two closures sharing code but capturing different values through both vector and direct entry. Force a side exit at `CopyFreeVars` and check each result. Verify ordinary direct calls also supply the function in `x20`. |
 | Code lifetime | Suspend version A, install B and drop external references. Force full collection and verify A's PC still selects A. Resume, load a pool constant and side-exit to the source bytecode. Once A is unreachable, collect again and verify its PC no longer resolves. |
