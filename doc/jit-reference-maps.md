@@ -1009,6 +1009,11 @@ is possible. A consumed argument can disappear from the caller's map.
 A separate copy needed after return remains the caller's responsibility.
 Fixed VM context follows the [calling convention](aarch64-jit-calling-convention.md).
 
+**Native calls.** `SafepointingNativeCallRepairsSuspendedCallerRoot`
+requests a full collection inside a native helper that returns `None`.
+The compiled caller returns its live spill. The test checks that the
+object moved and that the spill matches an independently updated root.
+
 **Mixed frames.** `ManagedCallsRepairSuspendedCallerAcrossMixedFrames`
 forces collection in a compiled loop reached first through an interpreted
 callback and then directly. The test observes the suspended caller at

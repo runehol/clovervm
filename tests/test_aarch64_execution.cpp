@@ -5087,6 +5087,38 @@ target = make(42)
             compiled.take_reference_maps()));
     }
 
+    TEST(AArch64Execution, SafepointingNativeCallRepairsSuspendedCallerRoot)
+    {
+        PythonJitExecutionFixture fixture;
+        fixture.execute_module(L"def caller(held): return None\n");
+        ThreadState *thread = fixture.thread();
+        CompilationSession session{*thread};
+        auto builder = GraphBuilder::core(session);
+        Block *entry = builder.emplace_block();
+        auto held = builder.emplace_parameter<ParameterInstruction>(entry);
+        auto collect = +[](ThreadState *thread, Value) {
+            thread->get_machine()->request_collection(CollectionKind::Full);
+            thread->poll_safepoint();
+            return Value::None();
+        };
+        builder.emplace_instruction<NativeCallInstruction>(
+            entry, std::array{TaggedValueRef(held)},
+            NativeCallTarget{erase_trusted_handler_target(collect),
+                             TrustedHandlerEffects::MayEnterSafepoint});
+        // Return the caller's spill, independently of the native result.
+        builder.emplace_instruction<BareReturnInstruction>(
+            entry, TaggedValueRef(held));
+        ASSERT_NO_FATAL_FAILURE(publish_managed_caller(
+            fixture, L"caller", session, *builder.finalize()));
+
+        StackRoot<TValue<Float>> expected(
+            thread, thread->make_object_value<Float>(42.0));
+        const int64_t before = expected.raw_value().as.integer;
+        Value result = fixture.call(L"caller", expected.raw_value());
+        ASSERT_NE(before, expected.raw_value().as.integer);
+        EXPECT_EQ(expected.raw_value(), result);
+    }
+
     TEST(AArch64Execution, ValueGuardChecksTaggedIdentityAcrossCollection)
     {
         PythonJitExecutionFixture fixture;
