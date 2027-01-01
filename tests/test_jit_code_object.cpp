@@ -15,6 +15,7 @@
 
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -41,24 +42,27 @@ namespace cl::jit
 
         PublishedCode publish_test_code(CodeCache &cache, Value pool_value)
         {
+            constexpr size_t code_size = 3 * sizeof(uint32_t);
             Result<CodeAllocationProposal, JitCodeError> proposal_result =
-                cache.propose(sizeof(uint32_t), sizeof(Value), alignof(Value));
+                cache.propose(code_size, sizeof(Value), alignof(Value));
             EXPECT_TRUE(proposal_result);
             CodeAllocationProposal proposal =
                 std::move(proposal_result).value();
 
             Result<CodeAllocation, JitCodeError> allocation_result =
-                proposal.commit(sizeof(uint32_t));
+                proposal.commit(code_size);
             EXPECT_TRUE(allocation_result);
             CodeAllocation allocation = std::move(allocation_result).value();
-            *reinterpret_cast<uint32_t *>(allocation.writable_code().data()) =
-                0;
+            std::ranges::fill(allocation.writable_code().first(code_size),
+                              std::byte{0});
             *reinterpret_cast<Value *>(allocation.constant_pool().data()) =
                 pool_value;
 
             ReferenceMapTableBuilder maps;
             EXPECT_TRUE(maps.add(allocation.code.execute_address(),
                                  std::array{4, -1}, 1u << 2));
+            EXPECT_TRUE(
+                maps.add(allocation.code.execute_address().offset_by(8), {}));
             EXPECT_TRUE(cache.publish(allocation));
             return PublishedCode(allocation.code, allocation.constant_pool(),
                                  allocation.constant_pool_address(), 1,
@@ -135,6 +139,8 @@ namespace cl::jit
                 StackHeapRoot<JitCodeObject> root(thread, objects[survivor]);
                 ASSERT_TRUE(context.collect_at_safepoint());
                 EXPECT_EQ(nullptr, slab->lookup_jit_code_object(dead));
+                EXPECT_EQ(nullptr,
+                          context.vm().lookup_reference_map_uncached(dead));
                 EXPECT_EQ(root.get(), slab->lookup_jit_code_object(live));
             }
             ASSERT_TRUE(context.collect_at_safepoint());
@@ -173,8 +179,10 @@ namespace cl::jit
         ThreadState::ActivationScope activation(thread);
         PublishedCode published =
             publish_test_code(thread->code_cache(), Value::None());
-        const uint32_t *header =
-            published.reference_maps().lookup(published.entry());
+        const VirtualMachine &vm = context.vm();
+        const MachineAddress pc = published.entry();
+        const uint32_t *header = published.reference_maps().lookup(pc);
+        ASSERT_NE(nullptr, header);
         StackHeapRoot<JitCodeObject> root(
             thread,
             thread->make_internal_raw<JitCodeObject>(
@@ -183,7 +191,19 @@ namespace cl::jit
                 published.tagged_value_count(), published.encoded_code_size(),
                 published.frame_layout(), published.take_reference_maps()));
         ASSERT_TRUE(context.collect_at_safepoint());
-        ASSERT_EQ(header, root->reference_maps().lookup(root->entry()));
+        ASSERT_EQ(header, vm.lookup_reference_map_uncached(pc));
+        EXPECT_EQ(root.get(), vm.lookup_jit_code_object(pc.offset_by(4)));
+        EXPECT_EQ(nullptr, vm.lookup_reference_map_uncached(pc.offset_by(4)));
+        const uint32_t *empty =
+            vm.lookup_reference_map_uncached(pc.offset_by(8));
+        ASSERT_NE(nullptr, empty);
+        EXPECT_EQ(0u, *empty);
+        EXPECT_EQ(nullptr, vm.lookup_reference_map_uncached(
+                               pc.offset_by(published.encoded_code_size())));
+        EXPECT_EQ(nullptr, vm.lookup_reference_map_uncached(
+                               published.constant_pool_address()));
+        EXPECT_EQ(nullptr, vm.lookup_reference_map_uncached(
+                               test_interpreter_tail_entry_thunk()));
         const ReferenceMapView map = decode_reference_map(header);
         EXPECT_EQ(4, map.highest_slot);
         EXPECT_EQ(1u << 2, map.register_mask);

@@ -109,6 +109,9 @@ namespace cl
         const jit::JitCodeObject *
         lookup_jit_code_object(MachineAddress pc) const;
 
+        // Borrow the exact map header, or return nullptr if the PC has no map.
+        const uint32_t *lookup_reference_map_uncached(MachineAddress pc) const;
+
         ThreadState *make_new_thread();
         [[nodiscard]] Result<const jit::AArch64Stubs *, jit::JitCodeError>
         aarch64_stubs(ThreadState &thread);

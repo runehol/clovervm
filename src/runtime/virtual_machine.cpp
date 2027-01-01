@@ -54,6 +54,7 @@
 #include "jit/aarch64_stubs.h"
 #include "jit/code_cache.h"
 #include "jit/code_cache_slab.h"
+#include "jit/jit_code_object.h"
 #include "jit/jit_config.h"
 #include "memory/bump_heap.h"
 #include "memory/managed_frame_roots.h"
@@ -680,6 +681,13 @@ namespace cl
     {
         const jit::CodeCacheSlab *slab = lookup_code_cache_slab(pc);
         return slab ? slab->lookup_jit_code_object(pc) : nullptr;
+    }
+
+    const uint32_t *
+    VirtualMachine::lookup_reference_map_uncached(MachineAddress pc) const
+    {
+        const jit::JitCodeObject *code = lookup_jit_code_object(pc);
+        return code ? code->reference_maps().lookup(pc) : nullptr;
     }
 
     BumpSpace &VirtualMachine::make_young_space()
