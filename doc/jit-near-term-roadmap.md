@@ -77,12 +77,10 @@ with a young child across a minor, then repeat after remembered-set reset.
 
 ### 4. Broaden Compiled Calls
 
-Machine IR already models register and stack arguments, caller clobbers
-and reference maps for suspended callers. Executable calls still need guarded
-adaptation, [caller-owned frame setup](jit-reference-maps.md#caller-owned-frame-setup),
-mixed-frame scanning and return adapters. Exception dispatch is a
-separate concern. [Leaf frame elision](jit-reference-maps.md#possible-frame-elision)
-is a possible later optimization.
+AArch64 executes [direct and indirect managed calls](jit-reference-maps.md#managed-call-continuations)
+from constructed Core graphs. Python call-site lowering still needs
+guards and argument adaptation. Exception dispatch across suspended
+compiled callers is a separate concern.
 
 Semantic IR, inference, inlining, and polymorphic partition realization remain
 deferred until the direct Core path has broader executable coverage and

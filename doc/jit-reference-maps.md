@@ -7,13 +7,13 @@
 | Implementation | Partial |
 | Scope | Writable roots at explicit compiled polls and in callers suspended at collecting calls |
 | Owning layers | Lowering assigns map IDs. Allocation publication selects roots. Materialization resolves locations. AArch64 binds continuations. Each JIT code object owns its table. |
-| Validated against | `0a41f56c (2027-01-01) |
+| Validated against | `358fa06d` (AArch64 managed calls and GC) |
 | Supersedes | N/A |
 
-**AArch64 executes compiled loop polls.** The backend publishes a map at
-each poll's machine continuation. [Execution tests](#first-executable-poll)
-exercise relocation, resumption and side-exit recovery. Collecting calls
-have maps through Machine IR only.
+**AArch64 executes polls and managed calls.** Each stop has a map at
+its machine continuation. [Execution tests](../tests/test_aarch64_execution.cpp)
+exercise relocation in active and suspended frames. Collecting native
+calls have maps through Machine IR only.
 
 A reference map lists the **writable cells the collector must repair**
 at one compiled stop. If a value moves, the next instruction that uses
@@ -26,10 +26,8 @@ it must read the repaired copy. A stale copy in a dead location is harmless.
 
 The [VM lookup](jit-reference-map-lookup.md#shared-executable-range-lookup)
 returns a borrowed compiled owner alongside the map. The single-stack
-walker roots this owner separately. References below to a caller code
-cell at FP + 16 and a four-word header describe the older dual-stack
-proposal. The [single-stack layout](single-stack-interpreter.md#stack-walking-and-collection)
-supersedes those parts. [Side exits](jit-side-exit-lowering.md) reconstruct Python
+walker roots this owner separately. The [single-stack layout](single-stack-interpreter.md#stack-walking-and-collection)
+uses a two-word record. [Side exits](jit-side-exit-lowering.md) reconstruct Python
 state. A reference map needs no variable names, interpreter destinations
 or boxing recipes. A value needed only by a later side exit still counts
 as live. The [bytecode translator](../src/jit/core_bytecode_translator.cpp)
@@ -92,7 +90,7 @@ The collector repairs it before the reload at N.
 The pipeline accepts translated loop polls and constructed Core graphs
 with fully adapted calls. The Machine IR dump shows the transfers, map ID
 and writable locations at each stop. The [integration tests](../tests/test_aarch64_execution.cpp)
-execute polls and inspect collecting calls through Machine IR.
+execute polls and managed calls. Mapped native calls stop at Machine IR.
 
 | Stage | Responsibility |
 |---|---|
@@ -142,7 +140,7 @@ entry after the parameters, or reuses a leading Core `Poll`. Each call
 and each later poll still gets its own map. The allocator records live
 tagged inputs at entry, including the function in `x20` when needed.
 [Allocation tests](../tests/test_aarch64_execution.cpp) exercise these
-maps on synthetic graphs. AArch64 emission of mapped calls remains open.
+maps on synthetic graphs. Managed calls also execute from constructed Core graphs.
 
 ### Safepoint effects
 
@@ -433,7 +431,7 @@ takes responsibility for its incoming arguments before it can collect.
 Core keeps argument transport opaque. Call operands give adapted values
 in logical order. The target backend determines physical locations and
 the maximum outgoing area while building constraints. AArch64 uses a
-[reserved call frame](aarch64-jit-calling-convention.md#planned-compiled-argument-window).
+[reserved call frame](aarch64-jit-calling-convention.md#compiled-argument-window).
 The first stacked argument is at offset zero from the call-time SP.
 The interpreter's register numbering and parameter layout never enter
 this calculation.
@@ -469,7 +467,7 @@ projects each occurrence when queried.
 
 Only `OutgoingCallArgument` needs late resolution.
 [`FrameLayout::project`](../src/jit/frame_layout.cpp) implements the
-[reserved call frame convention](aarch64-jit-calling-convention.md#planned-compiled-argument-window).
+[reserved call frame convention](aarch64-jit-calling-convention.md#compiled-argument-window).
 For spill bytes S and aligned outgoing bytes A, the FP-relative
 displacement of `OutgoingCallArgument(d)` is `-align_up(S, 16) - A + d`.
 
@@ -684,8 +682,8 @@ assignments before returning the allocated CFG. The compilation session
 owns the graphs. This path needs no code cache or runtime targets.
 
 The production wrapper `compile_to_aarch64` obtains the VM stubs, calls
-the shared lowering entry point and supplies the side-exit thunk and
-`BoxF64` stub to [emission](../src/jit/aarch64_cfg_emitter.cpp).
+the shared lowering entry point and supplies the side-exit thunk, poll
+flag address and stub entries to [emission](../src/jit/aarch64_cfg_emitter.cpp).
 The backend returns [`PublishedCode`](../src/jit/code_cache.h) with the
 frame layout and reference map table. After notifying the machine code
 observer, the [compiler](../src/jit/jit_compiler.cpp) calls
@@ -697,7 +695,7 @@ observer, the [compiler](../src/jit/jit_compiler.cpp) calls
 Unsupported input returns a compilation error so execution can fall
 back to the interpreter. A native call with eight explicit arguments
 fails constraint construction with `UnsupportedNativeCallArity`. Emitter
-preflight rejects mapped calls with
+preflight rejects `NativeCallWithRefMap` with
 `JitCodeError::UnsupportedInstruction` in both Debug and Release.
 
 A broken compiler invariant is fatal. The scanner checks each site's
@@ -857,8 +855,7 @@ collection repairs the returned pointer. A separate encoding test
 checks distinct continuations for two far calls after a pool retry.
 
 The [translator also inserts loop polls](#first-executable-poll).
-Direct managed calls, fused closure entry and native reentry are separate
-extensions.
+Fused closure entry and mapped native calls remain separate extensions.
 
 ### Finding a map from a stopped frame
 
@@ -927,7 +924,7 @@ A subsequent side exit at a global load recovers the relocated parameter
 and its local alias before the interpreter collects again. A translated
 identity function still emits a single `ret`.
 
-## Proposed executable calls and transitions
+## Executable calls and proposed transitions
 
 ### Specialization before Core
 
@@ -949,34 +946,26 @@ producing a managed Core call. A general `PythonCall` belongs above Core.
   retain the function for dispatch via `jit_call_entry` and pass it in
   `x20` even when the eventual compiled body ignores that input.
 
-### Caller-owned frame setup
+### Managed call continuations
 
-For a direct compiled call from A to B, **A prepares B's frame header**.
-[Frame elision](#possible-frame-elision) is a separate proposal.
-A needs its own tagged `JitCodeObject` for the header. A traced pool
-slot initialized before publication is one possible source. Header
-setup introduces no additional SSA operands.
+The [AArch64 emitter](../src/jit/aarch64_cfg_emitter.cpp) records the
+exact return PC of each call. The callee or its adapter restores the
+call-time SP. A framed callee saves the previous FP and incoming LR.
+A poll-free leaf without spills, calls or side exits can omit the record.
 
-| Byte offset from B's FP | Contents |
-|---|---|
-| +0 | A's managed FP |
-| +8 | A's compiled continuation immediately after the call |
-| +16 | A's tagged `JitCodeObject`, a structural root |
-| +24 | A's interpreter continuation from `interpreter_return_pc_offset` |
+A direct call embeds a branch to the selected version and adds that
+`JitCodeObject` to the caller's traced constant pool. The pool retains
+the exact version even when another version of the source becomes the
+current entry. An indirect call loads the current entry through the
+function in `x20`. Its caller holds no fixed target dependency.
 
-The interpreter continuation at +24 is the [encoded bytecode pointer](../src/runtime/interpreter.cpp)
-computed from the offset. The compiled continuation at +8 must match
-the label used for A's reference map. The call also produces that
-address in `x30`. Coordinate
-the header store with [link-register preservation](../src/jit/aarch64_cfg_emitter.cpp)
-when implementing emission. The walker must see a complete header before
-B can safepoint.
-
-A branches to B's resolved entry. Publication must retain a traced
-dependency on B's executable owner for as long as the direct call can
-run. An embedded address alone does not keep the target alive. At a poll
-B publishes its own owner independently of the caller information in its
-header.
+The return PC identifies the suspended caller's map and owner. The
+[walker](../src/memory/managed_frame_roots.h) skips both adapter kinds.
+After a side exit the preserved compiled record still holds the caller's
+original link. Both `cl_resume_jit_from_side_exit` and
+`cl_resume_jit_from_interpreter` identify a JIT-to-interpreter adapter.
+The caller’s `interpreter_return_pc_offset` remains IR metadata. Exception
+search across compiled callers still needs separate support.
 
 ### Fused closure entry
 
@@ -995,8 +984,10 @@ code object.
 partially initialized closure frame. The first recovery boundary follows
 the entire entry instruction. This replaces the current
 [immediate fallback at `CopyFreeVars`](closure-cells.md) for compiled
-closures. Until compiled entry supports the full operation, select the
-interpreter before committing to compiled entry.
+closures. Today an indirect call passes the selected function in `x20`.
+Recovery restores it for the interpreter to run `CopyFreeVars`.
+`IndirectManagedCallRecoversSelectedClosure` verifies two closures
+sharing one code object before and after publication.
 
 Both execution modes would use the following order.
 
@@ -1028,18 +1019,11 @@ is possible. A consumed argument can disappear from the caller's map.
 A separate copy needed after return remains the caller's responsibility.
 Fixed VM context follows the [calling convention](aarch64-jit-calling-convention.md).
 
-**Native calls.** `NoSafepointCall` uses the platform ABI directly.
-`NativeCallWithRefMap` publishes the suspended managed state through a
-transition that follows the [native rooting contract](native-rooting-policies.md).
-The walker skips opaque native frames through transition links. No older
-compiled root depends on finding a native callee's register save.
-
-**Mixed frames.** Each managed header describes its caller. A side exit
-that reconstructs the youngest frame for the interpreter preserves the
-compiled caller's tagged owner and original machine continuation.
-The dual-stack walker follows managed links across native transitions.
-A unified stack needs a separate way to recognize native boundaries
-before inspecting a header, such as distinguished adapter returns.
+**Mixed frames.** `ManagedCallsRepairSuspendedCallerAcrossMixedFrames`
+forces collection in a compiled loop reached first through an interpreted
+callback and then directly. The test observes the suspended caller at
+both continuation PCs and checks that the moved object reaches the caller
+after return. `NativeCallWithRefMap` emission remains unsupported.
 
 ## Runtime verification requirements
 
@@ -1050,8 +1034,9 @@ before inspecting a header, such as distinguished adapter returns.
 - Stage an argument in `OutgoingCallArgument(0)` before a guard that
   captures it for recovery. Force the side exit before the call and
   verify the interpreter receives the staged value. With 48 spill bytes
-  and 32 outgoing bytes, the binding must read FP − 80. FP + 0 holds
-  the previous frame pointer.
+  and 32 outgoing bytes, the source is 80 bytes below the compiled FP.
+  Add the recovery delta in slots to −10 when addressing it relative
+  to the destination interpreter FP.
 - Force collection at every executable poll. Exercise joins, backedge
   swaps, spill reloads, staged outgoing arguments and side-exit recovery.
   Verify that objects actually move, subsequent reads observe the relocated
@@ -1064,34 +1049,3 @@ before inspecting a header, such as distinguished adapter returns.
 - Walk alternating interpreted and compiled frames, including two versions
   of one bytecode owner. Verify that the suspended version remains rooted
   and supplies its own table.
-
-## Possible frame elision
-
-This earlier proposal predates the [implemented PC indexes](jit-reference-map-lookup.md#shared-executable-range-lookup)
-and the single-stack calling convention.
-
-Keep the [four-word header](#caller-owned-frame-setup) as the baseline.
-Machine IR needs neither a global registry nor a change
-to frame setup. A promising later direction is to let the callee decide
-whether to establish a frame and recover caller state from the saved
-return PC on demand.
-
-For a direct compiled call from A to B, the return PC lies in A. A
-code-range index could identify the exact executing version of A and
-its bytecode owner. Within that version, the same exact continuation key
-could select both A's reference map and the interpreter continuation
-offset for the call. GC needs the map. Recovery and unwinding can also
-use the owner and offset. An ordinary compiled return needs no lookup.
-
-A possible registry maps executable ranges to exact `JitCodeObject`
-versions. A mutex can protect publication, retirement and lookup if
-threads cannot park at a safepoint while holding it. The owner still
-needs a lifetime guarantee after unlocking. The extra lookup and lock
-on each unwind step are costs to evaluate before removing the owner slot.
-
-This could reduce a compiled frame record to the previous FP and return
-address. A leaf could omit even that record if every stop and exit can
-still recover the required state. Before adopting this convention,
-specify how to keep code and its bytecode owner alive during lookup,
-walk a frameless activation, recognize adapter returns outside compiled
-code and establish the interpreter's full frame on recovery.

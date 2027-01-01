@@ -152,11 +152,12 @@ for tagged values, raw words and unboxed floats. Interpreter recovery
 destinations can overlap this storage. A side exit reconstructs the
 interpreter state before the interpreter can service a pending poll.
 
-AArch64 services pending requests at [loop jumps](jit-reference-maps.md#first-executable-poll).
+AArch64 services pending requests at mapped entry polls and [loop jumps](jit-reference-maps.md#first-executable-poll).
 The [reference map](jit-reference-maps.md#compiler-pipeline) for the
 machine continuation identifies writable roots in the stopped frame
 and saved registers. The [frame visitor](jit-register-allocation.md#frame-visibility-at-safepoints)
-skips raw spills. Collecting calls remain unsupported.
+skips raw spills. Managed calls have [return maps](jit-reference-maps.md#managed-call-continuations).
+Mapped native calls remain unsupported.
 
 Generated code accesses the managed frame through a fixed register. The
 interpreter, generated code and native helpers retain the native stack.
@@ -239,7 +240,8 @@ Live values can survive them in registers or ordinary spill slots.
 
 ### Planned Python calls
 
-The following contract describes future compiled calls. A Python call may
+AArch64 executes managed calls from constructed Core graphs. Python
+call-site specialization remains future work. A Python call may
 be the successful action of an overloaded operator IC. State required for
 a continuing call must be available on the successful path, even when
 no speculative exit is taken.
@@ -1728,11 +1730,10 @@ The implemented native helpers return to compiled code without a
 safepoint. Their fixed operands and clobbers let the allocator preserve
 live values across the call. They require no interpreter frame publication.
 
-A future call that can safepoint needs precise discovery of the suspended
-caller's live roots. A call that can leave compiled execution also needs
-a way to recover the required interpreter state. The
-[planned call protocol](aarch64-jit-calling-convention.md#cross-engine-calls)
-must account for both normal and exceptional outcomes. If recovery
+Managed calls use [exact continuation maps](jit-reference-maps.md#managed-call-continuations)
+to discover live roots in the suspended caller. Normal returns and callee
+side exits share a continuation. Exceptional recovery in a compiled
+caller still needs its own interpreter state. If recovery
 requires boxing an unboxed value, the recovery path must preserve its
 existing roots while creating the box.
 

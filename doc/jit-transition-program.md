@@ -38,6 +38,7 @@ compiled side-exit branch
        BeginTransition sizes reusable thread scratch
        computes required values and publishes canonical interpreter homes
        ResumeInterpreter identifies the bytecode continuation
+    -> target thunk installs the interpreter machine record
     -> interpreter resumes
 ```
 
@@ -48,8 +49,8 @@ and uses no separate executor or subprogram for publication.
 
 The target side-exit thunk is intentionally mechanical. It saves the selected
 machine register state into a fixed memory layout, passes the transition-program
-address and saved-state pointer to the transition executor, and does not know
-the logical Snapshot shape.
+address, thread and destination FP to the executor, then links the recovered
+frame. It needs no knowledge of the logical Snapshot shape.
 Target-specific code owns the fixed register order and any platform calling
 details.
 
@@ -94,8 +95,8 @@ scratch use do not increase it.
 Transition execution is a no-safepoint region. No transition instruction may
 invoke Python, trigger GC, or otherwise enter safepoint-capable VM code. Saved
 registers, stack locations, and raw scratch words therefore remain stable and
-need no transition-local root map. `ResumeInterpreter` first completes
-canonical publication and then leaves this no-safepoint region. Any future
+need no transition-local root map. This region lasts through installation
+of the machine record by the thunk. Any future
 eligible allocation operation must use a mechanism guaranteed not to
 safepoint.
 
@@ -114,7 +115,7 @@ relative to the supplied frame pointer; scratch locations address the context.
 `ResumeInterpreter` resolves the bytecode offset against its embedded
 `CodeObject *` and writes both the PC and tagged code object into the frame
 after the last transfer. The executor returns the tagged accumulator from
-`Scratch[0]`. C++ re-entry reloads the frame just as it does on a compiled return.
+`Scratch[0]`. The thunk resumes dispatch through `cl_interpreter_resume`.
 The active `ThreadState *` is fixed machine context held in the target's JIT thread
 register, not transition data. This initial executor does not itself enter the
 bytecode interpreter. Runtime execution begins at the `BeginTransition` header
@@ -215,7 +216,9 @@ the distances from the compiled FP to the destination interpreter FP and
 to the bottom of the combined recovery area, respectively. The shared
 thunk loads both counts after saving the registers. Stack operands are
 already relative to the destination FP, so the executor receives the
-adjusted pointer and applies no further displacement.
+adjusted pointer and applies no further displacement. The [AArch64
+layout](aarch64-jit-calling-convention.md#side-exit-register-save-thunk)
+places the full padded parameter vector below the compiled record.
 
 The header has no operands or result. Before dispatching the remaining
 entries, the executor reads the scratch count and grows the current
@@ -288,10 +291,10 @@ ResumeInterpreter
 It has no result. The resumed accumulator is always `Scratch[0]`, which side-exit
 publication initializes before the terminal. The terminal ends execution after
 canonical interpreter state has been published and identifies both the owning
-bytecode `CodeObject` and continuation. The code-object pointer is borrowed: the
-source `CodeObject` owns the published `JitCodeObject`, resides in a non-moving
-pool, and therefore outlives every executable transition program embedded in
-that JIT code. `resume_pc_offset` is relative to `code_object->code.data()`; the
+bytecode `CodeObject` and continuation. The embedded pointer borrows the stable source
+`CodeObject`. The [compiled version](../src/jit/jit_code_object.h) traces
+that source even when another version is installed.
+`resume_pc_offset` is relative to `code_object->code.data()`. The
 terminal resolves it to a `const uint8_t *` in the frame. The active
 `ThreadState *` remains fixed target machine state.
 Representing the active code object for an inlined frame is deferred with
@@ -398,7 +401,10 @@ would clobber a value still needed later.
 
 Transition emission reuses `order_parallel_assignments<TransitionLocation>()`.
 The fixed accumulator destination participates in the same assignment graph as
-every canonical frame destination. Cycle scratch begins at the first unused
+all recovered arguments, locals and temporaries. The [emitter](../src/jit/transition_program_emitter.cpp)
+skips the previous FP and return PC positions still present in the snapshot.
+The thunk writes both slots after the last transfer so the program can
+read spills overlapping either slot. Cycle scratch begins at the first unused
 slot after `Scratch[0]` and every instruction-indexed result already present,
 and is counted only if the resolver emits a preservation `Transfer`. Unlike
 physical register-allocation materialization, transition publication needs no
@@ -579,7 +585,7 @@ The publication and AArch64 runtime slice is complete:
   context;
 - execute the transition program against the active managed frame;
 - recover accumulator, bytecode PC, and owning `CodeObject`, then tail-call
-  interpreter reentry in the current managed frame.
+  interpreter reentry after linking the new frame to the preserved record.
 
 The AArch64 thunk obtains the active `ThreadState *` from fixed `x25`; the
 transition program does not encode or reconstruct it. General sinking and

@@ -7,18 +7,20 @@
 | Implementation | Interpreter calls and AArch64 JIT entries use the native stack in [#357](https://github.com/runehol/clovervm/pull/357). Incremental positional and explicit keyword allocation landed in [#437](https://github.com/runehol/clovervm/pull/437) and [#438](https://github.com/runehol/clovervm/pull/438). |
 | Scope | One native stack for Python frames, C++ and any generated code on every supported platform, with AArch64 and x86-64 examples |
 | Owning layers | The interpreter owns Python calls and dispatch. Assembly routines own physical stack transitions. The JIT owns compiled frames and recovery. The runtime owns exception search, native entry and root publication. |
-| Validated against | Single-stack runtime at `1f3fba7b` and AArch64 recovery at `8475550f` (2027-01-01) |
+| Validated against | Single-stack runtime at `1f3fba7b` and AArch64 managed calls and recovery at `358fa06d` |
 | Supersedes | N/A |
 
 Python frames, C++ helpers and compiled code share the native stack.
 The [implementation plan](single-stack-implementation-plan.md) records
-the completed migration and port checks. Direct compiled calls, compiled
-safepoints and exceptional side exits are [Stage 4 work](single-stack-implementation-plan.md#4-enable-compiled-safepoints-and-direct-calls).
+the completed migration and port checks. AArch64 executes compiled
+polls and managed calls from constructed Core graphs. Python call-site
+specialization and mixed-frame exception unwinding remain [Stage 4 work](single-stack-implementation-plan.md#4-enable-compiled-safepoints-and-direct-calls).
 
 **The callee owns its frame. The caller owns argument cleanup on both
 AArch64 and x86-64.** The callee restores the caller FP and returns through
-the machine return address. The caller restores its own stack extent before
-resuming execution. A compiled leaf can return without allocating a frame.
+the machine return address. Interpreted callers reset SP from their
+frame extent. Compiled callers reuse a fixed outgoing area at SP.
+A compiled leaf can return without allocating a frame.
 An interpreted caller normally uses two `musttail` transfers. Narrow fixed-arity hits fuse
 reservation and copying in assembly, skipping the C++ binder.
 
@@ -28,7 +30,7 @@ C++ opcode       Resolve the function and select the binding strategy
     branch   →   Bind supplied arguments and defaults in C++
     musttail →   Call the target entry from the shared assembly stub
         ├─ Interpreted entry adopts the slots and builds the rest of the frame
-        └─ JIT entry loads registers and releases the slots for a register call
+        └─ JIT adapter loads registers and copies any overflow below its record
     return   →   Restore the caller's SP and resume at its bytecode continuation
 ```
 
@@ -37,7 +39,7 @@ C++ opcode       Resolve the function and select the binding strategy
 | How to bind arguments | Call-site cache | Reservation routine paired with a C++ binder |
 | Which code to enter | Target code object | Interpreter entry or a compiled version's vector entry |
 | How to resume the caller | Machine return address | Interpreter resume stub or compiled continuation |
-| How to restore SP | Caller continuation | Use the caller's frame extent, independent of callee arity |
+| How to restore SP | Interpreter continuation or cross-engine adapter | Recover the caller’s SP independently of callee arity |
 
 The [worked call](#one-aarch64-call-from-dispatch-to-return) follows both
 execution paths. The [call convention](#interpreter-call-convention)
@@ -152,19 +154,16 @@ reserved area. This must work even for handlers that fail the
 
 ### Marking the interpreter boundary
 
-Suppose compiled A calls interpreted B. B saves A's return PC in its
-machine frame record. If B just branches into C++ with that same return
-PC, a spilling opcode handler can save **B's FP paired with A's PC**.
-The walker would apply A's compiled reference map to B's interpreted slots.
-
-Give the handler a distinct synthetic return address, `interpreter_marker`,
-after saving B's genuine link. Use a unique executable label that traps
-if reached. The walker sees two unambiguous records.
+When compiled A calls interpreted B, the adapter saves A's continuation.
+B saves the adapter's return PC before installing a trapping marker for
+opcode dispatch. A spilling C++ handler then saves B's FP together with
+an interpreter PC. Without the marker the walker could skip B's roots.
 
 | Frame record | Saved FP | Saved return address | Frame to scan |
 |---|---|---|---|
-| C++ opcode handler | B's FP | `interpreter_marker` | Interpreted B |
-| Interpreted B | A's FP | Compiled continuation in A | Compiled A |
+| C++ opcode handler | B's FP | `cl_interpreter_marker` | Interpreted B |
+| Interpreted B | Adapter FP | `cl_resume_jit_from_interpreter` | Skip adapter |
+| Adapter | A's FP | Compiled continuation in A | Compiled A |
 
 Install the marker in AArch64's `x30` or in the x86-64 handler's return
 slot. Handler-to-handler tail transfers preserve it. Reinstall it when
@@ -353,25 +352,29 @@ exit at `CopyFreeVars`. Other bodies start with an empty logical accumulator
 and can be called directly without setting `x20`. An indirect call still
 needs the function for dispatch and possible interpreter entry.
 
-The vector entry loads up to eight arguments into `x0` through `x7`,
-pops the loaded pairs and tail-branches to the compiled body. For
-`add`, the thunk finishes with the body address in `x16`.
+The [vector adapter](aarch64-jit-calling-convention.md#entry-and-exit-thunks)
+loads up to eight arguments into `x0` through `x7` and saves the interpreter
+link below the original vector. For wider calls it pushes a copy of the
+overflow arguments below that record. The two-argument `add` path uses
+the shared call and return site shown here.
 
 ```asm
-    ldp     x0, x1, [sp]     // a, b in parameter order
-    add     sp, sp, #16
-    br      x16              // Preserve the caller's LR
+    ldr     x16, [x24, #CL_CODE_JIT_CALL_ENTRY]
+    ldp     x0, x1, [sp]
+    stp     x29, x30, [sp, #-16]!
+    mov     x29, sp
+    b       Lcall_jit
+Lcall_jit:
+    blr     x16
+cl_resume_interpreter_from_jit:
+    mov     sp, x29
+    ldp     x29, x30, [sp], #16
+    ret
 ```
 
-For up to eight parameters the compiled body sees the original SP.
-For wider calls SP points to the ninth parameter. The caller continuation
-restores SP from FP in both cases. Adding the full argument size to the
-incoming SP would release the register prefix twice.
-
-A frameless leaf
-returns in `x0` through the incoming `x30`. A body with a guard exit
-needs a frame record for recovery. The planned [compiled calling convention](aarch64-jit-calling-convention.md)
-lets a direct caller bypass vector entry once the backend supports it.
+A compiled caller already supplies JIT arguments and bypasses this
+adapter. When the selected body is interpreted, the reverse adapter
+builds the full vector below its own saved FP and LR.
 
 ## Interpreter call convention
 
@@ -452,8 +455,8 @@ shortened `CallExpanded` and `CallMethodExpanded` from five bytes to four.
 
 Once the function is known, reservation claims aligned native stack space.
 Binding reads descending temporaries and writes ascending parameter slots.
-The interpreter adopts them in place. The AArch64 vector entry loads the
-parameters into registers and releases the slots before compiled execution.
+The interpreter adopts them in place. The AArch64 vector adapter keeps
+the vector above its record and copies arguments to the JIT locations.
 
 ### Resolve and select the reservation entry
 
@@ -753,15 +756,11 @@ FP and the incoming link intact. The [vector entry and side-exit thunks](../src/
 use the same machine stack as the interpreter.
 
 [FrameLayout](../src/jit/frame_layout.cpp) projects incoming arguments,
-spills and outgoing arguments into FP-relative offsets. Direct managed
-calls remain planned.
-
-In the proposed direct-call convention, a compiled caller knows its own frame extent at code generation time.
-Its continuation can restore SP relative to the restored FP without a
-metadata load. Omit that adjustment only when every possible return path
-already leaves SP at the expected address. A register-only call can still
-side-exit into an interpreted frame whose parameters remain on the stack
-when it returns. The same continuation must handle both outcomes.
+spills and outgoing arguments into FP-relative offsets. A compiled
+caller reserves the largest outgoing area once. A compiled return,
+an interpreter adapter return and a side-exit return all restore the
+same call-time SP. The [exact continuation](jit-reference-maps.md#managed-call-continuations)
+needs no additional frame adjustment.
 
 ### Side exits with different frame pointers
 
@@ -778,28 +777,28 @@ delta_bytes = JIT_FP - interpreter_FP
 source_slot = (jit_spill_offset_bytes + delta_bytes) / sizeof(Value)
 ```
 
-For the two-argument AArch64 example, suppose the compiled frame saves
-FP and LR at `S - 16` and `S - 8`. Its FP is `S - 16` and the interpreter
-FP is `S - 32`. The delta is two slots. A spill at `JIT_FP[-1]` now
-overlaps `interpreter_FP[1]`, the incoming return address. Move the
-spill to its destination (for example, local `interpreter_FP[-5]`)
-before installing that link. The delta is the size of the
-[popped register prefix](aarch64-jit-calling-convention.md#entry-and-exit-thunks).
-Zero-argument calls share an FP and wide calls always shift by 64 bytes.
+For two arguments and compiled entry SP `S`, the compiled FP is
+`S - 16`. The recovered interpreter FP is `S - 48`, four slots lower.
+A spill at compiled `fp[-3]` overlaps recovered `fp[1]`. The
+[transition emitter](../src/jit/transition_program_emitter.cpp) leaves the
+two machine slots for the thunk to install after the last spill read.
+[Location conversion](../src/jit/aarch64_transition.cpp) checks the
+rebased signed 16-bit slot offset. The thunk keeps SP below both frames
+until the executor returns the accumulator.
 
-At [stack location conversion](https://github.com/runehol/clovervm/blob/5e7fd917d4c669e0d4c877c5a8d5b5ff9132acd4/src/jit/aarch64_transition.cpp#L18-L29),
-check alignment and signed 16-bit slot range **after** adding the delta
-in wide signed arithmetic. [Stack locations](../src/jit/transition_program.h)
-already support positive offsets.
+A side exit always preserves the compiled FP/LR record as an adapter.
+When the original caller was interpreted, the chain looks like this.
 
-The shared side-exit thunk uses the transition header to set SP to the
-lower of the two frame boundaries until the executor consumes the source
-slots. Parallel assignment preserves
-the incoming FP and LR even when parameter stores overlap them. The
-executor then installs bytecode state and returns the accumulator.
-`cl_interpreter_resume` restores SP from the recovered FP and code object
-and installs the marker. The [oversized spill test](../tests/test_aarch64_execution.cpp)
-checks the next callee's FP before the caller's epilogue can mask an error.
+| Frame, youngest first | Saved return PC |
+|---|---|
+| Recovered interpreter frame | `cl_resume_jit_from_side_exit` |
+| Preserved compiled record | `cl_resume_interpreter_from_jit` |
+| Interpreter-to-JIT adapter | `cl_interpreter_resume` |
+
+The [side-exit thunk](aarch64-jit-calling-convention.md#side-exit-register-save-thunk)
+uses a real call to obtain the first link. Both adapters run their
+return sequences. If the original caller was compiled, the preserved
+record instead leads directly to its mapped continuation.
 
 ### Addressing JIT spills from SP
 
@@ -925,7 +924,8 @@ valid walk ends.
 | Caller identified by the return site | How to scan it |
 |---|---|
 | `interpreter_marker` or known interpreter resume site | Visit the code object at `fp[-2]` and saved operand at `fp[-4]`. Use the code object's layout to scan parameters, locals and temporaries. Skip the machine record, raw PC and immediate kind or index. |
-| Compiled call site (Stage 4) | Look up the machine PC, mark the exact `JitCodeObject` live and visit the writable root locations in that version's reference map. |
+| [Cross-engine adapter](../src/runtime/native_stack.h) | Follow the saved link. The adapter has no independent live roots. |
+| Compiled call site | Look up the machine PC, mark the exact `JitCodeObject` live and visit the writable root locations in that version's reference map. |
 | Native code | Follow the native chain without treating arbitrary spills as tagged values. Visit [registered native roots](native-rooting-policies.md) independently. |
 
 Verify that every collecting path exposes the marked boundary or supplies
@@ -937,7 +937,7 @@ record. Reload repaired values after re-entry.
 Each [`JitCodeObject`](../src/jit/jit_code_object.h) owns a frame layout
 and a [return-PC reference map table](../src/runtime/reference_map_table.h).
 The table identifies roots within a known version. The [AArch64 emitter](../src/jit/aarch64_cfg_emitter.cpp)
-binds maps for explicit polls and still rejects collecting calls.
+binds maps for polls and managed calls. Mapped native calls remain unsupported.
 
 The [VM lookup](jit-reference-map-lookup.md) returns the exact owner
 with the map. The index and cache hold borrowed pointers.
@@ -955,16 +955,15 @@ retains the installed version. [Lifetime tests](../tests/test_jit_code_object.cp
 verify that the collector can reclaim the unreachable cycle.
 
 **Each compiled caller strongly references the exact `JitCodeObject`
-targeted by each direct call.** Trace these references alongside the
-caller's other strong slots. If B replaces A, calls through the updated
-entry can reach B. An existing direct call to A keeps A alive even when
-no frame is executing it. Replacing the entry leaves that call targeting A.
+targeted by each direct call.** The caller's tagged pool retains version
+A even if the source publishes a different version B. The
+[lifetime test](../tests/test_aarch64_execution.cpp) compiles A privately, publishes
+B and verifies that A and its poll map disappear after the last caller dies.
 
-If A is suspended during replacement, its frame independently roots A.
-A's return PC must still resolve to A for its reference maps, exception
-table and transition programs. Keep A's weak index entry until A can be
-reclaimed, then invalidate it before freeing the metadata. The
-[code cache](jit-code-cache.md) can outlive both versions.
+[Publication](../src/bytecode/code_object.cpp) currently requires an empty
+`jit_code` slot. Replacing an installed version while it is suspended remains future
+work. Its saved PC must still resolve to the original version even if
+the stack is its only remaining root.
 
 ### Native calls and callbacks
 
@@ -1004,6 +1003,10 @@ The walker could then skip the opaque frames.
 
 ## Exception unwinding
 
+[Interpreter search and tracing](../src/runtime/interpreter.cpp) skip
+adjacent adapters after a side exit. Searching through an actual compiled
+caller remains future work. The following describes the intended search.
+
 Search for the innermost applicable handler or cleanup before discarding
 frames. Each frame kind supplies its own lookup key.
 
@@ -1023,6 +1026,11 @@ preserve A's incoming link for its eventual return.
 moves to an interpreted caller. A handler in the raising frame has count
 zero. The catching frame keeps its incoming return address. The native
 entry adapter catches an escaping exception before the search reaches C++.
+
+This count suffices for the current x86-64 interpreter. A mixed-frame
+unwinder must count the actual machine calls it skips, including adapter
+calls, before adjusting a protected return stack. AArch64 catch transfer
+does not yet adjust a Guarded Control Stack.
 
 The tail transfer uses the opcode convention. The accumulator register
 (`x20` or `r12`) carries the raw count. The other arguments are the target
@@ -1225,10 +1233,9 @@ covers ordinary and implicit calls, entry and return, collection, exception
 transfer and AArch64 side exits. Both ports require a walkable native frame
 chain. The separate stack, sentinel and saved frontier are gone.
 
-Stage 4 must make compiled roots discoverable and writable before a call
-can suspend a compiled frame across collection. That requires PC lookup,
-retaining exact compiled versions and recovering live values on raising
-paths. Compiled landing pads can follow later.
+Stage 4 verifies root repair in compiled callers suspended at direct
+calls and across interpreted callbacks. Recovering live values on
+exceptional paths through compiled callers remains open.
 
 ## Evidence and open questions
 

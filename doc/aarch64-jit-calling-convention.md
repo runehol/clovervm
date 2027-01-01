@@ -7,19 +7,16 @@
 | Implementation | Partial |
 | Scope | AArch64 compiled managed argument transport, call adaptation, cross-engine entry, return, and safepoint placement |
 | Owning layers | Call-site lowering owns guarded Python adaptation; the AArch64 backend owns argument and result locations; transition adapters own cross-engine reshuffling; the generic allocator and materializer implement the resulting fixed-location constraints and transfers |
-| Validated against | Bounded entry and recovery checked against `f97258db` (2026-12-04). Compiled entry and reference maps at `308bad6e` (2026-12-27) |
+| Validated against | AArch64 adapters, side exits and managed calls at `358fa06d` |
 | Supersedes | N/A |
 | Builds on | [CloverVM Function Calling Convention](function-calling-convention.md) |
 
-The implemented boundary enters published AArch64 code from the interpreter
-and supports normal return and side-exit recovery. The interpreter and
-compiled layouts
-[reuse the same storage](jit-register-allocation.md#managed-jit-frame).
-[Compiled entry](../src/runtime/interpreter.cpp) bypasses interpreted
-`Enter`. A pending safepoint request waits for the next poll.
-Automatic tiering is opt-in. Direct calls between compiled Python
-functions are future work. The compiled-call
-transport sections below describe that future design.
+AArch64 executes direct and indirect managed calls with fully bound
+arguments from constructed Core graphs. Each adapter restores the SP
+it received. Compiled callers reserve outgoing space once and reuse it
+after every call, including a callee side exit. Automatic tiering is
+opt-in. Python call-site specialization and exception search through
+compiled callers remain open.
 
 ## Boundary Representation
 
@@ -56,7 +53,7 @@ their platform-ABI signatures. JIT-to-native call preparation moves `x25` into
 register-prefix compatibility in exchange for keeping persistent VM context
 out of the primary argument, result, and temporary register.
 
-## Planned Compiled Argument Window
+## Compiled Argument Window
 
 Core presents the adapted arguments in logical parameter order. The
 physical calling convention is opaque to Core and independent of the
@@ -95,8 +92,7 @@ Keep register arguments out of the compiled stack argument area.
 canonical homes in ascending order. Entry adapters and recovery must
 establish the destination layout, including space for those homes, before
 publishing it. They cannot reinterpret the compiled argument area as a
-complete interpreter parameter window. The incoming stack arguments
-already occupy their interpreter homes once recovery restores FP.
+complete interpreter parameter window. Recovery copies live overflow arguments into the new vector.
 
 ## Planned Guarded Call Adaptation
 
@@ -139,7 +135,7 @@ Ordinary arguments are Early uses and the result is defined Late in
 input in `x20` for dispatch and possible interpreter entry.
 `DirectManagedCall` targets an exact compiled version without free
 variables and omits the function. Both forms keep the same ordinary
-argument slots. Allocation supports both forms. Emission remains pending.
+argument slots. Allocation and emission support both forms.
 
 For argument `i >= 8`, let `argument_offset = 8 * (i - 8)`. The
 [stack locations](jit-reference-maps.md#stack-areas) use different bases.
@@ -163,8 +159,12 @@ fixed result in `x0`. Every mapped call also clobbers the entire
 at Late, including slots used only by larger calls. Alignment padding is
 excluded. Polls and non-collecting native calls preserve the area.
 The generic materializer schedules register shuffles and overflow stores.
-The caller's interpreter continuation lives in its own frame.
-A direct compiled call takes no fixed `x24` input.
+The [emitter](../src/jit/aarch64_cfg_emitter.cpp) uses `bl` for a direct
+target, expanding a distant call through a scratch register. The caller's
+traced constant pool retains that exact version. An indirect call loads
+`Function::code_object` and then `CodeObject::jit_call_entry` into `x16`
+before `blr x16`. Both forms bind a reference map at the instruction
+immediately following the call. Neither needs a fixed `x24` input.
 
 ## Restricted Trusted-Handler Calls
 
@@ -193,9 +193,9 @@ by itself make that value visible to the collector.
 
 The [emitter](../src/jit/aarch64_cfg_emitter.cpp) decides whether to
 build a frame while validating the allocated Machine graph. A nonempty
-stack area, explicit stack access, helper call (including `BoxF64`),
-poll or side exit requires a frame. Both constant-pool layouts use the
-same decision. Collecting calls remain unsupported.
+stack area, explicit stack access, managed call, helper call
+(including `BoxF64`), poll or side exit requires a frame. Both constant-pool
+layouts use the same decision. Mapped native calls remain unsupported.
 
 Framed functions save `x29` and `x30` on entry. Both `Return` and
 `BareReturn` restore the pair before `ret`. A register-only leaf returns
@@ -262,28 +262,20 @@ entries unchanged.
 
 ## Entry And Exit Thunks
 
-Publication selects a [vector entry](../src/jit/aarch64_jit_entry.S) for
-zero, two, four, six or eight register slots. For N bound parameters,
-[both adapters and recovery](../src/jit/aarch64_jit_entry.h) use
-`D = round_up_to_even(min(N, 8))`. The thunk loads `jit_call_entry` from
-`x24` into `x16`, loads D slots in pairs into `x0–x7`, advances SP by
-`8 * D` bytes and branches through `x16`. With zero arguments only the
-target load and branch remain. For N above eight, SP points to argument
-8 (zero-based). Any trailing padding stays above the last argument.
+Both [adapters](../src/jit/aarch64_jit_entry.S) save the incoming FP and
+LR below the caller's argument area and set `x29` to that record. Each
+direction has five variants for zero, two, four, six or eight register
+slots. The count rounds the first eight parameters up to a pair. Only
+calls with more than eight arguments copy a padded overflow area.
 
-In the reverse direction the caller supplies the function in `x20`,
-the thread in `x25` and bound arguments in registers and at SP. The
-[adapter](../src/jit/aarch64_jit_entry.S) loads the function's code object
-into `x24`, subtracts `8 * D` bytes from SP and stores the register pairs.
-For an odd arity below eight, the last store includes a padding word.
-For nine arguments the ninth argument and its padding stay in place.
-The adapter tail-branches to [interpreter entry](../src/runtime/aarch64_interpreter.S)
-with the original LR. It has no frame or safepoint. By the first poll
-the interpreter owns the complete vector and scans only logical arguments.
+| Direction | Argument setup | Call | Return site |
+|---|---|---|---|
+| Interpreter → JIT | Load register pairs from the vector. Copy overflow below the record so argument 8 is at SP. | `blr x16` to the JIT entry loaded from `x24` | `cl_resume_interpreter_from_jit` |
+| JIT → interpreter | Load the code object from the function in `x20` into `x24`. Copy overflow below the record, then push register pairs to complete the vector. | `bl cl_interpreter_enter` | `cl_resume_jit_from_interpreter` |
 
-The [compiler](../src/jit/jit_compiler.cpp) declines a recovery state
-that cannot fit alongside the two inputs of a binary side exit. The
-backend also checks the addressing range of emitted stack accesses.
+All variants in a direction share their call site. The adapters cannot
+safepoint while copying. At the first poll the callee owns the incoming
+roots. Padding and abandoned argument copies need no repair.
 
 The [test adapter](../tests/aarch64_test_entry.S) loads register arguments
 from a padded array and branches directly to generated code with the C++
@@ -304,28 +296,37 @@ from `BeginTransition`. Both measure eight-byte slots below `x29`.
   the compiled frame extent and D plus the interpreter's below-FP slots.
   This keeps all spill sources available throughout recovery.
 
-The recovered FP is D slots below the compiled FP. The transition program
-rebases every stack source by D before resolving parallel moves. With
-eleven parameters, compiled `fp[2]` and recovered `fp[10]` both name
-argument 8. An unchanged argument needs no move. Reassigned arguments
-still participate in recovery, including cycles between stack slots.
+[Recovery](../src/jit/aarch64_jit_entry.h) uses
+`D = 2 + round_up_to_even(N)` for N bound parameters. The two slots
+hold the new interpreter FP/LR record. The original compiled record
+stays intact and serves as the JIT-to-interpreter adapter record.
 
-The thunk calls the transition executor with the thread, program and
-destination FP. The executor restores the interpreter frame and returns
-the accumulator in `x0`. The thunk installs `x21` in `x29` and branches to
-`cl_interpreter_resume`.
+For eleven parameters D is 14. Argument 8 starts in compiled `fp[2]`,
+which is recovered `fp[16]`. Its interpreter destination is `fp[10]`.
+The emitter adds D to stack sources before ordering parallel moves.
+The [compiler](../src/jit/jit_compiler.cpp) declines compilation with
+`UnsupportedRecoveryFrame` if the snapshot exceeds the operand budget
+or the last rebased input exceeds the signed 16-bit slot range.
+
+After the executor returns the accumulator in `x0`, the thunk issues
+a real `bl` to the recovery code. That code stores the compiled FP and
+the resulting LR at `[x21]`, installs `x21` in `x29` and branches to
+`cl_interpreter_resume`. All overlapping spills have been consumed by then.
 
 ## Returns
 
-Normal returns put the result in `x0` and return through the incoming
-machine link. The interpreter continuation restores its own stack extent,
-marker and dispatch state. Caller cleanup works for every supported arity.
+The interpreter's eventual `ret` lands at `cl_resume_jit_from_side_exit`,
+the instruction immediately after the recovery `bl`. It branches to
+`cl_resume_jit_from_interpreter` for cleanup. This pairs the extra
+return with a call for return prediction and guarded control stacks.
+If an interpreter called the compiled function, both adapters return
+in sequence. Recovery uses the same layout for every caller.
 
-An interpreted callee returns with SP pointing at its argument vector
-and `x29` restored. A framed compiled caller resets SP using `x29` and
-its own frame extent. The
-[test caller](../tests/aarch64_test_entry.S) checks the returned SP
-before cleanup. Production emission of indirect calls remains planned.
+Each adapter restores SP from `x29`, pops FP and LR and returns with the
+result in `x0`. The [test caller](../tests/aarch64_test_entry.S) compares
+SP with its pre-call value before doing any cleanup. The [wide-call
+test](../tests/test_aarch64_execution.cpp) passes the result of one
+call as the ninth argument of the next without a stack adjustment.
 
 ## Safepoints and Side Exits
 
@@ -388,13 +389,8 @@ compiled unwinding and stack walking.
 - Compiled arguments zero through seven use `x0` through `x7`. Ordinary
   results use `x0`.
 - Successful adaptation determines the callee arity before argument transport.
-- Interpreter-to-JIT publication selects a `0`, `2`, `4`, `6`, or `8`
-  pair-loading entry thunk from the target `CodeObject` arity and caches its
-  address in `JitCodeObject`; entry does not decode arity.
-- Return transitions do not depend on arity.
-- Both entry adapters leave stack arguments in place above the register prefix.
-- Entry adapters preserve the caller's link. Generated code owns LR
-  preservation and returns directly to the caller.
+- Entry selects a register-pair variant by arity. Each adapter restores
+  the caller's SP and frame pointer independently of arity.
 - Side exits capture live registers before calling the transition executor.
   Recovery completes before the next interpreter poll.
 - Side exits before call commitment reconstruct the original bytecode call

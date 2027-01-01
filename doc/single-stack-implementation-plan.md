@@ -7,7 +7,7 @@
 | Implementation | Stages 1–3 implemented in [#357](https://github.com/runehol/clovervm/pull/357). Stage 4 is in progress. |
 | Scope | Move Python frames onto the native stack on every port, then enable compiled safepoints and direct managed calls |
 | Owning layers | Bytecode owns slot encoding. The interpreter owns binding and dispatch. Assembly owns stack transitions. The runtime owns map lookup, walking and unwinding. The JIT owns compiled frames, map emission and recovery. |
-| Validated against | [Linux CI at `1f3fba7b`](https://github.com/runehol/clovervm/actions/runs/53061180438) and macOS ARM64 recovery tests at `8475550f` (2027-01-01) |
+| Validated against | [Linux CI at `1f3fba7b`](https://github.com/runehol/clovervm/actions/runs/53061180438) and macOS ARM64 managed-call tests at `358fa06d` |
 | Supersedes | N/A |
 
 **The interpreter and AArch64 JIT now share the native stack.** The
@@ -21,7 +21,7 @@ also covers static adapters and direct managed calls.
 | Stack migration | Complete in [#357](https://github.com/runehol/clovervm/pull/357). The [original migration checklist](https://github.com/runehol/clovervm/blob/1f3fba7bbd46edebffef0498d36a845c775de561/doc/single-stack-implementation-plan.md) records the intermediate steps. |
 | Platform limits | [Stack exhaustion, protected returns and opaque callbacks](#platform-follow-ups) have separate verification requirements. |
 | Performance | [Follow-up measurements](#performance-follow-ups) use the [original baselines](#baseline-results). |
-| Compiled calls | Require PC maps, writable roots and code lifetime tracking in stage 4. |
+| Compiled calls | AArch64 executes direct and indirect calls with fully bound arguments from constructed IR. |
 
 ## 1. Establish the baseline
 
@@ -183,41 +183,50 @@ predates that additional test.
 - [x] Publish separate [interpreter and JIT entries](aarch64-jit-calling-convention.md#cross-engine-calls)
   on `CodeObject`. Verify the direct target load in all five vector thunks
   and [calls with zero through eight arguments](../tests/test_aarch64_execution.cpp).
-- [x] Leave stack arguments in place on [AArch64 vector entry](aarch64-jit-calling-convention.md#entry-and-exit-thunks).
+- [x] Copy padded overflow arguments below the adapter record on [AArch64 vector entry](aarch64-jit-calling-convention.md#entry-and-exit-thunks).
   [Execution tests](../tests/test_aarch64_execution.cpp) cover returns through
   arity 16, a default ninth argument, odd and even side exits with permuted
   parameters, and relocation of a stack argument before recovery.
 - [x] Install a [JIT-to-interpreter adapter](aarch64-jit-calling-convention.md#cross-engine-calls)
   at AArch64 finalization. The [test caller](../tests/aarch64_test_entry.S)
-  checks the returned stack extent. [Execution tests](../tests/test_aarch64_execution.cpp)
+  checks the exact pre-call SP on return. [Execution tests](../tests/test_aarch64_execution.cpp)
   cover arities zero through twelve and a closure with relocated register
   and stack arguments.
 - [x] Insert a [mapped entry poll](jit-reference-maps.md#compiled-entry-polls)
   for Core graphs that can call managed code. Verify placement, coexistence
   with backedge polls and live register, stack and function roots after allocation.
-- [ ] Once mapped calls can execute, request collection during compiled
-  recursion and verify the entry poll repairs live register and stack
-  arguments and the function. The [combined stack limit check](https://github.com/runehol/clovervm/issues/452)
+- [ ] Request collection during compiled recursion. Verify the entry poll
+  repairs live register and stack arguments and the function. The
+  [combined stack limit check](https://github.com/runehol/clovervm/issues/452)
   follows separately after native stack protection.
-- [ ] Enable indirect compiled calls through `jit_call_entry`.
-- [ ] Run the [code lifetime test](single-stack-interpreter.md#verification).
-  Replace a suspended version and collect at a compiled safepoint. Check
-  that its PC still resolves until the version becomes unreachable.
-- [ ] Restore SP from the compiled caller's known frame extent when a
-  callee can leave arguments on the stack. Compare a direct register
-  return with a return after a side exit at the same call site.
+- [ ] Test suspended-version lifetime separately from direct target lifetime.
+  Suspend A in an interpreted callback, install B for the same source
+  and collect while the stack alone keeps A live. Verify A’s continuation
+  still selects its own map, A resumes with a repaired value, and a later
+  collection removes A after return. Production publication is one-shot.
+- [x] Restore the incoming SP in both adapters. Verify back-to-back wide
+  calls across interpreted, compiled and side-exiting callees without
+  per-call cleanup in the compiled caller.
+- [x] Preserve the compiled record on side exit. Pair the extra return with
+  a real `bl` and classify both JIT-to-interpreter return labels. Verify
+  adjacent adapters during collection and interpreter exception search.
 - [x] Require a compiled function input only for bodies with free variables.
   Verify entry maps and early recovery with and without `CopyFreeVars`.
 - [x] Lower direct and indirect managed calls through allocated Machine IR.
   Verify the indirect function input in `x20`, argument locations and maps.
-- [ ] Emit indirect calls through `jit_call_entry` and verify compiled and
+- [x] Emit indirect calls through `jit_call_entry` and verify compiled and
   interpreted callees, including closures.
-- [ ] Trace each compiled caller’s exact direct targets and enable direct
-  calls to known compiled bodies without free variables. Repeat the nested
-  callback case with compiled A. Collect while A is suspended and verify
-  that the repaired values survive return.
-- [ ] Run the [direct call lifetime test](single-stack-interpreter.md#verification)
-  with a replaced target kept alive only by its caller.
+- [x] Trace direct targets through the caller's tagged constant pool.
+  Verify root repair while a compiled caller is suspended across direct
+  and indirect calls, including an interpreted callback into compiled code.
+- [x] Run the [direct call lifetime test](single-stack-interpreter.md#verification)
+  with a separately installed version and verify reclamation after the
+  last caller dies. Publication of a function entry is still one-shot.
+- [ ] Lower guarded Python calls with already bound arguments to managed
+  Core calls. Handle argument adaptation separately.
+- [ ] Implement exception search across compiled callers. Account for each
+  discarded machine call, including adapters, when unwinding protected
+  return stacks. Verify x86 CET and AArch64 GCS on supported systems.
 - [ ] Side-exit before unsupported raising operations. Verify the
   interpreter executes the operation once and reaches the right handler.
 
@@ -225,7 +234,13 @@ predates that additional test.
 and repairs live values. A raising operation executes once, including
 when recovery transfers control to an interpreted handler.
 
-**Deferred work.** Before compiling calls with local handlers, resolve
+**Follow-ups.** Evaluate caching entry pointers on `Function` to shorten
+indirect dispatch. Measure the extra storage and determine how existing
+closures would observe publication on their shared `CodeObject`. Review
+whether Core snapshots still need FP and LR now that the side-exit thunk
+installs both machine slots.
+
+Before compiling calls with local handlers, resolve
 the [operand representation](single-stack-interpreter.md#deferred-decision-on-call-operands)
 and test a handler-only value across a clobbering call. Generated landing
 pads and further binder specializations can follow independently.
