@@ -65,6 +65,15 @@ namespace cl
     struct NativeLibraryHandleCache;
     struct PublishedFrameState;
 
+    // Both pointers are borrowed. Only JIT maps have an owner to trace.
+    struct ReferenceMapLookup
+    {
+        const uint32_t *map = nullptr;
+        const jit::JitCodeObject *owner = nullptr;
+
+        bool operator==(const ReferenceMapLookup &) const = default;
+    };
+
     using SafepointCallbackForTesting =
         void (*)(void *context, ThreadState *thread, Value accumulator,
                  Value *fp, CodeObject *code_object, uint32_t pc_offset,
@@ -111,19 +120,22 @@ namespace cl
         const jit::JitCodeObject *
         lookup_jit_code_object(MachineAddress pc) const;
 
-        // Borrow the exact map header, or return nullptr if the PC has no map.
-        const uint32_t *lookup_reference_map(MachineAddress pc) const
+        // A miss returns two null pointers, even inside compiled code.
+        ReferenceMapLookup lookup_reference_map(MachineAddress pc) const
         {
             return reference_map_cache_.lookup(pc, [this](MachineAddress key) {
                 return lookup_reference_map_uncached(key);
             });
         }
 
-        const uint32_t *lookup_reference_map_uncached(MachineAddress pc) const;
+        ReferenceMapLookup
+        lookup_reference_map_uncached(MachineAddress pc) const;
 
         // Require exclusive VM access outside stack walks.
-        void publish_reference_maps(const ReferenceMapTable &table);
-        void unpublish_reference_maps(const ReferenceMapTable &table);
+        void publish_reference_maps(const ReferenceMapTable &table,
+                                    const jit::JitCodeObject *owner);
+        void unpublish_reference_maps(const ReferenceMapTable &table,
+                                      const jit::JitCodeObject *owner);
 
         ThreadState *make_new_thread();
         [[nodiscard]] Result<const jit::AArch64Stubs *, jit::JitCodeError>
@@ -600,7 +612,7 @@ namespace cl
 
         // Slabs unregister before this index is destroyed.
         jit::CodeCacheSlabIndex code_cache_slabs_;
-        DirectMappedPcCache<const uint32_t *, 1024> reference_map_cache_;
+        DirectMappedPcCache<ReferenceMapLookup, 1024> reference_map_cache_;
 
         // Declared before the slab pool so immortal JIT mappings are destroyed
         // after every heap object and thread that may still refer to them.

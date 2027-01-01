@@ -684,24 +684,31 @@ namespace cl
         return slab ? slab->lookup_jit_code_object(pc) : nullptr;
     }
 
-    const uint32_t *
+    ReferenceMapLookup
     VirtualMachine::lookup_reference_map_uncached(MachineAddress pc) const
     {
         const jit::JitCodeObject *code = lookup_jit_code_object(pc);
-        return code ? code->reference_maps().lookup(pc) : nullptr;
+        if(!code)
+            return {};
+        const uint32_t *map = code->reference_maps().lookup(pc);
+        if(!map)
+            return {};
+        return {map, code};
     }
 
-    void VirtualMachine::publish_reference_maps(const ReferenceMapTable &table)
+    void VirtualMachine::publish_reference_maps(const ReferenceMapTable &table,
+                                                const jit::JitCodeObject *owner)
     {
         for(const ReferenceMapEntry &entry: table.entries())
-            reference_map_cache_.publish(entry.pc, entry.map);
+            reference_map_cache_.publish(entry.pc, {entry.map, owner});
     }
 
     void
-    VirtualMachine::unpublish_reference_maps(const ReferenceMapTable &table)
+    VirtualMachine::unpublish_reference_maps(const ReferenceMapTable &table,
+                                             const jit::JitCodeObject *owner)
     {
         for(const ReferenceMapEntry &entry: table.entries())
-            reference_map_cache_.unpublish(entry.pc, entry.map);
+            reference_map_cache_.unpublish(entry.pc, {entry.map, owner});
     }
 
     BumpSpace &VirtualMachine::make_young_space()
