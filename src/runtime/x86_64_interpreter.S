@@ -234,10 +234,78 @@ SYM(cl_interpreter_marker):
 \resume:
     movq %r12, %rsi
     cmpq $3, %rax                // Value::exception_marker()
-    je Lintrinsic_exception
+    je Lnative_exception
     .if \arity >= 6
     movq %rbp, %rsp
     .endif
+    popq %rbp
+    ret
+.endm
+
+// The bound vector above the frame record already contains the writable
+// cells. Pass their addresses, including for the two stack arguments.
+.macro extension_adapter entry, resume, arity
+    .globl \entry
+    HIDDEN(\entry)
+\entry:
+    pushq %rbp
+    movq %rsp, %rbp
+    subq $96, %rsp
+    movq CL_CODE_NATIVE_FUNCTION_TARGETS(%rdi), %r11
+    movq %rsi, %r12
+
+    // Seven local handles and the overflow link start as Value::not_present().
+    movl $2, %eax
+    movq %rax, %xmm0
+    punpcklqdq %xmm0, %xmm0
+    movdqa %xmm0, -96(%rbp)
+    movdqa %xmm0, -80(%rbp)
+    movdqa %xmm0, -64(%rbp)
+    movdqa %xmm0, -48(%rbp)
+
+    // clover_context {thread, next, end, current_chunk}
+    movq %r12, -32(%rbp)
+    leaq -96(%rbp), %rax
+    movq %rax, -24(%rbp)
+    leaq -40(%rbp), %rax
+    movq %rax, -16(%rbp)
+    movq $0, -8(%rbp)
+    leaq -32(%rbp), %rdi
+
+    .if \arity >= 1
+    leaq 16(%rbp), %rsi
+    .endif
+    .if \arity >= 2
+    leaq 24(%rbp), %rdx
+    .endif
+    .if \arity >= 3
+    leaq 32(%rbp), %rcx
+    .endif
+    .if \arity >= 4
+    leaq 40(%rbp), %r8
+    .endif
+    .if \arity >= 5
+    leaq 48(%rbp), %r9
+    .endif
+    .if \arity == 7
+    leaq 64(%rbp), %rax
+    pushq %rax
+    .elseif \arity == 6
+    subq $8, %rsp                // Align before pushing the sixth handle.
+    .endif
+    .if \arity >= 6
+    leaq 56(%rbp), %rax
+    pushq %rax
+    .endif
+    call *%r11
+    .globl \resume
+    HIDDEN(\resume)
+\resume:
+    movq (%rax), %rax            // Resolve before releasing the handle cells.
+    movq %r12, %rsi
+    cmpq $3, %rax
+    je Lnative_exception
+    movq %rbp, %rsp
     popq %rbp
     ret
 .endm
@@ -249,7 +317,11 @@ SYM(cl_native_adapters_begin):
 #include "runtime/native_adapter_arity.def"
 #undef CL_NATIVE_ADAPTER_ARITY
 
-Lintrinsic_exception:
+#define CL_NATIVE_ADAPTER_ARITY(n) extension_adapter SYM(cl_interpreter_to_extension##n), SYM(cl_resume_interpreter_from_extension##n), n
+#include "runtime/native_adapter_arity.def"
+#undef CL_NATIVE_ADAPTER_ARITY
+
+Lnative_exception:
     movq %rbp, %r13
     // Restore C++ entry alignment without disturbing the FP/return PC pair.
     // The handler tail-transfers to catch and never returns through this slot.
