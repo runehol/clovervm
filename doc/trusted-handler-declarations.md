@@ -42,6 +42,11 @@ Initializing a fresh object counts as allocation. Mutation refers to
 objects that existed before the call. Allocation and safepoint entry
 are independent.
 
+At registration, `CallPython` implies `Allocate`, `MutateExistingObjects`
+and `MayEnterSafepoint`. The registry expands these flags before comparing
+duplicate registrations. A handler that catches all exceptions from Python
+can still omit `MayRaise` if it has no other way to raise.
+
 Effects describe execution under the trusted-entry preconditions established
 by the resolver result and reproduced as call-site guards. They do not describe
 what an unchecked C++ call with arbitrary `Value` arguments might do. This

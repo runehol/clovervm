@@ -95,6 +95,15 @@ namespace cl
     void VirtualMachine::register_trusted_handler_metadata(
         TrustedHandlerTarget target, TrustedHandlerMetadata metadata)
     {
+        if(has_trusted_handler_effects(metadata.effects,
+                                       TrustedHandlerEffects::CallPython))
+        {
+            metadata.effects = metadata.effects |
+                               TrustedHandlerEffects::Allocate |
+                               TrustedHandlerEffects::MutateExistingObjects |
+                               TrustedHandlerEffects::MayEnterSafepoint;
+        }
+
         std::lock_guard<std::mutex> lock(trusted_handler_registry_mutex_);
         auto [entry, inserted] =
             trusted_handler_registry_.emplace(target, metadata);

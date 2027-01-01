@@ -355,6 +355,7 @@ TEST(Hash, TupleHashResolverGuardsReceiverOrderAndArity)
     EXPECT_EQ(TrustedHandlerEffects::Allocate |
                   TrustedHandlerEffects::MayEnterSafepoint |
                   TrustedHandlerEffects::MayRaise |
+                  TrustedHandlerEffects::MutateExistingObjects |
                   TrustedHandlerEffects::CallPython,
               metadata->effects);
     EXPECT_EQ(TrustedHandlerSemantics::Generic, metadata->semantics);

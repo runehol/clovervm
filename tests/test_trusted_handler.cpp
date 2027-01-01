@@ -56,6 +56,23 @@ TEST(TrustedHandler, DefinitionRegistersMetadata)
     EXPECT_EQ(test_binary_handler, resolution.binary);
 }
 
+TEST(TrustedHandler, CallPythonImpliesAllocationMutationAndSafepoints)
+{
+    VirtualMachine vm;
+    constexpr TrustedHandlerEffects effects =
+        TrustedHandlerEffects::CallPython | TrustedHandlerEffects::Allocate |
+        TrustedHandlerEffects::MutateExistingObjects |
+        TrustedHandlerEffects::MayEnterSafepoint;
+    vm.register_trusted_handler(test_binary_handler,
+                                TrustedHandlerEffects::CallPython);
+    vm.register_trusted_handler(test_binary_handler, effects);
+
+    auto metadata = vm.trusted_handler_metadata(
+        erase_trusted_handler_target(test_binary_handler));
+    ASSERT_TRUE(metadata.has_value());
+    EXPECT_EQ(effects, metadata->effects);
+}
+
 TEST(TrustedHandlerDeathTest, ConflictingRegistrationIsFatal)
 {
     EXPECT_DEATH(
