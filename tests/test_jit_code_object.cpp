@@ -105,7 +105,10 @@ namespace cl::jit
         const auto &descriptor =
             native_layout_descriptor_for(JitCodeObject::native_layout);
         ASSERT_EQ(JitCodeObject::destroy, descriptor.destroy);
+        EXPECT_EQ(jit_code->reference_maps().lookup(entry),
+                  vm.lookup_reference_map(entry));
         descriptor.destroy(&vm, jit_code);
+        EXPECT_EQ(nullptr, vm.lookup_reference_map(entry));
         EXPECT_EQ(nullptr, vm.lookup_jit_code_object(entry));
         EXPECT_EQ(child.raw_value(), published.tagged_values()[0]);
     }
@@ -141,10 +144,14 @@ namespace cl::jit
                 EXPECT_EQ(nullptr, slab->lookup_jit_code_object(dead));
                 EXPECT_EQ(nullptr,
                           context.vm().lookup_reference_map_uncached(dead));
+                EXPECT_EQ(nullptr, context.vm().lookup_reference_map(dead));
                 EXPECT_EQ(root.get(), slab->lookup_jit_code_object(live));
+                EXPECT_EQ(root->reference_maps().lookup(live),
+                          context.vm().lookup_reference_map(live));
             }
             ASSERT_TRUE(context.collect_at_safepoint());
             EXPECT_EQ(nullptr, slab->lookup_jit_code_object(live));
+            EXPECT_EQ(nullptr, context.vm().lookup_reference_map(live));
         }
     }
 
@@ -192,11 +199,16 @@ namespace cl::jit
                 published.frame_layout(), published.take_reference_maps()));
         ASSERT_TRUE(context.collect_at_safepoint());
         ASSERT_EQ(header, vm.lookup_reference_map_uncached(pc));
+        EXPECT_EQ(header, vm.lookup_reference_map(pc));
+        EXPECT_EQ(nullptr, vm.lookup_reference_map(pc.offset_by(4)));
+        EXPECT_EQ(nullptr,
+                  vm.lookup_reference_map(test_interpreter_tail_entry_thunk()));
         EXPECT_EQ(root.get(), vm.lookup_jit_code_object(pc.offset_by(4)));
         EXPECT_EQ(nullptr, vm.lookup_reference_map_uncached(pc.offset_by(4)));
         const uint32_t *empty =
             vm.lookup_reference_map_uncached(pc.offset_by(8));
         ASSERT_NE(nullptr, empty);
+        EXPECT_EQ(empty, vm.lookup_reference_map(pc.offset_by(8)));
         EXPECT_EQ(0u, *empty);
         EXPECT_EQ(nullptr, vm.lookup_reference_map_uncached(
                                pc.offset_by(published.encoded_code_size())));
@@ -209,6 +221,50 @@ namespace cl::jit
         EXPECT_EQ(1u << 2, map.register_mask);
         ASSERT_EQ(1u, map.stack_bitmap.size());
         EXPECT_EQ(0x21u, map.stack_bitmap[0]);
+    }
+
+    TEST(JitCodeObject, CachedLookupMatchesUncachedThroughCollisionsAndSweep)
+    {
+        test::VmTestContext context;
+        ThreadState *thread = context.thread();
+        ThreadState::ActivationScope activation(thread);
+        VirtualMachine &vm = context.vm();
+        CodeCache &cache = thread->code_cache();
+
+        // More exact PCs than buckets guarantees collisions at any slab base.
+        constexpr size_t count = 1025;
+        constexpr size_t size = count * sizeof(uint32_t);
+        auto proposal = cache.propose(size, 0, 1);
+        ASSERT_TRUE(proposal);
+        auto result = proposal.value().commit(size);
+        ASSERT_TRUE(result);
+        CodeAllocation &allocation = result.value();
+        std::ranges::fill(allocation.writable_code().first(size), std::byte{0});
+        ASSERT_TRUE(cache.publish(allocation));
+        const MachineAddress begin = allocation.code.execute_address();
+        ReferenceMapTableBuilder builder;
+        for(size_t i = 0; i < count; ++i)
+            ASSERT_TRUE(builder.add(begin.offset_by(i * sizeof(uint32_t)), {}));
+
+        {
+            StackHeapRoot<JitCodeObject> root(
+                thread,
+                thread->make_internal_raw<JitCodeObject>(
+                    &vm, allocation.code, test_interpreter_tail_entry_thunk(),
+                    allocation.constant_pool(), 0, size, FrameLayout(0, 0, 0),
+                    builder.finalize()));
+            for(const ReferenceMapEntry &entry:
+                root->reference_maps().entries())
+            {
+                ASSERT_EQ(entry.map,
+                          vm.lookup_reference_map_uncached(entry.pc));
+                ASSERT_EQ(entry.map, vm.lookup_reference_map(entry.pc));
+            }
+        }
+        ASSERT_TRUE(context.collect_at_safepoint());
+        for(size_t i = 0; i < count; ++i)
+            ASSERT_EQ(nullptr, vm.lookup_reference_map(
+                                   begin.offset_by(i * sizeof(uint32_t))));
     }
 
     TEST(JitCodeObject, IsPublishedIntoCodeObjectSeparately)

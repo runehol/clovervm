@@ -36,6 +36,7 @@
 #include "object_model/typed_value.h"
 #include "object_model/value.h"
 #include "object_model/value_tags.h"
+#include "runtime/direct_mapped_pc_cache.h"
 #include "runtime/operator_dispatch.h"
 #include "runtime/ordering_op.h"
 #include "runtime/thread_state.h"
@@ -60,6 +61,7 @@ namespace cl
     class Dict;
     class Function;
     class List;
+    class ReferenceMapTable;
     struct NativeLibraryHandleCache;
     struct PublishedFrameState;
 
@@ -110,7 +112,18 @@ namespace cl
         lookup_jit_code_object(MachineAddress pc) const;
 
         // Borrow the exact map header, or return nullptr if the PC has no map.
+        const uint32_t *lookup_reference_map(MachineAddress pc) const
+        {
+            return reference_map_cache_.lookup(pc, [this](MachineAddress key) {
+                return lookup_reference_map_uncached(key);
+            });
+        }
+
         const uint32_t *lookup_reference_map_uncached(MachineAddress pc) const;
+
+        // Require exclusive VM access outside stack walks.
+        void publish_reference_maps(const ReferenceMapTable &table);
+        void unpublish_reference_maps(const ReferenceMapTable &table);
 
         ThreadState *make_new_thread();
         [[nodiscard]] Result<const jit::AArch64Stubs *, jit::JitCodeError>
@@ -587,6 +600,7 @@ namespace cl
 
         // Slabs unregister before this index is destroyed.
         jit::CodeCacheSlabIndex code_cache_slabs_;
+        DirectMappedPcCache<uint32_t, 1024> reference_map_cache_;
 
         // Declared before the slab pool so immortal JIT mappings are destroyed
         // after every heap object and thread that may still refer to them.

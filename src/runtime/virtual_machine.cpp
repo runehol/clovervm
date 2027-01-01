@@ -74,6 +74,7 @@
 #include "runtime/operator_walk.h"
 #include "runtime/os_error.h"
 #include "runtime/protocol_helper_functions.h"
+#include "runtime/reference_map_table.h"
 #include "runtime/thread_state.h"
 #include "runtime/unicode_error.h"
 #include <bit>
@@ -688,6 +689,19 @@ namespace cl
     {
         const jit::JitCodeObject *code = lookup_jit_code_object(pc);
         return code ? code->reference_maps().lookup(pc) : nullptr;
+    }
+
+    void VirtualMachine::publish_reference_maps(const ReferenceMapTable &table)
+    {
+        for(const ReferenceMapEntry &entry: table.entries())
+            reference_map_cache_.publish(entry.pc, entry.map);
+    }
+
+    void
+    VirtualMachine::unpublish_reference_maps(const ReferenceMapTable &table)
+    {
+        for(const ReferenceMapEntry &entry: table.entries())
+            reference_map_cache_.unpublish(entry.pc, entry.map);
     }
 
     BumpSpace &VirtualMachine::make_young_space()

@@ -48,6 +48,7 @@ namespace cl::jit
                    alignof(Value) ==
                0);
         slab_for(vm, entry()).register_jit_code_object(*this);
+        vm->publish_reference_maps(reference_maps_);
         // GC-invariant: Minor GC requires the allocator to remember this
         // stable object because its tagged pool can contain young values.
     }
@@ -57,6 +58,7 @@ namespace cl::jit
         assert(obj->native_layout_id() == native_layout);
         JitCodeObject *jit_code = static_cast<JitCodeObject *>(obj);
         slab_for(vm, jit_code->entry()).unregister_jit_code_object(*jit_code);
+        vm->unpublish_reference_maps(jit_code->reference_maps());
         jit_code->~JitCodeObject();
     }
 
