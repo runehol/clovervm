@@ -305,6 +305,29 @@ namespace cl::jit
                                      code.entry().bits(), nullptr, thread);
         }
 
+        struct ManagedCallObserver : JitCompilationObserver
+        {
+            size_t direct_calls = 0;
+            size_t indirect_calls = 0;
+
+            void on_machine_ssa_ir(const ControlFlowGraph &graph) override
+            {
+                for(const Block *block: graph.blocks())
+                    for(Instruction instruction: block->instructions())
+                    {
+                        EXPECT_NE(
+                            InstructionKind::ResumeInInterpreterWithSideExit,
+                            instruction.kind());
+                        if(instruction.kind() ==
+                           InstructionKind::DirectManagedCallWithRefMap)
+                            ++direct_calls;
+                        if(instruction.kind() ==
+                           InstructionKind::IndirectManagedCallWithRefMap)
+                            ++indirect_calls;
+                    }
+            }
+        };
+
         class PythonJitExecutionFixture
         {
         public:
@@ -2699,23 +2722,7 @@ read()
 
     TEST(AArch64Execution, GlobalReadFeedsBothRecursiveFibonacciCalls)
     {
-        struct Observer : JitCompilationObserver
-        {
-            size_t calls = 0;
-            void on_machine_ssa_ir(const ControlFlowGraph &graph) override
-            {
-                for(const Block *block: graph.blocks())
-                    for(Instruction instruction: block->instructions())
-                    {
-                        EXPECT_NE(
-                            InstructionKind::ResumeInInterpreterWithSideExit,
-                            instruction.kind());
-                        if(instruction.kind() ==
-                           InstructionKind::IndirectManagedCallWithRefMap)
-                            ++calls;
-                    }
-            }
-        } observer;
+        ManagedCallObserver observer;
         PythonJitExecutionFixture fixture;
         fixture.execute_module(LR"(
 def fib(n):
@@ -2726,7 +2733,7 @@ fib(4)
 )");
         ASSERT_FALSE(fixture.thread()->has_pending_exception());
         ASSERT_TRUE(fixture.jit_compile(L"fib", JitCompilerOptions{&observer}));
-        EXPECT_EQ(2u, observer.calls);
+        EXPECT_EQ(2u, observer.indirect_calls);
         EXPECT_EQ(Value::from_smi(144),
                   fixture.call(L"fib", Value::from_smi(12)));
     }
@@ -5082,12 +5089,66 @@ def consume(value): return value
         invoke(L"through_exit", 43);
     }
 
+    TEST(AArch64Execution,
+         PositionalCallRecoversArgumentsOnDirectTargetMismatch)
+    {
+        PythonJitExecutionFixture fixture;
+        fixture.execute_module(LR"(
+def subtract(a, b): return a - b
+def caller(fn, x, y): return fn(y, x)
+def alternate(a, b): return a * 100 + b
+caller(subtract, 2, 6)
+)");
+        ASSERT_FALSE(fixture.thread()->has_pending_exception());
+        ASSERT_TRUE(fixture.jit_compile(L"subtract"));
+        ManagedCallObserver observer;
+        ASSERT_TRUE(
+            fixture.jit_compile(L"caller", JitCompilerOptions{&observer}));
+        ASSERT_EQ(1u, observer.direct_calls);
+
+        auto invoke = [&](const wchar_t *name) {
+            return fixture.call(L"caller", fixture.function(name).raw_value(),
+                                Value::from_smi(3), Value::from_smi(8));
+        };
+        EXPECT_EQ(Value::from_smi(5), invoke(L"subtract"));
+        EXPECT_EQ(Value::from_smi(803), invoke(L"alternate"));
+        EXPECT_EQ(Value::from_smi(5), invoke(L"subtract"));
+        EXPECT_FALSE(fixture.thread()->has_pending_exception());
+    }
+
+    TEST(AArch64Execution, PositionalCallInvalidatesConstructorWithSameClass)
+    {
+        PythonJitExecutionFixture fixture;
+        fixture.execute_module(LR"(
+class C:
+    def __init__(self, x): self.value = x
+def make(cls, x): return cls(x)
+def probe(): return make(C, 7).value
+def replacement(self, x): self.value = x + 10
+def replace(): C.__init__ = replacement
+probe()
+)");
+        ASSERT_FALSE(fixture.thread()->has_pending_exception());
+        ManagedCallObserver observer;
+        ASSERT_TRUE(
+            fixture.jit_compile(L"make", JitCompilerOptions{&observer}));
+        ASSERT_EQ(1u, observer.indirect_calls);
+        EXPECT_EQ(Value::from_smi(7), fixture.call(L"probe"));
+        ASSERT_EQ(Value::None(), fixture.call(L"replace"));
+        const auto &cache =
+            fixture.code_object(L"make")->inline_caches.function_call_caches[0];
+        ASSERT_NE(nullptr, cache.guard.validity_cell);
+        EXPECT_FALSE(cache.guard.validity_cell->is_valid());
+        EXPECT_EQ(Value::from_smi(17), fixture.call(L"probe"));
+        EXPECT_FALSE(fixture.thread()->has_pending_exception());
+    }
+
     TEST(AArch64Execution, ExceptionCrossesDirectAndIndirectManagedCalls)
     {
         PythonJitExecutionFixture fixture;
         fixture.execute_module(LR"(
-def outer(fn): pass
-def inner(fn): pass
+def outer(fn): return inner(fn)
+def inner(fn): return fn()
 
 calls = []
 error = ValueError("from leaf")
@@ -5095,49 +5156,25 @@ def leaf():
     calls.append(1)
     raise error
 
-def run():
-    before = len(calls)
+def run(): return protected(len(calls))
+def protected(before):
     try:
         outer(leaf)
     except ValueError as caught:
         return caught is error and len(calls) == before + 1
     return False
+run()
 )");
         ASSERT_FALSE(fixture.thread()->has_pending_exception());
 
-        // inner(fn) calls fn through its current JIT entry.
-        {
-            CompilationSession session{*fixture.thread()};
-            auto builder = GraphBuilder::core(session);
-            Block *entry = builder.emplace_block();
-            TaggedValueRef fn(
-                builder.emplace_parameter<ParameterInstruction>(entry));
-            auto call =
-                builder.emplace_instruction<IndirectManagedCallInstruction>(
-                    entry, fn, fn, std::span<const TaggedValueRef>{},
-                    BytecodePCOffset{7});
-            builder.emplace_instruction<BareReturnInstruction>(
-                entry, TaggedValueRef(call));
-            ASSERT_NO_FATAL_FAILURE(publish_managed_caller(
-                fixture, L"inner", session, *builder.finalize()));
-        }
-        // outer(fn) calls compiled inner directly, without an adapter.
-        {
-            CompilationSession session{*fixture.thread()};
-            auto builder = GraphBuilder::core(session);
-            Block *entry = builder.emplace_block();
-            TaggedValueRef fn(
-                builder.emplace_parameter<ParameterInstruction>(entry));
-            auto call =
-                builder.emplace_instruction<DirectManagedCallInstruction>(
-                    entry, fn, std::array{fn},
-                    fixture.code_object(L"inner")->get_jit_code(),
-                    BytecodePCOffset{7});
-            builder.emplace_instruction<BareReturnInstruction>(
-                entry, TaggedValueRef(call));
-            ASSERT_NO_FATAL_FAILURE(publish_managed_caller(
-                fixture, L"outer", session, *builder.finalize()));
-        }
+        // Compile inside out so outer targets compiled inner directly,
+        // while inner still dispatches through leaf's entry.
+        ManagedCallObserver inner;
+        ASSERT_TRUE(fixture.jit_compile(L"inner", JitCompilerOptions{&inner}));
+        ASSERT_EQ(1u, inner.indirect_calls);
+        ManagedCallObserver outer;
+        ASSERT_TRUE(fixture.jit_compile(L"outer", JitCompilerOptions{&outer}));
+        ASSERT_EQ(1u, outer.direct_calls);
 
         auto check = [&]() {
             EXPECT_EQ(Value::True(), fixture.call(L"run"));
@@ -5155,6 +5192,12 @@ def run():
         // The compiled leaf side-exits before executing the Python body.
         ASSERT_TRUE(fixture.jit_compile(L"leaf"));
         ASSERT_NO_FATAL_FAILURE(check());
+
+        // The protected call must resume in the interpreter before outer
+        // runs, preserving the handler's local and executing leaf once.
+        ASSERT_TRUE(fixture.jit_compile(L"protected"));
+        EXPECT_EQ(Value::True(), fixture.call(L"run"));
+        EXPECT_FALSE(fixture.thread()->has_pending_exception());
     }
 
     TEST(AArch64Execution, IndirectManagedCallRecoversSelectedClosure)
