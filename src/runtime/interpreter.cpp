@@ -245,14 +245,6 @@ namespace cl
     }
 
     NOINLINE INTERP_CC Value
-    exception_marker_without_pending_exception_system_error(PARAMS)
-    {
-        (void)thread->set_pending_builtin_exception_string(
-            L"SystemError", L"exception marker without pending exception");
-        MUSTTAIL return propagate_pending_exception(ARGS);
-    }
-
-    NOINLINE INTERP_CC Value
     exception_marker_native_return_without_pending_exception_system_error(
         PARAMS)
     {
@@ -6816,26 +6808,26 @@ namespace cl
         MUSTTAIL return cl_interpreter_return(ARGS);
     }
 
+    [[nodiscard]] static Value
+    normalize_native_exception_marker(ThreadState *thread)
+    {
+        switch(thread->pending_exception_kind())
+        {
+            case PendingExceptionKind::Object:
+                return Value::exception_marker();
+            case PendingExceptionKind::StopIteration:
+                materialize_pending_stop_iteration(thread);
+                return Value::exception_marker();
+            case PendingExceptionKind::None:
+                return thread->set_pending_builtin_exception_string(
+                    L"SystemError",
+                    L"exception marker without pending exception");
+        }
+    }
+
     NOINLINE static INTERP_CC Value op_return_or_raise_exception_slow(PARAMS)
     {
-        if(!thread->has_pending_exception())
-        {
-            MUSTTAIL return exception_marker_without_pending_exception_system_error(
-                ARGS);
-        }
-
-        if(thread->pending_exception_kind() ==
-           PendingExceptionKind::StopIteration)
-        {
-            materialize_pending_stop_iteration(thread);
-        }
-        else if(thread->pending_exception_kind() !=
-                PendingExceptionKind::Object)
-        {
-            MUSTTAIL return exception_marker_without_pending_exception_system_error(
-                ARGS);
-        }
-
+        accumulator = normalize_native_exception_marker(thread);
         MUSTTAIL return propagate_pending_exception(ARGS);
     }
 
