@@ -4,10 +4,10 @@
 |---|---|
 | Document type | Implementation plan |
 | Status | Accepted |
-| Implementation | Partial. Stages 1–3 complete. Stage 4 covers compiled execution and static adapters. |
+| Implementation | Stages 1–4 complete. Platform and performance follow-ups remain open. |
 | Scope | Move Python frames onto the native stack on every port, then enable compiled safepoints and direct managed calls |
 | Owning layers | Bytecode owns slot encoding. The interpreter owns binding and dispatch. Assembly owns stack transitions. The runtime owns map lookup, walking and unwinding. The JIT owns compiled frames, map emission and recovery. |
-| Validated against | Migration in [#357](https://github.com/runehol/clovervm/pull/357) and macOS ARM64 Debug, JIT Release and focused Release tests, plus x86-64 Release adapter tests under Rosetta at `d4f1feb3` |
+| Validated against | Migration in [#357](https://github.com/runehol/clovervm/pull/357) and macOS ARM64 Debug, JIT Release and focused Release tests, plus x86-64 Release adapter tests under Rosetta at `d4f1feb3`. Compiled recursion verified on macOS ARM64 in JIT Release at `0d919c00`. |
 | Supersedes | N/A |
 
 **The stack migration is complete.** Both interpreter ports use the
@@ -21,12 +21,10 @@ records the migration in [#357](https://github.com/runehol/clovervm/pull/357).
 
 | Work | Evidence still needed |
 |---|---|
-| [Compiled recursion](#4-enable-compiled-safepoints-and-direct-calls) | Force collection at recursive entry and verify repaired arguments and closure state. Fibonacci exercises recursion without forcing collection. |
 | [Platform follow-ups](#platform-follow-ups) | Stack protection, hardware-protected returns and opaque callbacks. |
 | [Performance follow-ups](#performance-follow-ups) | Matched entry, binder, callback and recovery measurements across ports. |
 
-Keep the plan active until Stage 4 has its exit evidence and outstanding
-follow-ups have a durable home. Preserve the [baselines](#baseline-results)
+Keep the plan active until the outstanding follow-ups have a durable home. Preserve the [baselines](#baseline-results)
 and links from the architecture documents when retiring the checklist.
 
 ## 1. Establish the baseline
@@ -203,8 +201,12 @@ predates that additional test.
 - [x] Insert a [mapped entry poll](jit-reference-maps.md#compiled-entry-polls)
   for Core graphs that can call managed code. Verify placement, coexistence
   with backedge polls and live register, stack and function roots after allocation.
-- [ ] Request collection during compiled recursion. Verify the entry poll
-  repairs live register and stack arguments and the function. The
+- [x] Force full collection at four successive compiled entries.
+  [`RecursiveEntryPollRepairsLiveRoots`](../tests/test_aarch64_execution.cpp#L5609)
+  rotates seven objects through five registers and two stack slots. It
+  checks relocation of all seven objects, the closure function in `x20`
+  and each suspended caller’s return value. The test builds Core directly
+  because `CopyFreeVars` currently exits to the interpreter. The
   [combined stack limit check](https://github.com/runehol/clovervm/issues/452)
   follows separately after native stack protection.
 - [x] Test [suspended-version lifetime](../tests/test_aarch64_execution.cpp) separately from direct target lifetime.
@@ -257,8 +259,8 @@ runs of `BM_RecursiveFibonacci/25`
 was 827.9 million calls/s with tiering and 138.4 million calls/s without.
 CPython 3.15.2 with its JIT disabled reached 59.6 million calls/s.
 Each evaluation counts 242,785 calls. The JIT dump shows a `blr x16` at
-each recursive site. This measurement covers the call path, leaving the
-forced recursive collection check open.
+each recursive site. The recursive entry test above covers forced collection
+separately from this throughput measurement.
 
 **Exit check.** Each collecting path identifies the exact compiled version
 and repairs live values. A raising operation executes once, including
