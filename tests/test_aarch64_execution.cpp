@@ -4786,6 +4786,79 @@ target = make(42)
         EXPECT_EQ(JitCodeError::UnsupportedInstruction, emission.error());
     }
 
+    // Publish a constructed Core body behind a real function's vector entry.
+    // Its arguments already have the callee's final parameter order.
+    static void publish_managed_caller(PythonJitExecutionFixture &fixture,
+                                       const wchar_t *name,
+                                       CompilationSession &session,
+                                       ControlFlowGraph &graph)
+    {
+        ThreadState &thread = *fixture.thread();
+        CodeObject *source = fixture.code_object(name);
+        ASSERT_TRUE(optimize_core_ir(session, graph));
+        auto result = compile_to_aarch64(session, graph, thread.code_cache(),
+                                         aarch64_jit_side_exit_target(), {});
+        ASSERT_TRUE(result);
+        PublishedCode compiled = std::move(result).value();
+        source->publish_jit_code(thread.make_internal_raw<JitCodeObject>(
+            thread.get_machine(), source, compiled.code(),
+            select_aarch64_interpreter_tail_jit_entry_thunk(
+                source->function_signature.n_parameters),
+            compiled.constant_pool(), compiled.tagged_value_count(),
+            compiled.encoded_code_size(), compiled.frame_layout(),
+            compiled.take_reference_maps()));
+    }
+
+    TEST(AArch64Execution, ManagedCallsPreserveStackForNextWideCall)
+    {
+        PythonJitExecutionFixture fixture;
+        fixture.execute_module(LR"(
+def caller(fn, value): pass
+def last(a,b,c,d,e,f,g,h,i): return i
+def through_exit(a,b,c,d,e,f,g,h,i): return consume(i)
+def consume(value): return value
+)");
+        ASSERT_TRUE(fixture.jit_compile(L"through_exit"));
+        CompilationSession session{*fixture.thread()};
+        auto builder = GraphBuilder::core(session);
+        Block *entry = builder.emplace_block();
+        TaggedValueRef fn(
+            builder.emplace_parameter<ParameterInstruction>(entry));
+        TaggedValueRef value(
+            builder.emplace_parameter<ParameterInstruction>(entry));
+        TaggedValueRef filler(builder.emplace_instruction<ConstInstruction>(
+            entry, Value::None()));
+        std::array arguments{filler, filler, filler, filler, filler,
+                             filler, filler, filler, value};
+        auto first =
+            builder.emplace_instruction<IndirectManagedCallInstruction>(
+                entry, fn, arguments, BytecodePCOffset{7});
+        // Both calls return to the same frame. The second one exits to
+        // the interpreter before consuming the ninth parameter.
+        arguments.back() = TaggedValueRef(first);
+        auto second = builder.emplace_instruction<DirectManagedCallInstruction>(
+            entry, arguments,
+            fixture.code_object(L"through_exit")->get_jit_code(),
+            BytecodePCOffset{13});
+        builder.emplace_instruction<BareReturnInstruction>(
+            entry, TaggedValueRef(second));
+        ASSERT_NO_FATAL_FAILURE(publish_managed_caller(
+            fixture, L"caller", session, *builder.finalize()));
+
+        auto invoke = [&](const wchar_t *name, int n) {
+            const Value input = Value::from_smi(n);
+            EXPECT_EQ(input,
+                      fixture.call(L"caller",
+                                   fixture.function(name).raw_value(), input));
+            EXPECT_FALSE(fixture.thread()->has_pending_exception());
+        };
+        ASSERT_FALSE(fixture.is_jit_compiled(L"last"));
+        invoke(L"last", 41);
+        ASSERT_TRUE(fixture.jit_compile(L"last"));
+        invoke(L"last", 42);
+        invoke(L"through_exit", 43);
+    }
+
     TEST(AArch64Execution, ManagedCallRegisterBoundariesAndEmission)
     {
         StackHeapRoot<JitCodeObject> target =
@@ -4853,12 +4926,42 @@ target = make(42)
                 EXPECT_TRUE(
                     machine.reference_map(mapped.reference_map_id()).empty());
 
-                CodeCache cache;
+                ThreadState &thread = test::compiler_thread();
+                VirtualMachine &vm = *thread.get_machine();
+                auto stubs = vm.aarch64_stubs(thread);
+                ASSERT_TRUE(stubs);
                 auto emission = emit_aarch64_from_cfg(
-                    machine, output.assignments, cache, no_runtime_targets());
-                ASSERT_FALSE(emission);
-                EXPECT_EQ(JitCodeError::UnsupportedInstruction,
-                          emission.error());
+                    machine, output.assignments, thread.code_cache(),
+                    {no_side_exit_thunk(), (*stubs)->entries(),
+                     cl::detail::MachineAddressAccess::from_pointer(
+                         vm.safepoint_requests().pending_address())});
+                ASSERT_TRUE(emission);
+                const PublishedCode &code = emission.value();
+                auto maps = code.reference_maps().entries();
+                ASSERT_EQ(2u, maps.size());
+                EXPECT_EQ(0u,
+                          decode_reference_map(maps.back().map).register_mask);
+                // The map PC follows the call and starts the ordinary return
+                // epilogue immediately, with no adapter-specific cleanup.
+                const MachineAddress resume = maps.back().pc;
+                const auto *call_pc =
+                    reinterpret_cast<const uint8_t *>(resume.bits()) -
+                    sizeof(uint32_t);
+                const uint32_t branch = instruction_at(call_pc, 0);
+                const int64_t displacement =
+                    resume.displacement_to(target->entry()) + 4;
+                if(is_indirect ||
+                   !aarch64_detail::fits_signed_scaled_displacement(
+                       displacement, 26, 2))
+                    EXPECT_EQ(0xd63f0200u, branch);  // blr x16
+                else
+                    EXPECT_EQ(0x94000000u, branch & 0xfc000000u);  // bl
+                EXPECT_EQ(0x910003bfu,
+                          instruction_at(call_pc, 1));  // mov sp, x29
+                ASSERT_EQ(is_indirect ? 0u : 1u, code.tagged_values().size());
+                if(!is_indirect)
+                    EXPECT_EQ(target.get(),
+                              code.tagged_values().front().as.ptr);
             }
     }
 

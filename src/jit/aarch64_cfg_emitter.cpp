@@ -2,6 +2,7 @@
 
 #include "builtin_types/float.h"
 #include "bytecode/code_object.h"
+#include "interpreter_offsets.h"
 #include "jit/aarch64_assembler.h"
 #include "jit/aarch64_jit_entry.h"
 #include "jit/aarch64_jit_registers.h"
@@ -10,6 +11,7 @@
 #include "jit/control_flow_graph.h"
 #include "jit/emission_assignments.h"
 #include "jit/instruction.h"
+#include "jit/jit_code_object.h"
 #include "jit/transition_program_emitter.h"
 #include "object_model/object.h"
 #include "object_model/shape.h"
@@ -777,6 +779,43 @@ namespace cl::jit
                     break;
                 }
 
+                CL_JIT_MACHINE_INSTRUCTION_KIND_CASE(
+                    DirectManagedCallWithRefMap)
+                CL_JIT_MACHINE_INSTRUCTION_KIND_CASE(
+                    IndirectManagedCallWithRefMap)
+                {
+                    const Label resume = assembler.emitter().make_label();
+                    if(instruction.kind() ==
+                       InstructionKind::DirectManagedCallWithRefMap)
+                    {
+                        JitCodeObject *target =
+                            instruction
+                                .as<DirectManagedCallWithRefMapInstruction>()
+                                .compiled_target();
+                        // The embedded address depends on this exact version,
+                        // even after the callee installs a replacement.
+                        assembler.emitter().add_heap_object_to_constant_pool(
+                            target);
+                        assembler.bl(target->entry());
+                    }
+                    else
+                    {
+                        auto call =
+                            instruction
+                                .as<IndirectManagedCallWithRefMapInstruction>();
+                        XRegister function = gpr(assignments.input(
+                            call, call.function_operand_index));
+                        assembler.ldr(Scratch0, function,
+                                      CL_FUNCTION_CODE_OBJECT);
+                        assembler.ldr(Scratch0, Scratch0,
+                                      CL_CODE_JIT_CALL_ENTRY);
+                        assembler.emit_blr(Scratch0);
+                    }
+                    reference_maps.bind(assembler, resume,
+                                        instruction.reference_map_id());
+                    break;
+                }
+
                 CL_JIT_MACHINE_INSTRUCTION_CASE(PollWithRefMap, poll)
                 {
                     const Label resume = assembler.emitter().make_label();
@@ -1174,15 +1213,14 @@ namespace cl::jit
         {
             for(Instruction instruction: block->instructions())
             {
-                if(instruction.has_reference_map() &&
-                   instruction.kind() != InstructionKind::PollWithRefMap)
-                {
-                    return Result<PublishedCode, JitCodeError>::error(
-                        JitCodeError::UnsupportedInstruction);
-                }
-                // A poll may overwrite the incoming LR even in a leaf.
+                // Calls and slow-path polls overwrite the incoming LR.
                 switch(instruction.kind())
                 {
+                    case InstructionKind::NativeCallWithRefMap:
+                        return Result<PublishedCode, JitCodeError>::error(
+                            JitCodeError::UnsupportedInstruction);
+                    case InstructionKind::DirectManagedCallWithRefMap:
+                    case InstructionKind::IndirectManagedCallWithRefMap:
                     case InstructionKind::PollWithRefMap:
                     case InstructionKind::BoxF64:
                     case InstructionKind::NoSafepointCall:
