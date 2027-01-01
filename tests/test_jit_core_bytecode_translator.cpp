@@ -5,8 +5,10 @@
 #include "jit/compilation_session.h"
 #include "jit/control_flow_graph.h"
 #include "jit/core_ir_optimization.h"
+#include "jit/dead_code_elimination.h"
 #include "jit/instruction.h"
 #include "jit/machine_ssa_lowering.h"
+#include "jit_managed_call_test_support.h"
 #include "object_model/function.h"
 #include "object_model/validity_cell.h"
 #include "runtime/operator_walk.h"
@@ -1864,6 +1866,190 @@ namespace cl::jit
             conversion_pc,
             snapshots.front().as<SnapshotInstruction>().resume_pc_offset());
         EXPECT_TRUE(resumes.front().is_block_terminator());
+    }
+
+    struct PositionalCallTest : testing::Test
+    {
+        test::VmTestContext context;
+        ThreadState *thread = context.thread();
+        ThreadState::ActivationScope activation{thread};
+        StackHeapRoot<ModuleObject> module{thread};
+        CompilationSession session{*thread};
+
+        void execute(const wchar_t *source)
+        {
+            CodeObject *code = context.compile_file(source);
+            module = code->get_defining_module().extract();
+            ASSERT_FALSE(
+                thread->run_clovervm_code_object(code).is_exception_marker());
+        }
+
+        CodeObject *code_for(const wchar_t *name)
+        {
+            Value function = module->get_own_property(
+                context.vm().get_or_create_interned_string_value(name));
+            return function.get_ptr<Function>()->code_object.extract();
+        }
+
+        ControlFlowGraph *translate(const wchar_t *name)
+        {
+            auto builder = GraphBuilder::core(session);
+            CoreBytecodeTranslator translator(context.vm(), *code_for(name),
+                                              builder);
+            return translator.translate();
+        }
+    };
+
+    TEST_F(PositionalCallTest, UsesExactCompiledTargetOnlyWithoutFreeVariables)
+    {
+        ASSERT_NO_FATAL_FAILURE(execute(LR"(
+def caller(f, a, b): return f(b, a)
+def globals(x, y=2): return x
+def make(z):
+    def closure(x, y): return z
+    return closure
+def closed(f, a, b): return f(b, a)
+caller(globals, 1, 2)
+inner = make(3)
+closed(inner, 1, 2)
+)"));
+        auto check_indirect = [&](const wchar_t *name) {
+            Block *entry = translate(name)->normal_entry_block();
+            auto calls = instructions_of_kind(
+                entry, InstructionKind::IndirectManagedCall);
+            ASSERT_EQ(1u, calls.size());
+            auto call = calls.front().as<IndirectManagedCallInstruction>();
+            EXPECT_EQ(call.callable().instruction_id(),
+                      call.function().instruction_id());
+            EXPECT_EQ(InstructionKind::ValueGuard,
+                      session.storage()
+                          ->instruction(call.callable().instruction_id())
+                          .kind());
+        };
+        check_indirect(L"caller");
+        // Publish non-executable targets only after warming the real caches.
+        auto target = test_support::make_compiled_target(*thread);
+        code_for(L"globals")->publish_jit_code(target.get());
+        auto closure = test_support::make_compiled_target(*thread);
+        code_for(L"inner")->publish_jit_code(closure.get());
+        check_indirect(L"closed");
+
+        ControlFlowGraph *graph = translate(L"caller");
+        ASSERT_TRUE(optimize_core_ir(session, *graph));
+        Block *entry = graph->normal_entry_block();
+        auto guards = instructions_of_kind(entry, InstructionKind::ValueGuard);
+        auto calls =
+            instructions_of_kind(entry, InstructionKind::DirectManagedCall);
+        ASSERT_EQ(1u, guards.size());
+        ASSERT_EQ(1u, calls.size());
+        auto call = calls.front().as<DirectManagedCallInstruction>();
+        EXPECT_EQ(guards.front().id(), call.callable().instruction_id());
+        EXPECT_EQ(target.get(), call.compiled_target());
+        ASSERT_EQ(2u, call.arguments().size());
+        EXPECT_EQ(entry->parameter_at(2).id(),
+                  call.arguments()[0].instruction_id());
+        EXPECT_EQ(entry->parameter_at(1).id(),
+                  call.arguments()[1].instruction_id());
+        auto snapshot = session.storage()
+                            ->instruction(guards.front()
+                                              .as<ValueGuardInstruction>()
+                                              .snapshot()
+                                              .instruction_id())
+                            .as<SnapshotInstruction>();
+        BytecodeInstruction site = decode_instruction(
+            *code_for(L"caller"), snapshot.resume_pc_offset());
+        EXPECT_EQ(Bytecode::CallPositional, site.semantic_opcode());
+        EXPECT_EQ(site.next_pc_offset(), call.interpreter_return_pc_offset());
+        ASSERT_TRUE(lower_to_machine_ssa(session, *graph));
+        ASSERT_TRUE(eliminate_dead_code(session, *graph));
+        EXPECT_EQ(1u, instructions_of_kind(
+                          entry, InstructionKind::ValueGuardWithSideExit)
+                          .size());
+    }
+
+    TEST_F(PositionalCallTest,
+           GuardsClassAndValidityBeforeCallingConstructorThunk)
+    {
+        ASSERT_NO_FATAL_FAILURE(execute(LR"(
+class C: pass
+def caller(f): return f()
+caller(C)
+)"));
+        const auto &cache =
+            code_for(L"caller")->inline_caches.function_call_caches[0];
+        ControlFlowGraph *graph = translate(L"caller");
+        ASSERT_TRUE(optimize_core_ir(session, *graph));
+        Block *entry = graph->normal_entry_block();
+        auto calls =
+            instructions_of_kind(entry, InstructionKind::IndirectManagedCall);
+        ASSERT_EQ(1u, calls.size());
+        auto call = calls.front().as<IndirectManagedCallInstruction>();
+        auto definition = [&](auto ref) {
+            return session.storage()->instruction(ref.instruction_id());
+        };
+        auto validity =
+            definition(call.callable()).as<ValidityCellGuardInstruction>();
+        auto identity =
+            definition(validity.value()).as<ValueGuardInstruction>();
+        EXPECT_EQ(identity.snapshot().instruction_id(),
+                  validity.snapshot().instruction_id());
+        EXPECT_EQ(cache.guard.validity_cell, validity.validity());
+        EXPECT_EQ(cache.guard.identity, definition(identity.expected())
+                                            .as<ConstInstruction>()
+                                            .constant()
+                                            .as.ptr);
+        EXPECT_EQ(
+            Value::from_oop(cache.function),
+            definition(call.function()).as<ConstInstruction>().constant());
+        EXPECT_TRUE(call.arguments().empty());
+        ASSERT_TRUE(lower_to_machine_ssa(session, *graph));
+        ASSERT_TRUE(eliminate_dead_code(session, *graph));
+        EXPECT_EQ(1u, instructions_of_kind(
+                          entry, InstructionKind::ValidityCellGuardWithSideExit)
+                          .size());
+    }
+
+    TEST_F(PositionalCallTest,
+           DefersUnsupportedAndProtectedCallsBeforeExecution)
+    {
+        ASSERT_NO_FATAL_FAILURE(execute(LR"(
+def cold(f): return f()
+def defaulted(f): return f()
+def shape(f): return f()
+def protected(f):
+    try: return f()
+    except ValueError: return 0
+def get_globals(f): return f()
+def get_locals(f): return f()
+def default(x=1): return x
+class Callable:
+    def __call__(self): return 1
+defaulted(default)
+shape(Callable())
+def plain(): return 1
+protected(plain)
+get_globals(globals)
+try: get_locals(locals)
+except NotImplementedError: pass
+)"));
+        for(const wchar_t *name: {L"cold", L"defaulted", L"shape", L"protected",
+                                  L"get_globals", L"get_locals"})
+        {
+            SCOPED_TRACE(name);
+            Block *entry = translate(name)->normal_entry_block();
+            auto resumes = instructions_of_kind(
+                entry, InstructionKind::ResumeInInterpreter);
+            ASSERT_EQ(1u, resumes.size());
+            auto resume = resumes.front().as<ResumeInInterpreterInstruction>();
+            auto snapshot =
+                session.storage()
+                    ->instruction(resume.snapshot().instruction_id())
+                    .as<SnapshotInstruction>();
+            EXPECT_EQ(
+                Bytecode::CallPositional,
+                decode_instruction(*code_for(name), snapshot.resume_pc_offset())
+                    .semantic_opcode());
+        }
     }
 
     TEST(JitCoreBytecodeTranslator,
