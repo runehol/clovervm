@@ -104,8 +104,7 @@ namespace cl
         CL_TRY(builder.emit_return_or_raise_exception(0));
         TValue<CodeObject> code =
             TValue<CodeObject>::from_oop(CL_TRY(builder.finalize()));
-#if defined(__aarch64__)
-        // The JIT-to-interpreter adapter still needs the bytecode body.
+        // The AArch64 JIT-to-interpreter adapter still uses the bytecode body.
         if(function_kind == NativeFunctionKind::Intrinsic)
         {
             static constexpr InterpreterEntry entries[]{
@@ -116,7 +115,6 @@ namespace cl
             assert(n_parameters < std::size(entries));
             code.extract()->interpreter_call_entry = entries[n_parameters];
         }
-#endif
         code.extract()->trusted_handler_resolver = trusted_handler_resolver;
         return Expected<TValue<Function>>::ok(
             vm->make_immortal_object_value<Function>(

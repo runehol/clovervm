@@ -528,9 +528,6 @@ namespace cl
     {
         const MachineAddress resume =
             detail::MachineAddressAccess::from_pointer(label);
-        // Ports with only placeholder labels have an empty adapter range.
-        if(!in_native_adapter_range(resume))
-            return;
         std::array<int32_t, Arity> slots;
         for(uint32_t i = 0; i < Arity; ++i)
             slots[i] = parameter_register(i);
