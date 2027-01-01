@@ -6514,27 +6514,14 @@ namespace cl
         switch(intrinsic)
         {
             case RuntimeIntrinsic0::Globals:
-                {
-                    CodeObject *caller_code_object =
-                        decode_frame_payload_ptr<Value *>(
-                            fp[FrameHeaderPreviousFpOffset])
-                            [FrameHeaderCodeObjectOffset]
-                                .get_ptr<CodeObject>();
-                    ModuleObject *caller_module =
-                        caller_code_object->get_defining_module().extract();
-                    accumulator =
-                        thread->make_object_value<SlotDict>(caller_module)
-                            .raw_value();
-                    COMPLETE();
-                }
             case RuntimeIntrinsic0::Locals:
                 {
                     CodeObject *caller_code_object =
-                        decode_frame_payload_ptr<Value *>(
-                            fp[FrameHeaderPreviousFpOffset])
-                            [FrameHeaderCodeObjectOffset]
-                                .get_ptr<CodeObject>();
-                    if(caller_code_object->local_scope != nullptr)
+                        previous_interpreter_frame(
+                            fp)[FrameHeaderCodeObjectOffset]
+                            .get_ptr<CodeObject>();
+                    if(intrinsic == RuntimeIntrinsic0::Locals &&
+                       caller_code_object->local_scope != nullptr)
                     {
                         accumulator =
                             thread->set_pending_builtin_exception_string(

@@ -2720,6 +2720,40 @@ read()
         EXPECT_EQ(Value::from_smi(42), fixture.call(L"read"));
     }
 
+    TEST(AArch64Execution, ScopeBuiltinsFindCallerAfterWrapperSideExit)
+    {
+        test::VmTestContext context;
+        ThreadState *thread = context.thread();
+        ThreadState::ActivationScope activation(thread);
+        for(const wchar_t *name: {L"globals", L"locals"})
+        {
+            Value builtin =
+                context.vm()
+                    .global_builtins_module()
+                    .extract()
+                    ->get_own_property(interned_string(thread, name));
+            CodeObject *wrapper =
+                builtin.get_ptr<Function>()->code_object.extract();
+            auto compilation = compile_jit_code(*thread, *wrapper);
+            ASSERT_TRUE(compilation);
+            wrapper->publish_jit_code(compilation.value());
+        }
+
+        EXPECT_EQ(Value::True(), context.run_file(LR"(
+marker = 81
+assert globals()["marker"] == 81
+assert locals()["marker"] == 81
+def probe():
+    assert globals()["marker"] == 81
+    try:
+        locals()
+    except NotImplementedError:
+        return True
+    return False
+probe()
+)"));
+    }
+
     TEST(AArch64Execution, GlobalReadFeedsBothRecursiveFibonacciCalls)
     {
         ManagedCallObserver observer;
