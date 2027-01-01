@@ -1,0 +1,178 @@
+# Runtime reference map lookup by return PC
+
+| Field | Value |
+|---|---|
+| Document type | Design |
+| Status | Proposed |
+| Implementation | Partial. The JIT owns the packed format and reader. Runtime lookup is planned. |
+| Scope | Shared executable range lookup, exact reference maps and cache invalidation for static adapters and JIT code |
+| Owning layers | The runtime owns the format, lookup and per-VM cache. Assembly supplies static maps. Each JIT code object owns its compiled maps. |
+| Validated against | `212d9a4c` (2027-01-01) |
+| Supersedes | N/A |
+
+Given a return PC, the stack walker needs either a pointer to a complete
+reference map or an answer that this PC has no registered map. A cache hit
+should take one PC comparison. An empty bucket should rule out every PC
+that hashes there, including native return addresses we have never seen.
+
+## Two sources of maps
+
+Put the map reader, executable range index and direct-mapped cache in
+`src/runtime`. The walker uses the same lookup with or without
+`CLOVERVM_ENABLE_JIT`. It supplies a normalized return PC and borrows the
+result for the walk. The runtime needs no compiler session or JIT code
+object to read a map.
+
+| Source | Executable range | Map storage | Registration |
+|---|---|---|---|
+| Static adapters | Linked assembly between start and end symbols | Read-only image data for the life of the process | Once per VM before the first adapter call |
+| JIT | Executable slab containing compiled versions | Immutable table owned by each `JitCodeObject` | Slab creation and version publication |
+
+Build intrinsic and extension adapters alongside each port’s
+[runtime assembly](../src/CMakeLists.txt#L477), including x86-64 and
+AArch64 builds with the JIT disabled. They require no executable allocation.
+Bind each map to the label immediately after its native call. A single return PC must
+always describe the same writable roots. If two arities need different
+layouts, give them distinct return sites. In particular, account for
+extension handle cells that remain live across callbacks.
+
+## Shared map format
+
+Keep the [existing root selection and exact continuation PCs](jit-reference-maps.md).
+Reuse the [JIT table format](jit-reference-maps.md#entry-format) for both
+sources. The header sits next to its payload.
+
+| Storage per table | Representation |
+|---|---|
+| Sorted index | Absolute return PC and a borrowed pointer to the record header |
+| Map array | Consecutive variable-length records in immutable `uint32_t` storage |
+
+Given the header address alone, the walker can construct a borrowed
+`ReferenceMapView` without searching, allocating or copying. Even a
+safepoint with no roots has a header and a valid address.
+
+Use the same absolute PC for lookup, cache publication and invalidation.
+Static entries use the linked addresses of continuation labels.
+Validate lengths and unique keys when constructing each table.
+The JIT [builder](../src/jit/reference_map_table.cpp) resolves temporary
+word offsets to pointers after copying the records into a fixed array.
+Keep emission and compilation errors in the JIT.
+
+## Shared executable range lookup
+
+Use one range index implementation at two levels. Each instance stores
+disjoint half-open ranges in a vector sorted by start address. Reject
+empty or overlapping ranges on insertion. Binary search for the last
+start at or below the PC and check the exclusive end to reject gaps.
+
+| Index owner | Range | Result |
+|---|---|---|
+| `VirtualMachine` | Linked adapter region or executable slab | Static metadata or a `CodeCacheSlab` |
+| `CodeCacheSlab` | `[start, start + encoded_code_size)` | Weak reference to the exact `JitCodeObject` |
+
+The [VM creates a code cache per thread](../src/runtime/virtual_machine.cpp#L729).
+Its range index covers slabs from all of them. Exclude writable aliases
+and constant pools. Within a slab, padding and unused capacity resolve
+to no version. Static regions need only the VM lookup.
+
+**Resolve the code containing the PC before selecting a metadata table.**
+A compiled PC identifies its own version even after replacement. Reference
+map lookup searches that version's or adapter's table for the exact return
+PC without adjustment. Exception lookup can reuse the same range searches
+and apply its own handler selection rules. Its fast path is separate.
+An empty reference map cache bucket says nothing about exception coverage.
+
+## The direct-mapped cache
+
+**Stack walks only read the cache and indexes.** Multiple walkers can
+share ordinary, non-atomic entries because the VM keeps the lookup data
+stable until all walkers finish. The collector can still repair the root
+slots described by the maps.
+
+Each slot holds a machine PC and a borrowed pointer to the header, 16 bytes
+on a 64-bit host. Reserve zero and all ones as invalid PC keys.
+
+| Cached PC | Map pointer | Meaning |
+|---|---|---|
+| Zero | Null | No registered PC hashes here |
+| Valid PC | Header address | One representative of this bucket |
+| All ones | Null | Tombstone. The bucket may still contain registered PCs |
+
+The walker supplies a valid, normalized return PC.
+
+```cpp
+const Entry entry = cache[bucket(pc)];
+if (entry.pc == pc)
+    return entry.map;
+if (entry.pc == 0)
+    return nullptr;
+return lookup_reference_map_uncached(pc);
+```
+
+A collision or tombstone takes the uncached path. Return its result
+directly, leaving the bucket unchanged on both success and failure.
+
+## Publication and destruction
+
+**Every registered PC must hash to a nonzero bucket.** Only VM initialization,
+code publication, destruction and explicit rebuilds may change the cache.
+Each requires exclusive access outside stack walks. Register the range
+and insert every mapped PC before its code can run. Failed registration
+must leave no dangling pointers.
+Static maps need no destructor. Include their PCs in every cache rebuild.
+
+During [JitCodeObject destruction](../src/jit/jit_code_object.cpp#L41),
+remove the version from the slow path. Walk its own index and replace each
+matching `(pc, header address)` pair with a tombstone before freeing storage.
+Leave other pairs untouched. Keep the indexes available through heap teardown,
+following the [VM's code cache destruction order](../src/runtime/virtual_machine.h#L574).
+
+For example, an extension adapter A and a compiled call B hash to the
+same bucket. Publishing B displaces A. Looking up A finds its static map
+through the range index and leaves B cached. Destroying B leaves a
+tombstone. Repeated lookups of A still find its map and leave the
+tombstone intact. Writing zero would hide A.
+
+A frequently visited PC can therefore pay the slow lookup cost on every
+walk. Measure repeated collisions and tombstone hits before choosing the
+cache size, hash or rebuild frequency.
+
+## Implementation plan
+
+This is the lookup work in [stage 4](single-stack-implementation-plan.md#4-enable-compiled-safepoints-and-direct-calls).
+[Executing code lifetime](single-stack-interpreter.md#lifetime-of-compiled-code)
+is a separate decision. The map contains no owner pointer. Invalidation
+begins once reclamation is permitted.
+
+- [x] **Pack the JIT maps in place.** Preserve absolute return PCs, validate
+  representability and test standalone decoding, empty, register-only,
+  multiword and mixed maps, sorting, duplicates and overflow.
+- [ ] **Move the shared reader and format to the runtime.** Separate the
+  runtime table view from JIT construction. Update callers and split
+  portable decoding tests from [AArch64 binding tests](../tests/test_jit_reference_map_table.cpp).
+- [ ] **Build the shared range index and its VM instance.** Register static
+  regions and executable slabs from multiple thread caches. Test adjacent
+  ranges, gaps, overlaps, aliases and the same image in two VMs.
+- [ ] **Reuse the index in each slab.** Register compiled versions and
+  remove them on destruction. Test the last instruction, failed publication,
+  replacement, removal in either order and VM teardown.
+- [ ] **Connect uncached lookup.** Resolve a region or version independently
+  of map presence. Test a PC with no map in a known version, an empty map
+  and native misses. Check linked continuation labels on both ports with
+  the JIT off and no slabs. Leave exception table integration separate.
+- [ ] **Add the direct-mapped cache last.** Compare results with uncached
+  lookup through adapter/JIT and JIT/JIT collisions, deletion and rebuild.
+  Verify empty buckets skip the slow path and concurrent readers leave
+  occupied buckets and tombstones unchanged.
+- [ ] **Integrate static adapters under separate execution approval.**
+  Verify argument and handle repair during forced collection in a nested
+  callback, including stack arguments. Check exception conversion and
+  native cleanup before unwinding. Exercise both ports without the JIT
+  and mixed registration on JIT-enabled AArch64.
+- [ ] **Verify the lookup boundary.** Run Debug checks and separate forced
+  collection fixtures in Release. Measure hit, empty, collision and
+  tombstone rates on mixed walks before choosing capacity or rebuild policy.
+
+The emitter continues to reject collecting instructions throughout these
+steps. Enabling compiled calls and polls requires separate execution work.
+A missing map at a known adapter or compiled safepoint is an invariant failure.

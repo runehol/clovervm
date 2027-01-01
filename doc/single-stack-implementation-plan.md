@@ -6,7 +6,7 @@
 | Status | Accepted |
 | Implementation | Stages 1–3 implemented in [#357](https://github.com/runehol/clovervm/pull/357). Stage 4 is planned. |
 | Scope | Move Python frames onto the native stack on every port, then enable compiled safepoints and direct managed calls |
-| Owning layers | Bytecode owns slot encoding. The interpreter owns binding and dispatch. Assembly owns stack transitions. The runtime owns walking and unwinding. The JIT owns compiled frames, maps and recovery. |
+| Owning layers | Bytecode owns slot encoding. The interpreter owns binding and dispatch. Assembly owns stack transitions. The runtime owns map lookup, walking and unwinding. The JIT owns compiled frames, map emission and recovery. |
 | Validated against | [Linux CI at `1f3fba7b`](https://github.com/runehol/clovervm/actions/runs/53061180438) and macOS ARM64 recovery tests at `8475550f` (2027-01-01) |
 | Supersedes | N/A |
 
@@ -144,7 +144,21 @@ predates that additional test.
 
 ## 4. Enable compiled safepoints and direct calls
 
-- [ ] Emit reference maps and index machine PCs weakly. Trace each active
+- [ ] Move the [reference map format and reader](jit-reference-map-lookup.md#implementation-plan)
+  into the runtime for both JIT-enabled and interpreter-only builds.
+- [ ] Implement the [shared range index](jit-reference-map-lookup.md#shared-executable-range-lookup).
+  Use it in the VM for static adapter regions and executable slabs.
+- [ ] Use the same index in each slab to locate compiled versions by PC.
+  Remove a version from its slab before freeing its metadata.
+- [ ] Connect the uncached path. Share code resolution with future exception
+  table lookup while keeping table searches and fast paths separate.
+  Verify static adapter lookup on both ports without JIT slabs.
+- [ ] Add the VM's direct-mapped reference map cache. Keep lookups read-only
+  throughout stack walks. Require exclusive access for registration,
+  removal and rebuilds. Verify that tombstones preserve colliding maps.
+- [ ] Use static intrinsic and extension adapters on both ports. Verify
+  writable roots across native re-entry and exceptional returns.
+- [ ] Emit compiled reference maps. Separately trace each active
   `JitCodeObject` and its source.
 - [ ] Implement compiled polling with writable roots and a preserved
   return address. Inspect a straight-line non-allocating leaf for zero

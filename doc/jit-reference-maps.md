@@ -723,6 +723,9 @@ completeness or exercise collector relocation.
 
 ## AArch64 reference map table
 
+The [runtime lookup proposal](jit-reference-map-lookup.md) uses this
+format for both static adapters and compiled code.
+
 Each [`JitCodeObject`](../src/jit/jit_code_object.h) owns one
 `ReferenceMapTable` and exposes it through `reference_maps()` as a const
 reference. A sorted index maps absolute return PCs to self-contained
