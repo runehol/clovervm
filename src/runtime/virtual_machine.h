@@ -47,6 +47,7 @@ namespace cl
     namespace jit
     {
         class CodeCache;
+        class JitCodeObject;
         class AArch64Stubs;
     }  // namespace jit
     namespace gc
@@ -103,6 +104,10 @@ namespace cl
         {
             return code_cache_slabs_.lookup(pc);
         }
+
+        // Borrowed until the JIT code object is reclaimed.
+        const jit::JitCodeObject *
+        lookup_jit_code_object(MachineAddress pc) const;
 
         ThreadState *make_new_thread();
         [[nodiscard]] Result<const jit::AArch64Stubs *, jit::JitCodeError>

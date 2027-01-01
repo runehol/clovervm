@@ -76,32 +76,33 @@ namespace cl::jit
         PublishedCode published =
             publish_test_code(thread->code_cache(), child.raw_value());
         const MachineAddress entry = published.entry();
-        CodeCacheSlab *slab = context.vm().lookup_code_cache_slab(entry);
-        ASSERT_NE(nullptr, slab);
-        EXPECT_EQ(nullptr, slab->lookup_jit_code_object(entry));
+        VirtualMachine &vm = context.vm();
+        EXPECT_EQ(nullptr, vm.lookup_jit_code_object(
+                               test_interpreter_tail_entry_thunk()));
+        EXPECT_EQ(nullptr, vm.lookup_jit_code_object(entry));
 
         alignas(JitCodeObject) std::byte storage[sizeof(JitCodeObject)];
         JitCodeObject *jit_code = new(storage) JitCodeObject(
-            &context.vm(), published.code(),
-            test_interpreter_tail_entry_thunk(), published.constant_pool(),
-            published.tagged_value_count(), published.encoded_code_size(),
-            published.frame_layout(), published.take_reference_maps());
+            &vm, published.code(), test_interpreter_tail_entry_thunk(),
+            published.constant_pool(), published.tagged_value_count(),
+            published.encoded_code_size(), published.frame_layout(),
+            published.take_reference_maps());
 
-        EXPECT_EQ(jit_code, slab->lookup_jit_code_object(entry));
+        EXPECT_EQ(jit_code, vm.lookup_jit_code_object(entry));
         const size_t size = published.encoded_code_size();
         EXPECT_EQ(jit_code,
-                  slab->lookup_jit_code_object(entry.offset_by(size - 1)));
-        EXPECT_EQ(nullptr, slab->lookup_jit_code_object(entry.offset_by(size)));
-        EXPECT_EQ(nullptr, slab->lookup_jit_code_object(
+                  vm.lookup_jit_code_object(entry.offset_by(size - 1)));
+        EXPECT_EQ(nullptr, vm.lookup_jit_code_object(entry.offset_by(size)));
+        EXPECT_EQ(nullptr, vm.lookup_jit_code_object(
                                entry.offset_by(published.code().capacity())));
-        EXPECT_EQ(nullptr, slab->lookup_jit_code_object(
-                               published.constant_pool_address()));
+        EXPECT_EQ(nullptr,
+                  vm.lookup_jit_code_object(published.constant_pool_address()));
 
         const auto &descriptor =
             native_layout_descriptor_for(JitCodeObject::native_layout);
         ASSERT_EQ(JitCodeObject::destroy, descriptor.destroy);
-        descriptor.destroy(&context.vm(), jit_code);
-        EXPECT_EQ(nullptr, slab->lookup_jit_code_object(entry));
+        descriptor.destroy(&vm, jit_code);
+        EXPECT_EQ(nullptr, vm.lookup_jit_code_object(entry));
         EXPECT_EQ(child.raw_value(), published.tagged_values()[0]);
     }
 

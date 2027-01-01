@@ -53,6 +53,7 @@
 #include "import_system/native_extension_loader_internal.h"
 #include "jit/aarch64_stubs.h"
 #include "jit/code_cache.h"
+#include "jit/code_cache_slab.h"
 #include "jit/jit_config.h"
 #include "memory/bump_heap.h"
 #include "memory/managed_frame_roots.h"
@@ -672,6 +673,13 @@ namespace cl
         jit::CodeCache *result = code_cache.get();
         jit_code_caches.push_back(std::move(code_cache));
         return result;
+    }
+
+    const jit::JitCodeObject *
+    VirtualMachine::lookup_jit_code_object(MachineAddress pc) const
+    {
+        const jit::CodeCacheSlab *slab = lookup_code_cache_slab(pc);
+        return slab ? slab->lookup_jit_code_object(pc) : nullptr;
     }
 
     BumpSpace &VirtualMachine::make_young_space()
