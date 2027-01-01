@@ -215,6 +215,8 @@ namespace cl::jit
             }
             switch(instruction.kind())
             {
+                case InstructionKind::ValueGuard:
+                    return instruction.as<ValueGuardInstruction>().snapshot();
                 case InstructionKind::ValidityCellGuard:
                     return instruction.as<ValidityCellGuardInstruction>()
                         .snapshot();
@@ -464,6 +466,18 @@ namespace cl::jit
                 }
                 switch(instruction.kind())
                 {
+                    case InstructionKind::ValueGuard:
+                        {
+                            const BuiltSideExitRegion &region =
+                                region_for_snapshot(context, plan);
+                            ValueGuardInstruction guard =
+                                instruction.as<ValueGuardInstruction>();
+                            return RewriteResult::replace(
+                                context.make_instruction<
+                                    ValueGuardWithSideExitInstruction>(
+                                    guard.actual(), guard.expected(),
+                                    region.arguments, region.region->id()));
+                        }
                     case InstructionKind::ValidityCellGuard:
                         {
                             const BuiltSideExitRegion &region =

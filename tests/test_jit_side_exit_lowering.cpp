@@ -418,6 +418,38 @@ namespace cl::jit
                   region.instruction_at(0).kind());
     }
 
+    TEST(JitSideExitLowering, ValueGuardSeparatesInputsFromRecoveryArguments)
+    {
+        CompilationSession session{test::compiler_thread()};
+        auto builder = GraphBuilder::core(session);
+        Block *entry = builder.emplace_block();
+        auto actual = builder.emplace_parameter<ParameterInstruction>(entry);
+        auto expected = builder.emplace_parameter<ParameterInstruction>(entry);
+        auto saved = builder.emplace_parameter<ParameterInstruction>(entry);
+        auto snapshot = builder.emplace_instruction<SnapshotInstruction>(
+            entry, std::array{ProgramValueRef(saved)}, BytecodePCOffset{37});
+        auto guard = builder.emplace_instruction<ValueGuardInstruction>(
+            entry, TaggedValueRef(actual), TaggedValueRef(expected),
+            SnapshotRef(snapshot));
+        builder.emplace_instruction<BareReturnInstruction>(
+            entry, TaggedValueRef(guard));
+        ControlFlowGraph *graph = builder.finalize();
+
+        ASSERT_TRUE(lower_to_machine_ssa(session, *graph));
+        auto lowered =
+            entry->instruction_at(0).as<ValueGuardWithSideExitInstruction>();
+        check_side_exit_accessors(lowered);
+        EXPECT_EQ(actual.id(), lowered.actual().instruction_id());
+        EXPECT_EQ(expected.id(), lowered.expected().instruction_id());
+        ASSERT_EQ(1u, lowered.side_exit_arguments().size());
+        EXPECT_EQ(saved.id(),
+                  lowered.side_exit_arguments()[0].instruction_id());
+        EXPECT_EQ(lowered.id(), entry->instruction_at(1)
+                                    .as<BareReturnInstruction>()
+                                    .return_value()
+                                    .instruction_id());
+    }
+
     TEST(JitSideExitLowering, ReplacesShapeAndValidityGuards)
     {
         test::VmTestContext vm;

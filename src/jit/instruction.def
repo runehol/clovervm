@@ -300,6 +300,34 @@ CL_JIT_INSTRUCTION_FAMILY(ShapeGuardWithSideExit,
 #undef CL_JIT_ShapeGuardWithSideExit_ATTRIBUTES
 #undef CL_JIT_ShapeGuardWithSideExit_OPERANDS
 
+// Compare tagged bits and forward actual on success.
+#define CL_JIT_ValueGuard_OPERANDS(fixed, variadic, snapshot_values)           \
+    fixed(actual, ProgramValue, TaggedValue)                                   \
+    fixed(expected, ProgramValue, TaggedValue)                                 \
+    fixed(snapshot, Snapshot, None)
+#define CL_JIT_ValueGuard_ATTRIBUTES(attribute)
+CL_JIT_INSTRUCTION(ValueGuard, CL_JIT_IR_LEVELS(Core),
+                   CL_JIT_RESULT(ProgramValue, TaggedValue, ForwardingDef),
+                   CL_JIT_EFFECT_BOUNDS(None, SideExit),
+                   CL_JIT_ValueGuard_OPERANDS, CL_JIT_ValueGuard_ATTRIBUTES)
+#undef CL_JIT_ValueGuard_ATTRIBUTES
+#undef CL_JIT_ValueGuard_OPERANDS
+
+#define CL_JIT_ValueGuardWithSideExit_OPERANDS(fixed, variadic, program_values) \
+    fixed(actual, ProgramValue, TaggedValue)                                   \
+    fixed(expected, ProgramValue, TaggedValue)                                 \
+    program_values(side_exit_arguments, SideExit)
+#define CL_JIT_ValueGuardWithSideExit_ATTRIBUTES(attribute)                    \
+    attribute(side_exit_region, SideExitRegionId)
+CL_JIT_INSTRUCTION(ValueGuardWithSideExit,
+                   CL_JIT_IR_LEVELS(MachineSSAMachine),
+                   CL_JIT_RESULT(ProgramValue, TaggedValue, ForwardingDef),
+                   CL_JIT_EFFECT_BOUNDS(None, SideExit),
+                   CL_JIT_ValueGuardWithSideExit_OPERANDS,
+                   CL_JIT_ValueGuardWithSideExit_ATTRIBUTES)
+#undef CL_JIT_ValueGuardWithSideExit_ATTRIBUTES
+#undef CL_JIT_ValueGuardWithSideExit_OPERANDS
+
 #define CL_JIT_ValidityCellGuard_OPERANDS(fixed, variadic, snapshot_values)    \
     fixed(value, ProgramValue, TaggedValue)                                    \
     fixed(snapshot, Snapshot, None)
