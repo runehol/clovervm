@@ -18,8 +18,9 @@ include(cmake/Architecture.cmake)
 # Link this 'library' to set the c++ standard / compile-time options requested
 add_library(project_options INTERFACE)
 target_compile_features(project_options INTERFACE c_std_11 cxx_std_20)
-# Native helpers must be able to walk through spilling interpreter handlers.
+# Safepoints in callbacks must walk through C modules and C++ handlers.
 target_compile_options(project_options INTERFACE
+    $<$<COMPILE_LANGUAGE:C>:-fno-omit-frame-pointer>
     $<$<COMPILE_LANGUAGE:CXX>:-fno-omit-frame-pointer>)
 
 # Pure tail dispatch needs no record. Keep Clang from pushing and popping
