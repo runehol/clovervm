@@ -232,8 +232,8 @@ object's maps only once reclamation is permitted.
 - [ ] Measure hit, empty, collision and tombstone rates on mixed walks
   before tuning capacity or adding rebuilds.
 
-AArch64 emits maps for [polls](jit-reference-maps.md#executable-integration)
-and [managed calls](jit-reference-maps.md#managed-call-continuations).
-Compiled callers reach native adapters through managed calls. Emission
-of `NativeCallWithRefMap` remains separate work. A missing map at a known
-extension call or compiled safepoint is an invariant failure.
+AArch64 emits maps for [polls](jit-reference-maps.md#executable-integration),
+[managed calls](jit-reference-maps.md#managed-call-continuations)
+and [potentially safepointing native calls](jit-reference-maps.md#native-calls).
+Compiled callers reach native adapters through managed calls. A missing
+map at a known extension call or compiled safepoint is an invariant failure.

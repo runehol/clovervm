@@ -5023,7 +5023,7 @@ target = make(42)
             machine.reference_map(backedge.reference_map_id()).empty());
     }
 
-    TEST(AArch64Execution, MappedNativeCallSpillsLiveCallerRoot)
+    TEST(AArch64Execution, SafepointingNativeCallSpillsLiveCallerRoot)
     {
         CompilationSession session{test::compiler_thread()};
         auto builder = GraphBuilder::core(session);
@@ -5033,7 +5033,8 @@ target = make(42)
         auto target = erase_trusted_handler_target(
             +[](ThreadState *, Value input) { return input; });
         builder.emplace_instruction<NativeCallInstruction>(
-            entry, args, NativeCallTarget{target, ReentrantEffects});
+            entry, args,
+            NativeCallTarget{target, TrustedHandlerEffects::MayEnterSafepoint});
         builder.emplace_instruction<BareReturnInstruction>(
             entry, TaggedValueRef(value));
         auto *graph = builder.finalize();
@@ -5042,8 +5043,8 @@ target = make(42)
         ASSERT_TRUE(allocation);
         const auto &output = allocation.value();
         const auto &machine = *output.graph;
-        ASSERT_EQ(2u, machine.reference_map_count());
-        const Instruction call = entry->instruction_at(1);
+        ASSERT_EQ(1u, machine.reference_map_count());
+        const Instruction call = entry->instruction_at(0);
         ASSERT_EQ(InstructionKind::NativeCallWithRefMap, call.kind());
         const auto roots = machine.reference_map(call.reference_map_id());
         ASSERT_EQ(1u, roots.size());
@@ -5053,8 +5054,14 @@ target = make(42)
         CodeCache cache;
         auto emission = emit_aarch64_from_cfg(machine, output.assignments,
                                               cache, no_runtime_targets());
-        ASSERT_FALSE(emission);
-        EXPECT_EQ(JitCodeError::UnsupportedInstruction, emission.error());
+        ASSERT_TRUE(emission);
+        const auto maps = emission.value().reference_maps().entries();
+        ASSERT_EQ(1u, maps.size());
+        const ReferenceMapView map = decode_reference_map(maps.front().map);
+        EXPECT_EQ(0u, map.register_mask);
+        EXPECT_EQ(-1, map.highest_slot);
+        ASSERT_EQ(1u, map.stack_bitmap.size());
+        EXPECT_EQ(1u, map.stack_bitmap.front());
     }
 
     // Publish a constructed Core body behind a real function's vector entry.
@@ -6841,7 +6848,7 @@ def collect(): pass
             machine.reference_map((*second).reference_map_id()).empty());
     }
 
-    TEST(AArch64Execution, MappedNativeCallArgumentRegisterLimit)
+    TEST(AArch64Execution, SafepointingNativeCallArgumentRegisterLimit)
     {
         auto check = []<typename... Args>(
                          Value (*target)(ThreadState *, Args...)) {
@@ -6902,7 +6909,7 @@ def collect(): pass
                   Value, Value) { return a; });
     }
 
-    TEST(AArch64Execution, MappedNativeCallOnlyReportsTaggedSpill)
+    TEST(AArch64Execution, SafepointingNativeCallOnlyReportsTaggedSpill)
     {
         CompilationSession session{test::compiler_thread()};
         auto builder = GraphBuilder::core(session);

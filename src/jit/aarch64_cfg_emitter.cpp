@@ -777,24 +777,29 @@ namespace cl::jit
                     break;
                 }
 
-                CL_JIT_MACHINE_INSTRUCTION_CASE(NoSafepointCall,
-                                                call_instruction)
+                CL_JIT_MACHINE_INSTRUCTION_KIND_CASE(NoSafepointCall)
+                CL_JIT_MACHINE_INSTRUCTION_KIND_CASE(NativeCallWithRefMap)
                 {
-                    assert(gpr(assignments.result(call_instruction.id()))
-                               .encoding() == 0);
-                    for(size_t index = 0;
-                        index < call_instruction.arguments().size(); ++index)
-                    {
-                        assert(
-                            gpr(assignments.input(
-                                    call_instruction,
-                                    call_instruction.arguments_operand_index +
-                                        index))
-                                .encoding() == index + 1);
-                    }
+                    assert(
+                        gpr(assignments.result(instruction.id())).encoding() ==
+                        0);
+                    for(uint32_t index = 0; index < instruction.operand_count();
+                        ++index)
+                        assert(gpr(assignments.input(instruction, index))
+                                   .encoding() == index + 1);
+                    const bool needs_map = instruction.has_reference_map();
+                    const NativeCallTarget target =
+                        needs_map
+                            ? instruction.as<NativeCallWithRefMapInstruction>()
+                                  .target()
+                            : instruction.as<NoSafepointCallInstruction>()
+                                  .target();
                     assembler.mov(XRegister(0), AArch64ThreadStateRegister);
-                    assembler.bl(trusted_handler_address(
-                        call_instruction.target().function));
+                    assembler.bl(trusted_handler_address(target.function));
+                    if(needs_map)
+                        reference_maps.bind(assembler,
+                                            assembler.emitter().make_label(),
+                                            instruction.reference_map_id());
                     break;
                 }
 
@@ -1247,8 +1252,6 @@ namespace cl::jit
                 switch(instruction.kind())
                 {
                     case InstructionKind::NativeCallWithRefMap:
-                        return Result<PublishedCode, JitCodeError>::error(
-                            JitCodeError::UnsupportedInstruction);
                     case InstructionKind::DirectManagedCallWithRefMap:
                     case InstructionKind::IndirectManagedCallWithRefMap:
                     case InstructionKind::PollWithRefMap:

@@ -410,7 +410,8 @@ namespace cl::jit
         }
     }
 
-    TEST(AArch64AllocationConstraints, MappedNativeCallReservesEveryRegister)
+    TEST(AArch64AllocationConstraints,
+         SafepointingNativeCallReservesEveryRegister)
     {
         CompilationSession session{test::compiler_thread()};
         auto builder = GraphBuilder::machine_ssa(session);

@@ -10,10 +10,9 @@
 | Validated against | macOS ARM64 Debug and JIT Release at `494a8e30` (2027-01-01) |
 | Supersedes | N/A |
 
-**AArch64 executes polls and managed calls.** Each stop has a map at
+**AArch64 executes polls, managed calls and native calls.** Each stop has a map at
 its machine continuation. [Execution tests](../tests/test_aarch64_execution.cpp)
-exercise relocation in active and suspended frames. Collecting native
-calls have maps through Machine IR only.
+exercise relocation in active and suspended frames.
 
 A reference map lists the **writable cells the collector must repair**
 at one compiled stop. If a value moves, the next instruction that uses
@@ -91,7 +90,9 @@ The pipeline accepts translated loop polls and fixed-arity positional
 calls. Lowering inserts entry polls for graphs that can call managed code.
 The Machine IR dump shows the transfers, map ID
 and writable locations at each stop. The [integration tests](../tests/test_aarch64_execution.cpp)
-execute polls and managed calls. Mapped native calls stop at Machine IR.
+execute polls and managed calls. AArch64 also supports potentially
+safepointing native calls from constructed Core graphs. Bytecode
+translation still restricts trusted handlers to non-safepointing targets.
 
 | Stage | Responsibility |
 |---|---|
@@ -375,17 +376,16 @@ unchanged.
 | `x1` through `x7` | Early fixed uses for explicit arguments 0 through 6 |
 | `x0` at Late | Fixed tagged result |
 
-While managed and native stacks are separate, AArch64 constraint
-construction rejects either native form with more than seven explicit
+AArch64 constraint construction rejects either native form with more than seven explicit
 arguments before allocation. Only managed calls pass arguments in
 `OutgoingCallArgument`. A materialized store can therefore select its
-base from the area alone, even when separated from the call. Once the
-stacks are unified, native arguments beyond `x7` can use the same area.
+base from the area alone, even when separated from the call.
 
 The current [restricted trusted-handler calls](aarch64-jit-calling-convention.md#restricted-trusted-handler-calls)
 fit `NoSafepointCall`. It uses platform clobbers and has no map.
 `NativeCallWithRefMap` follows the same stack-only map and register
-reservation rules as both managed call forms.
+reservation rules as both managed call forms. The emitter binds the
+map immediately after the native branch with link, before any reloads.
 
 ### Stack areas
 
@@ -694,9 +694,7 @@ observer, the [compiler](../src/jit/jit_compiler.cpp) calls
 
 Unsupported input returns a compilation error so execution can fall
 back to the interpreter. A native call with eight explicit arguments
-fails constraint construction with `UnsupportedNativeCallArity`. Emitter
-preflight rejects `NativeCallWithRefMap` with
-`JitCodeError::UnsupportedInstruction` in both Debug and Release.
+fails constraint construction with `UnsupportedNativeCallArity`.
 
 A broken compiler invariant is fatal. The scanner checks each site's
 ID before publication can index the array, even for a stop with no
@@ -855,7 +853,7 @@ collection repairs the returned pointer. A separate encoding test
 checks distinct continuations for two far calls after a pool retry.
 
 The [translator also inserts loop polls](#first-executable-poll).
-Fused closure entry and mapped native calls remain separate extensions.
+Fused closure entry remains a separate extension.
 
 ### Finding a map from a stopped frame
 
@@ -1015,7 +1013,7 @@ Fixed VM context follows the [calling convention](aarch64-jit-calling-convention
 forces collection in a compiled loop reached first through an interpreted
 callback and then directly. The test observes the suspended caller at
 both continuation PCs and checks that the moved object reaches the caller
-after return. `NativeCallWithRefMap` emission remains unsupported.
+after return.
 
 ## Runtime verification requirements
 

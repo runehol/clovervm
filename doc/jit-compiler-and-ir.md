@@ -157,7 +157,7 @@ The [reference map](jit-reference-maps.md#compiler-pipeline) for the
 machine continuation identifies writable roots in the stopped frame
 and saved registers. The [frame visitor](jit-register-allocation.md#frame-visibility-at-safepoints)
 skips raw spills. Managed calls have [return maps](jit-reference-maps.md#managed-call-continuations).
-Mapped native calls remain unsupported.
+Potentially safepointing native calls also have return maps on AArch64.
 
 Generated code accesses the managed frame through a fixed register. The
 interpreter, generated code and native helpers retain the native stack.

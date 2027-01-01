@@ -190,11 +190,17 @@ value across the call in a surviving register or an ordinary JIT spill slot.
 These calls cannot trigger a safepoint. Spilling a tagged value does not
 by itself make that value visible to the collector.
 
+`NativeCallWithRefMap` uses the same argument and result registers.
+The allocator spills live caller roots to the stack. The emitter binds
+their map at the exact return PC of the native call, including when a
+distant target requires an indirect branch. The native handler must root
+any argument it needs after a safepoint.
+
 The [emitter](../src/jit/aarch64_cfg_emitter.cpp) decides whether to
 build a frame while validating the allocated Machine graph. A nonempty
 stack area, explicit stack access, managed call, helper call
 (including `BoxF64`), poll or side exit requires a frame. Both constant-pool
-layouts use the same decision. Mapped native calls remain unsupported.
+layouts use the same decision.
 
 Framed functions save `x29` and `x30` on entry. Both `Return` and
 `BareReturn` restore the pair before `ret`. A register-only leaf returns
