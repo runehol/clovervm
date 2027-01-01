@@ -143,6 +143,7 @@ target_sources(test_clovervm PRIVATE
 	test_jit_materializer_resolver.cpp
 	test_jit_transfer_schedule.cpp
 	test_machine_address.cpp
+	test_machine_address_range_index.cpp
 	test_machine_code_emitter.cpp
 	test_native_module_build.cpp
 	test_extension_bytes.cpp
