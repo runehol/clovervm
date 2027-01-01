@@ -2738,11 +2738,8 @@ def run(): return reduce(subtract, [10, 2, 3])
                                                   result.value());
             publish_with_safepoint_on_compiled_entry(*fixture.thread(), *code,
                                                      *compiled.get());
-            Value function =
-                code->get_defining_module().extract()->get_own_property(
-                    interned_string(fixture.thread(), name));
             observation = {code, name == std::wstring_view(L"run")
-                                     ? function
+                                     ? Value::not_present()
                                      : Value::from_smi(9)};
             fixture.thread()->get_machine()->clear_safepoint_request();
             EXPECT_EQ(Value::from_smi(7), fixture.call(name));
@@ -2940,12 +2937,11 @@ def run(fail):
         vm->set_safepoint_callback_for_testing(nullptr, nullptr);
     }
 
-    TEST(AArch64Execution, RecoversOperatorFunctionAtEarlySideExit)
+    TEST(AArch64Execution, ClosureFreeOperatorRecoversEmptyAccumulator)
     {
         struct Observation
         {
             CodeObject *code;
-            StackRoot<TValue<Function>> target;
             bool observed = false;
         };
         PythonJitExecutionFixture fixture;
@@ -2960,12 +2956,7 @@ def probe():
     return 7 in container
 )");
         ASSERT_TRUE(fixture.jit_compile(L"contains_impl"));
-        CodeObject *code = fixture.code_object(L"contains_impl");
-        Value target = code->get_defining_module().extract()->get_own_property(
-            interned_string(fixture.thread(), L"contains_impl"));
-        Observation observation{
-            code,
-            {fixture.thread(), TValue<Function>::from_value_assumed(target)}};
+        Observation observation{fixture.code_object(L"contains_impl")};
         fixture.thread()->get_machine()->start_forcing_safepoints(
             cl::SafepointAction::ExplicitFullCollection);
         fixture.thread()->get_machine()->set_safepoint_callback_for_testing(
@@ -2979,8 +2970,8 @@ def probe():
                     return;
                 }
                 state.observed = true;
-                EXPECT_EQ(state.target.raw_value(), accumulator);
-                EXPECT_EQ(state.target.raw_value(),
+                EXPECT_EQ(Value::not_present(), accumulator);
+                EXPECT_EQ(Value::not_present(),
                           record.accumulator_or_not_present);
             },
             &observation);
@@ -2991,6 +2982,7 @@ def probe():
             EXPECT_EQ(Value::True(), fixture.call(L"probe"));
             EXPECT_TRUE(observation.observed);
         }
+        fixture.thread()->get_machine()->stop_forcing_safepoints();
         fixture.thread()->get_machine()->set_safepoint_callback_for_testing(
             nullptr, nullptr);
     }

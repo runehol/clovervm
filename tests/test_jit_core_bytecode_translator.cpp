@@ -127,7 +127,7 @@ namespace cl::jit
                 .as<ReturnInstruction>();
         auto unavailable =
             instructions_of_kind(entry, InstructionKind::Uninitialized);
-        ASSERT_EQ(2u, unavailable.size());
+        ASSERT_EQ(3u, unavailable.size());
         EXPECT_EQ(unavailable.back().id(),
                   result.return_value().instruction_id());
         EXPECT_TRUE(
@@ -1935,7 +1935,7 @@ namespace cl::jit
             instructions_of_kind(entry, InstructionKind::Uninitialized);
         ASSERT_EQ(1u, snapshots.size());
         ASSERT_EQ(1u, resumes.size());
-        ASSERT_EQ(2u, uninitialized.size());
+        ASSERT_EQ(3u, uninitialized.size());
 
         SnapshotInstruction snapshot =
             snapshots.front().as<SnapshotInstruction>();
@@ -1969,15 +1969,13 @@ namespace cl::jit
 
         ControlFlowGraph *graph = fixture.translate();
         Block *entry = graph->normal_entry_block();
-        ASSERT_EQ(2u + FrameAboveFpSlots, entry->parameters().size());
+        ASSERT_EQ(1u + FrameAboveFpSlots, entry->parameters().size());
         Instruction parameter = entry->parameter_at(0);
         EXPECT_EQ(InstructionKind::Parameter, parameter.kind());
         EXPECT_EQ(InstructionKind::ParameterPointer,
                   entry->parameter_at(1).kind());
         EXPECT_EQ(InstructionKind::ParameterPointer,
                   entry->parameter_at(2).kind());
-        EXPECT_EQ(InstructionKind::Parameter,
-                  entry->parameter_at(1 + FrameAboveFpSlots).kind());
         std::vector<Instruction> snapshots =
             instructions_of_kind(entry, InstructionKind::Snapshot);
         ASSERT_EQ(1u, snapshots.size());

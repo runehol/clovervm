@@ -89,8 +89,15 @@ namespace cl::jit
                            frame_offset)));
         }
 
-        ProgramValueRef incoming_accumulator = emplace_state_parameter(
-            block, BytecodeStateOrder::AccumulatorPosition);
+        // Only CopyFreeVars consumes the incoming function. Otherwise
+        // an early side exit recovers not_present for the accumulator.
+        ProgramValueRef incoming_accumulator =
+            code_object_.n_freevars != 0
+                ? emplace_state_parameter(
+                      block, BytecodeStateOrder::AccumulatorPosition)
+                : ProgramValueRef(
+                      builder_.emplace_instruction<UninitializedInstruction>(
+                          block));
         ProgramValueRef uninitialized_local(
             builder_.emplace_instruction<UninitializedInstruction>(block));
         ProgramValueRef uninitialized_temporary(
