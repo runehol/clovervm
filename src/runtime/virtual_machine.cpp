@@ -522,8 +522,35 @@ namespace cl
         return begin <= pc && pc < end;
     }
 
+    template <uint32_t Arity>
+    static void add_intrinsic_map(ReferenceMapTableBuilder &maps,
+                                  const char *label)
+    {
+        const MachineAddress resume =
+            detail::MachineAddressAccess::from_pointer(label);
+        // Ports with only placeholder labels have an empty adapter range.
+        if(!in_native_adapter_range(resume))
+            return;
+        std::array<int32_t, Arity> slots;
+        for(uint32_t i = 0; i < Arity; ++i)
+            slots[i] = parameter_register(i);
+        if(!maps.add(resume, slots))
+            fatal("native adapter reference map too large");
+    }
+
+    static ReferenceMapTable build_native_adapter_maps()
+    {
+        ReferenceMapTableBuilder adapters;
+#define CL_INTRINSIC_ADAPTER(n)                                                \
+    add_intrinsic_map<n>(adapters, &cl_resume_interpreter_from_intrinsic##n);
+#include "runtime/intrinsic_adapter.def"
+#undef CL_INTRINSIC_ADAPTER
+        return adapters.finalize();
+    }
+
     VirtualMachine::VirtualMachine(std::span<const std::wstring> argv)
         : safepoint_requests_(allocate_safepoint_requests()),
+          native_adapter_maps_(build_native_adapter_maps()),
           range_builtin(Value::None()),
           hash_value_helper_function_(Optional<TValue<Function>>::none()),
           test_equal_helper_function_(Optional<TValue<Function>>::none()),
@@ -581,18 +608,7 @@ namespace cl
             }
         } bootstrap_cleanup{this};
 
-        // Ports with only placeholder labels have an empty adapter range.
-        const MachineAddress resume =
-            detail::MachineAddressAccess::from_pointer(
-                &cl_resume_interpreter_from_intrinsic1);
-        if(in_native_adapter_range(resume))
-        {
-            ReferenceMapTableBuilder adapters;
-            if(!adapters.add(resume, std::array{parameter_register(0)}))
-                fatal("native adapter reference map too large");
-            native_adapter_maps_ = adapters.finalize();
-            publish_reference_maps(native_adapter_maps_, nullptr);
-        }
+        publish_reference_maps(native_adapter_maps_, nullptr);
 
         // make the main thread
         ThreadState *default_thread = make_new_thread();

@@ -623,7 +623,7 @@ namespace cl
 
         // Slabs unregister before this index is destroyed.
         jit::CodeCacheSlabIndex code_cache_slabs_;
-        ReferenceMapTable native_adapter_maps_;
+        const ReferenceMapTable native_adapter_maps_;
         DirectMappedPcCache<ReferenceMapLookup, 1024> reference_map_cache_;
 
         // Declared before the slab pool so immortal JIT mappings are destroyed

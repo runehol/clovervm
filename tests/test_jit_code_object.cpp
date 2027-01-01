@@ -386,18 +386,52 @@ namespace cl::jit
     }
 
 #if defined(__aarch64__)
-    TEST(ReferenceMapLookup, LinkedIntrinsicNeedsNoCodeCacheSlab)
+    TEST(ReferenceMapLookup, LinkedIntrinsicsMapOnlyBoundArguments)
     {
         test::VmTestContext context;
+        ThreadState *thread = context.thread();
+        ThreadState::ActivationScope active(thread);
         const VirtualMachine &vm = context.vm();
         using cl::detail::MachineAddressAccess;
-        const MachineAddress pc = MachineAddressAccess::from_pointer(
-            &cl_resume_interpreter_from_intrinsic1);
-        EXPECT_EQ(nullptr, vm.lookup_code_cache_slab(pc));
-        const ReferenceMapLookup entry = vm.lookup_reference_map(pc);
-        ASSERT_NE(nullptr, entry.map);
-        EXPECT_EQ(nullptr, entry.owner);
-        EXPECT_EQ(entry, vm.lookup_reference_map_uncached(pc));
+        TValue<String> original =
+            thread->make_object_value<String>(L"argument");
+        TValue<String> moved = thread->make_object_value<String>(L"moved");
+        const char *const labels[]{
+#define CL_INTRINSIC_ADAPTER(n) &cl_resume_interpreter_from_intrinsic##n,
+#include "runtime/intrinsic_adapter.def"
+#undef CL_INTRINSIC_ADAPTER
+        };
+        for(size_t arity = 0; arity < std::size(labels); ++arity)
+        {
+            SCOPED_TRACE(arity);
+            const MachineAddress pc =
+                MachineAddressAccess::from_pointer(labels[arity]);
+            EXPECT_EQ(nullptr, vm.lookup_code_cache_slab(pc));
+            const ReferenceMapLookup entry = vm.lookup_reference_map(pc);
+            ASSERT_NE(nullptr, entry.map);
+            EXPECT_EQ(nullptr, entry.owner);
+            EXPECT_EQ(entry, vm.lookup_reference_map_uncached(pc));
+            EXPECT_EQ(ReferenceMapLookup{},
+                      vm.lookup_reference_map_uncached(pc.offset_by(4)));
+            EXPECT_EQ(0u, decode_reference_map(entry.map).register_mask);
+
+            // Keep a spare slot even at maximum arity to detect over-scanning.
+            alignas(FrameAlignmentBytes) Value frame[FrameAboveFpSlots + 8];
+            frame[0] = encode_frame_payload_ptr(std::end(frame));
+            frame[1] = encode_frame_payload_ptr(&cl_outermost_return);
+            Value *args = frame + FrameAboveFpSlots;
+            std::fill(args, std::end(frame), original.raw_value());
+            NativeStackWalk walk{frame, labels[arity],
+                                 reinterpret_cast<uintptr_t>(frame)};
+            visit_native_stack_root_slots(
+                *thread, walk, [&](HeapReferenceSlot slot) {
+                    ASSERT_EQ(original.extract(), slot.load_pointer());
+                    slot.rewrite_pointer(moved.extract());
+                });
+            for(size_t i = 0; i < 8; ++i)
+                EXPECT_EQ(i < arity ? moved.raw_value() : original.raw_value(),
+                          args[i]);
+        }
         for(const char *label:
             {&cl_native_adapters_begin, &cl_native_adapters_end})
         {
@@ -406,8 +440,6 @@ namespace cl::jit
             EXPECT_EQ(ReferenceMapLookup{},
                       vm.lookup_reference_map_uncached(address));
         }
-        EXPECT_EQ(ReferenceMapLookup{},
-                  vm.lookup_reference_map_uncached(pc.offset_by(4)));
     }
 
     TEST(ReferenceMapLookup, AdapterArgumentSurvivesJitCollisionAndSweep)
