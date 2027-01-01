@@ -262,7 +262,8 @@ and accumulator, services the request and tail-calls the ordinary handler
 with the repaired accumulator. A rearmed flag waits for the next poll.
 This keeps [Python truth testing](../tests/test_interpreter.cpp) to one
 evaluation and preserves the existing continuation. The [JIT translator](../src/jit/core_bytecode_translator.cpp)
-recognizes these branches. Compiled loops do not poll here.
+inserts [compiled polls](jit-reference-maps.md#first-executable-poll)
+before the same three branches.
 
 Median CPU time per invocation across five repetitions in generational
 Release with verification off, measured first at `f00a996d` and then at

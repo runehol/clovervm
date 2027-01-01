@@ -34,23 +34,12 @@ Near-term work follows four rules:
 
 ### 1. Poll Safepoints on Loop Backedges
 
-The [interpreter](generational-copying-gc-implementation.md#interpreter-loop-safepoints)
-polls at `LoopJump`, `LoopJumpIfTrue` and `LoopJumpIfFalse` before testing
-the condition. The [translator](../src/jit/core_bytecode_translator.cpp)
-uses loop backedges to compute block depths for register allocation.
-It still lowers the jumps to branches without compiled polls. A long
-compiled loop can delay service.
-
-AArch64 emits [explicit IR polls](jit-reference-maps.md#executable-integration)
-and resumes the same compiled frame with repaired roots after collection.
-The next step is [placing polls on loop backedges](jit-reference-maps.md#first-executable-poll)
-and exercising both outcomes of conditional jumps.
-
-Insert polls at the three loop-jump sites once the runtime can scan the
-stopped frame. Force relocation and check both outcomes of conditional
-jumps. The condition must run exactly once, including on fall-through.
-Verify that aliases see the relocated object and that a later side exit
-recovers the repaired values.
+The [translator](../src/jit/core_bytecode_translator.cpp) now inserts
+[compiled polls](jit-reference-maps.md#first-executable-poll) at the same
+three loop jumps as the [interpreter](generational-copying-gc-implementation.md#interpreter-loop-safepoints).
+AArch64 services pending work before testing the condition and resumes
+the same activation. Tests cover both branch outcomes and recovery of
+relocated aliases on a later side exit.
 
 ### 2. Complete the Direct Operator Slice
 

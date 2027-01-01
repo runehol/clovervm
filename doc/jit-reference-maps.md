@@ -7,13 +7,13 @@
 | Implementation | Partial |
 | Scope | Writable roots at explicit compiled polls and in callers suspended at collecting calls |
 | Owning layers | Lowering assigns map IDs. Allocation publication selects roots. Materialization resolves locations. AArch64 binds continuations. Each JIT code object owns its table. |
-| Validated against | `3d756297` (2027-01-01) |
+| Validated against | `0a41f56c (2027-01-01) |
 | Supersedes | N/A |
 
-**AArch64 executes explicit IR polls.** The backend publishes a map at
-each poll's machine continuation. [Execution tests](#executable-integration)
-exercise relocation and resume. The bytecode translator does not yet
-insert polls. Collecting calls have maps through Machine IR only.
+**AArch64 executes compiled loop polls.** The backend publishes a map at
+each poll's machine continuation. [Execution tests](#first-executable-poll)
+exercise relocation, resumption and side-exit recovery. Collecting calls
+have maps through Machine IR only.
 
 A reference map lists the **writable cells the collector must repair**
 at one compiled stop. If a value moves, the next instruction that uses
@@ -89,10 +89,10 @@ The collector repairs it before the reload at N.
 
 ## Compiler pipeline
 
-The pipeline accepts constructed Core graphs with explicit polls and
-fully adapted calls. The Machine IR dump shows the transfers, map ID
+The pipeline accepts translated loop polls and constructed Core graphs
+with fully adapted calls. The Machine IR dump shows the transfers, map ID
 and writable locations at each stop. The [integration tests](../tests/test_aarch64_execution.cpp)
-exercise this path without executing the stops.
+execute polls and inspect collecting calls through Machine IR.
 
 | Stage | Responsibility |
 |---|---|
@@ -843,7 +843,7 @@ a clear flag skips the stub, a pending request clears, and a full
 collection repairs the returned pointer. A separate encoding test
 checks distinct continuations for two far calls after a pool retry.
 
-The next target is [a compiler-generated loop poll](#first-executable-poll).
+The [translator also inserts loop polls](#first-executable-poll).
 Direct managed calls, fused closure entry and native reentry are separate
 extensions.
 
@@ -898,21 +898,21 @@ Both types of stop use the same [binding mechanism](#registering-continuations).
 
 ### First executable poll
 
-The next step is automatic placement. Insert `Poll` in the
-[translator](../src/jit/core_bytecode_translator.cpp) at `LoopJump`,
-`LoopJumpIfTrue` and `LoopJumpIfFalse`, before guard or branch lowering.
-Loop depth alone cannot identify these sites. Cover both outcomes of
-conditional jumps. The [shared stub](aarch64-jit-calling-convention.md#shared-poll-stub)
-and frame walker already support continuing in the same activation.
-A standalone frame outside the thread's managed stack still requires
-a valid publication protocol before it can execute a collecting poll.
+The [translator](../src/jit/core_bytecode_translator.cpp) emits `Poll`
+at `LoopJump`, `LoopJumpIfTrue` and `LoopJumpIfFalse`. A conditional
+jump polls before the snapshot and inline tag guard, so the taken and
+fall-through paths share a single stop. [Translator tests](../tests/test_jit_core_bytecode_translator.cpp)
+check that ordinary jumps and blocks inside the loop do not acquire
+polls just because they have a nonzero loop depth.
 
-Exercise a conditional loop with a request raised during compiled
-execution. Make both the taken and fall-through cases consume relocated values. Check
-that a subsequent side exit reconstructs those values, and that the
-thread no longer publishes the stub's save image after resumption. A
-test that only checks the final Python result can pass by falling back
-to the interpreter without ever exercising a compiled stop.
+The [execution tests](../tests/test_aarch64_execution.cpp) force full
+collection at every safepoint. The trace observer walks the published
+frames and counts only the loop's exact machine continuation. It checks
+that the live object moves at every compiled stop. Zero, one and two
+iterations exercise skipping the loop, falling through and jumping back.
+A subsequent side exit at a global load recovers the relocated parameter
+and its local alias before the interpreter collects again. A translated
+identity function still emits a single `ret`.
 
 ## Proposed executable calls and transitions
 

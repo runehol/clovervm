@@ -196,9 +196,9 @@ by itself make that value visible to the collector.
 
 The [emitter](../src/jit/aarch64_cfg_emitter.cpp) decides whether to
 build a frame while validating the allocated Machine graph. A nonempty
-stack area, explicit stack access, helper call (including `BoxF64`) or
-side exit requires a frame. Both constant-pool layouts use the same
-decision. Calls with reference maps and compiled polls are still rejected.
+stack area, explicit stack access, helper call (including `BoxF64`),
+poll or side exit requires a frame. Both constant-pool layouts use the
+same decision. Collecting calls remain unsupported.
 
 Framed functions save `x29` and `x30` on entry. Both `Return` and
 `BareReturn` restore the pair before `ret`. A register-only leaf returns
@@ -283,10 +283,11 @@ marker and dispatch state. Caller cleanup works for every supported arity.
 ## Safepoints and Side Exits
 
 Interpreted `Enter` polls after initializing the frame. Compiled entry
-bypasses that instruction. In translated code a request waits for a poll
-after return or recovery. On a side exit, the transition executor restores the logical
-frame state and clears below-FP padding and continuation slots omitted
-from the snapshot before the interpreter can poll.
+bypasses that instruction. A pending request can be serviced at a compiled
+loop jump, on interpreter return or after recovery. On a side exit,
+the transition executor restores the logical frame state and clears
+below-FP padding and continuation slots omitted from the snapshot
+before the interpreter can poll.
 
 The [explicit IR poll](jit-reference-maps.md#executable-integration)
 uses the reference map for its machine continuation and resumes in the

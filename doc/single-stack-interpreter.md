@@ -551,9 +551,9 @@ dictionary. Compilation can also leave a request pending.
 
 **Pending collection does not affect tier selection.** No call instruction,
 reservation stub, binder or transfer stub services a safepoint. Interpreted
-entry polls after initialization and any compilation. AArch64 can service
-explicit IR polls. The bytecode translator does not yet insert them.
-The interpreter polls on return or side exit with its frame restored
+entry polls after initialization and any compilation. AArch64 polls at
+[loop jumps](jit-reference-maps.md#first-executable-poll) before testing
+the condition. The interpreter polls on return or side exit with its frame restored
 and the result in the accumulator.
 
 Stage 4 introduces compiled entry and return polls. A proven non-allocating
@@ -937,12 +937,12 @@ compiled frame and the saved return PC for each suspended compiled caller.
 Mark that version even when the reference map contains no live values.
 This requires no dedicated frame slot.
 
-Give each `JitCodeObject` a strong reference to its source `CodeObject`
-for interpreter recovery. Extend the [JIT scanner](https://github.com/runehol/clovervm/blob/5e7fd917d4c669e0d4c877c5a8d5b5ff9132acd4/src/jit/jit_code_object.h#L59-L68)
-to visit that reference alongside the tagged pool constants. The
+The [JIT scanner](../src/jit/jit_code_object.h) traces the stable source
+`CodeObject` used for interpreter recovery alongside the tagged pool
+constants. Synthetic code can omit the source. The
 [`CodeObject` scanner](../src/bytecode/code_object_strong_slots.h)
-already retains the installed version. The tracing collector can reclaim
-the cycle when it becomes unreachable.
+retains the installed version. [Lifetime tests](../tests/test_jit_code_object.cpp)
+verify that the collector can reclaim the unreachable cycle.
 
 **Each compiled caller strongly references the exact `JitCodeObject`
 targeted by each direct call.** Trace these references alongside the

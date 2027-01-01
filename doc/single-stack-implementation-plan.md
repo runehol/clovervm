@@ -12,9 +12,9 @@
 
 **The interpreter and AArch64 JIT now share the native stack.** The
 [calling convention](single-stack-interpreter.md) also applies to x86-64
-interpreter-only builds. Compiled code returns or side-exits before the
-interpreter services a pending collection. [Stage 4](#4-enable-compiled-safepoints-and-direct-calls)
-will allow collection with compiled frames on the stack.
+interpreter-only builds. AArch64 loops can now service a pending collection
+and resume the same compiled activation. [Stage 4](#4-enable-compiled-safepoints-and-direct-calls)
+also covers static adapters and direct managed calls.
 
 | Scope | Status |
 |---|---|
@@ -166,8 +166,9 @@ predates that additional test.
   adapter lookup on both ports without JIT slabs.
 - [ ] Use static intrinsic and extension adapters on both ports. Verify
   writable roots across native re-entry and exceptional returns.
-- [ ] Emit compiled reference maps and trace the source `CodeObject`
-  from its compiled version.
+- [x] Emit maps for compiled polls and trace the source `CodeObject`
+  from its compiled version. Verify [collection of the unreachable
+  cycle](../tests/test_jit_code_object.cpp).
 - [x] Publish the [shared AArch64 poll stub](aarch64-jit-calling-convention.md#shared-poll-stub).
   Verify register preservation and [moving collection through a generated
   caller](../tests/test_aarch64_execution.cpp), including owner tracing
@@ -175,8 +176,11 @@ predates that additional test.
 - [x] Emit explicit AArch64 `PollWithRefMap` instructions. Verify exact
   continuations after relaxation and pool retry, the clear and pending
   paths, and return of a relocated parameter after full collection.
-- [ ] Insert polls during bytecode translation. Inspect a straight-line
-  non-allocating leaf for zero polls and a looping leaf for backedge polls only.
+- [x] Insert polls at all three [loop jumps](../src/jit/core_bytecode_translator.cpp).
+  [Execution tests](../tests/test_aarch64_execution.cpp) verify a frameless
+  identity function, relocation on taken and fall-through loop jumps,
+  and recovery of relocated aliases on a subsequent side exit.
+- [ ] Add entry and return polls for compiled non-leaf functions.
 - [ ] Run the [code lifetime test](single-stack-interpreter.md#verification).
   Replace a suspended version and collect at a compiled safepoint. Check
   that its PC still resolves until the version becomes unreachable.

@@ -152,12 +152,11 @@ for tagged values, raw words and unboxed floats. Interpreter recovery
 destinations can overlap this storage. A side exit reconstructs the
 interpreter state before the interpreter can service a pending poll.
 
-Current compiled code cannot service a safepoint. A request pending
-at entry or raised during execution waits for a poll after return or
-recovery. This [visibility invariant](jit-register-allocation.md#frame-visibility-at-safepoints)
-keeps raw spills hidden from the interpreter scanner. The compiler
-[builds and publishes reference map tables](jit-reference-maps.md#compiler-pipeline).
-They remain empty while emission rejects collecting calls and polls.
+AArch64 services pending requests at [loop jumps](jit-reference-maps.md#first-executable-poll).
+The [reference map](jit-reference-maps.md#compiler-pipeline) for the
+machine continuation identifies writable roots in the stopped frame
+and saved registers. The [frame visitor](jit-register-allocation.md#frame-visibility-at-safepoints)
+skips raw spills. Collecting calls remain unsupported.
 
 Generated code accesses the managed frame through a fixed register. The
 interpreter, generated code and native helpers retain the native stack.
@@ -1675,16 +1674,13 @@ state model. Its only embedded runtime pointer is the terminal's borrowed,
 stable source `CodeObject *`; transition computation and transfer records remain
 pointer-free.
 
-Precise GC root maps are a separate future backend projection. They select all
+Precise GC root maps select all
 managed values live at a continuing safepoint, including any compiler-only
 temporaries, and resolve them through the same post-allocation location
 vocabulary. They omit non-root F64 values, rematerializable non-pointer
-constants, boxing, and interpreter resume state. Current compiled code
-has no continuing safepoint and emits no general root map.
-
-A future implementation must keep metadata alive alongside compiled
-code and preserve all active return continuations. A suspended caller's
-return PC can identify the corresponding call safepoint.
+constants, boxing, and interpreter resume state. The active poll's
+return PC identifies the map and its owning `JitCodeObject`, which keeps
+the source `CodeObject` alive for later recovery.
 
 ### Side exits and transition planning
 
