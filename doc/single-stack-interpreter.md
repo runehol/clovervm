@@ -961,9 +961,11 @@ A even if the source publishes a different version B. The
 B and verifies that A and its poll map disappear after the last caller dies.
 
 [Publication](../src/bytecode/code_object.cpp) currently requires an empty
-`jit_code` slot. Replacing an installed version while it is suspended remains future
-work. Its saved PC must still resolve to the original version even if
-the stack is its only remaining root.
+`jit_code` slot. In `SuspendedCallerKeepsReplacedVersionAlive` the fixture
+clears that slot and immediately installs B while A is suspended in an
+interpreted callback. The stack alone keeps A alive. Its saved PC selects
+A’s map, A returns a relocated value, and the next collection reclaims A.
+Production code still publishes only once.
 
 ### Native calls and callbacks
 

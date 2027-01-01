@@ -5089,6 +5089,127 @@ loop(2)
         EXPECT_EQ(1u, state.polls[1]);
     }
 
+    TEST(AArch64Execution, SuspendedCallerKeepsReplacedVersionAlive)
+    {
+        PythonJitExecutionFixture fixture;
+        fixture.execute_module(LR"(
+def caller(fn, held): return 17
+def callback(): pass
+def collect(): pass
+)");
+        ThreadState *thread = fixture.thread();
+        VirtualMachine &vm = *thread->get_machine();
+        CodeObject *source = fixture.code_object(L"caller");
+
+        // B implements the bytecode. A calls back and returns a live spill.
+        auto compilation = compile_jit_code(*thread, *source);
+        ASSERT_TRUE(compilation);
+        StackHeapRoot<JitCodeObject> replacement(thread, compilation.value());
+        {
+            CompilationSession session{*thread};
+            auto builder = GraphBuilder::core(session);
+            Block *entry = builder.emplace_block();
+            TaggedValueRef fn(
+                builder.emplace_parameter<ParameterInstruction>(entry));
+            TaggedValueRef held(
+                builder.emplace_parameter<ParameterInstruction>(entry));
+            builder.emplace_instruction<IndirectManagedCallInstruction>(
+                entry, fn, std::span<const TaggedValueRef>{},
+                BytecodePCOffset{7});
+            builder.emplace_instruction<BareReturnInstruction>(entry, held);
+            ASSERT_NO_FATAL_FAILURE(publish_managed_caller(
+                fixture, L"caller", session, *builder.finalize()));
+        }
+
+        // Keep only borrowed identities for A. The source drops its last
+        // strong reference while A is suspended in callback.
+        JitCodeObject *original = source->get_jit_code();
+        const MachineAddress entry = original->entry();
+        const auto maps = original->reference_maps().entries();
+        ASSERT_EQ(2u, maps.size());
+        const ReferenceMapEntry call = maps.back();
+        const MachineAddress next = replacement->entry();
+        ASSERT_NE(entry, next);
+        StackRoot<TValue<Float>> held(thread,
+                                      thread->make_object_value<Float>(42.0));
+        struct Observation
+        {
+            ThreadState *thread;
+            CodeObject *source;
+            CodeObject *callback;
+            JitCodeObject *original;
+            StackHeapRoot<JitCodeObject> &replacement;
+            ReferenceMapEntry call;
+            Borrowed<TValue<Float>> held;
+            int64_t before = 0;
+            unsigned observed = 0;
+        } state{thread,       source,      fixture.code_object(L"callback"),
+                original,     replacement, call,
+                held.borrow()};
+
+        vm.set_safepoint_callback_for_testing(
+            [](void *opaque, ThreadState *thread, Value, Value *,
+               CodeObject *code, uint32_t, const PublishedFrameState &) {
+                auto &seen = *static_cast<Observation *>(opaque);
+                if(code != seen.callback || !seen.replacement.get())
+                    return;
+                VirtualMachine &vm = *thread->get_machine();
+                vm.stop_forcing_safepoints();
+                ASSERT_EQ(seen.original, seen.source->get_jit_code());
+                seen.before = seen.held.raw_value().as.integer;
+                // Test-only replacement. Production publication is one-shot.
+                // No safepoint may intervene between clearing and installing.
+                seen.source->jit_code = nullptr;
+                seen.source->publish_jit_code(seen.replacement.get());
+                seen.replacement = nullptr;
+                vm.request_collection(CollectionKind::Full);
+            },
+            &state);
+        vm.set_safepoint_trace_observer_for_testing(
+            [](void *opaque, const gc::CloverHeapAdapter &marks) {
+                auto &seen = *static_cast<Observation *>(opaque);
+                if(seen.replacement.get())
+                    return;
+                VirtualMachine &vm = *seen.thread->get_machine();
+                EXPECT_TRUE(marks.is_marked(seen.original));
+                EXPECT_TRUE(marks.is_marked(seen.source->get_jit_code()));
+                EXPECT_NE(seen.before, seen.held.raw_value().as.integer);
+                const NativeStackWalk *walk = seen.thread->published_walk();
+                ASSERT_NE(nullptr, walk);
+                walk->visit_frames(
+                    [&](Value *, const char *pc, const Value *, const Value *) {
+                        if(cl::detail::MachineAddressAccess::from_pointer(pc) !=
+                           seen.call.pc)
+                            return;
+                        ++seen.observed;
+                        EXPECT_EQ(
+                            (ReferenceMapLookup{seen.call.map, seen.original}),
+                            vm.lookup_reference_map(seen.call.pc));
+                    });
+            },
+            &state);
+        vm.start_forcing_safepoints(SafepointAction::TestPoll);
+        Value result =
+            fixture.call(L"caller", fixture.function(L"callback").raw_value(),
+                         held.value().raw_value());
+        vm.stop_forcing_safepoints();
+        vm.clear_safepoint_request();
+        vm.set_safepoint_callback_for_testing(nullptr, nullptr);
+        vm.set_safepoint_trace_observer_for_testing(nullptr, nullptr);
+        ASSERT_EQ(1u, state.observed);
+        EXPECT_EQ(held.value().raw_value(), result);
+        EXPECT_EQ(next, source->jit_call_entry);
+
+        vm.request_collection(CollectionKind::Full);
+        EXPECT_EQ(Value::None(), fixture.call(L"collect"));
+        EXPECT_EQ(nullptr, vm.lookup_jit_code_object(entry));
+        EXPECT_EQ(ReferenceMapLookup{}, vm.lookup_reference_map(call.pc));
+        ASSERT_NE(nullptr, vm.lookup_jit_code_object(next));
+        EXPECT_EQ(source->get_jit_code(), vm.lookup_jit_code_object(next));
+        EXPECT_EQ(Value::from_smi(17),
+                  fixture.call(L"caller", Value::None(), Value::None()));
+    }
+
     TEST(AArch64Execution, ManagedCallRegisterBoundariesAndEmission)
     {
         StackHeapRoot<JitCodeObject> target =

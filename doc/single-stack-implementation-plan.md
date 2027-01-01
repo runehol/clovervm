@@ -199,11 +199,11 @@ predates that additional test.
   repairs live register and stack arguments and the function. The
   [combined stack limit check](https://github.com/runehol/clovervm/issues/452)
   follows separately after native stack protection.
-- [ ] Test suspended-version lifetime separately from direct target lifetime.
+- [x] Test [suspended-version lifetime](../tests/test_aarch64_execution.cpp) separately from direct target lifetime.
   Suspend A in an interpreted callback, install B for the same source
   and collect while the stack alone keeps A live. Verify A’s continuation
   still selects its own map, A resumes with a repaired value, and a later
-  collection removes A after return. Production publication is one-shot.
+  collection removes A after return. Only the fixture replaces an installed version.
 - [x] Restore the incoming SP in both adapters. Verify back-to-back wide
   calls across interpreted, compiled and side-exiting callees without
   per-call cleanup in the compiled caller.
