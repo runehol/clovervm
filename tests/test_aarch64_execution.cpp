@@ -1382,6 +1382,120 @@ def delete_equality():
         EXPECT_EQ(input_bits, execute_published_jit(code, {input_bits}));
     }
 
+    TEST(AArch64Execution, SideExitReleasesOversizedSpillArea)
+    {
+        PythonJitExecutionFixture fixture;
+        fixture.execute_module(L"def inner(x): return x\n"
+                               L"def outer(x): return inner(x)\n");
+        ThreadState *thread = fixture.thread();
+        CodeObject *outer = fixture.code_object(L"outer");
+        constexpr int32_t spill_slots = 32;
+        constexpr int32_t offset = -spill_slots * int32_t(sizeof(Value));
+        ASSERT_GT(spill_slots, outer->get_padded_n_parameters() +
+                                   outer->get_interpreter_below_fp_slots());
+
+        // Force a live source below the recovered frame without depending on
+        // the register allocator's spill heuristics.
+        CompilationSession session{*thread};
+        auto builder = GraphBuilder::machine(session, {});
+        BytecodeStateOrder order(*outer);
+        builder.set_bytecode_state_order(order);
+        Block *entry = builder.emplace_block();
+        auto arg = builder.emplace_parameter<ParameterInstruction>(entry);
+        auto fp = builder.emplace_parameter<ParameterPointerInstruction>(entry);
+        auto lr = builder.emplace_parameter<ParameterPointerInstruction>(entry);
+        builder.emplace_instruction<RegisterStoreStackInstruction>(
+            entry, StackOffset(offset), x0);
+        // Replace the register copy with the function so only the spill
+        // can supply the argument on exit.
+        builder.emplace_instruction<RegisterMoveInstruction>(
+            entry, x0, PhysicalRegister(RegisterClass::GPR, 20));
+
+        auto value = builder.make_instruction<ParameterInstruction>();
+        auto caller = builder.make_instruction<ParameterPointerInstruction>();
+        auto link = builder.make_instruction<ParameterPointerInstruction>();
+        std::vector<ProgramValueRef> state(order.size(),
+                                           ProgramValueRef(value));
+        state[order.position_for_frame_offset(FrameHeaderPreviousFpOffset)] =
+            ProgramValueRef(caller);
+        state[order.position_for_frame_offset(
+            FrameHeaderCompiledReturnPcOffset)] = ProgramValueRef(link);
+        auto exit = builder.make_instruction<ExitToInterpreterInstruction>(
+            state, bytecode_length(Bytecode::Enter));
+        auto region = builder.make_side_exit_region(
+            std::array{value.id(), caller.id(), link.id()},
+            std::array{exit.id()});
+        auto resume = builder.emplace_instruction<
+            ResumeInInterpreterWithSideExitInstruction>(
+            entry,
+            std::array{ProgramValueRef(arg), ProgramValueRef(fp),
+                       ProgramValueRef(lr)},
+            region->id());
+        auto *graph = builder.finalize();
+
+        HandAssignedLocations locations;
+        locations.assign_result(arg.id(), PhysicalLocation::reg(x0));
+        locations.assign_result(
+            fp.id(), PhysicalLocation::stack(
+                         StackLocation(StackLocationKind::FrameHeader, 0)));
+        locations.assign_result(
+            lr.id(), PhysicalLocation::stack(StackLocation(
+                         StackLocationKind::FrameHeader, sizeof(Value))));
+        locations.assign_input(resume, resume.side_exit_arguments_operand_index,
+                               PhysicalLocation::stack(StackLocation(
+                                   StackLocationKind::SpillSlot, offset)));
+        auto assignments =
+            std::move(locations).finish(*graph, FrameLayout(0, spill_slots, 0));
+        auto emission = emit_aarch64_from_cfg(
+            *graph, assignments, thread->code_cache(),
+            {aarch64_jit_side_exit_target(), no_side_exit_thunk()});
+        ASSERT_TRUE(emission);
+        PublishedCode compiled = std::move(emission).value();
+        outer->publish_jit_code(thread->make_internal_raw<JitCodeObject>(
+            compiled.code(), select_aarch64_interpreter_tail_jit_entry_thunk(1),
+            compiled.constant_pool(), compiled.tagged_value_count(),
+            compiled.encoded_code_size(), compiled.frame_layout(),
+            compiled.take_reference_maps()));
+
+        // The next call must start at the interpreter's low address. A check
+        // after outer returns would miss a stale SP repaired by its epilogue.
+        struct Observation
+        {
+            CodeObject *outer;
+            CodeObject *inner;
+            Value *recovered = nullptr;
+            bool called = false;
+        } observation{outer, fixture.code_object(L"inner")};
+        auto *vm = thread->get_machine();
+        vm->set_safepoint_callback_for_testing(
+            [](void *opaque, ThreadState *, Value accumulator, Value *fp,
+               CodeObject *code, uint32_t pc, const PublishedFrameState &) {
+                auto &seen = *static_cast<Observation *>(opaque);
+                if(pc != bytecode_length(Bytecode::Enter))
+                    return;
+                if(code == seen.outer)
+                {
+                    EXPECT_EQ(Value::from_smi(42), accumulator);
+                    seen.recovered = fp;
+                }
+                if(code == seen.inner)
+                {
+                    ASSERT_NE(nullptr, seen.recovered);
+                    Value *low =
+                        seen.outer->interpreter_frame_low(seen.recovered);
+                    EXPECT_EQ(seen.inner->interpreter_frame_pointer(low), fp);
+                    seen.called = true;
+                }
+            },
+            &observation);
+        vm->start_forcing_safepoints(SafepointAction::ExplicitFullCollection);
+        EXPECT_EQ(Value::from_smi(42),
+                  fixture.call(L"outer", Value::from_smi(42)));
+        vm->stop_forcing_safepoints();
+        vm->set_safepoint_callback_for_testing(nullptr, nullptr);
+        EXPECT_TRUE(observation.called);
+    }
+
     TEST(AArch64Execution, ExecutesInlineTagGuardWithColdSideExit)
     {
         test::VmTestContext vm;
