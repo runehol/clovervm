@@ -4,9 +4,11 @@
 #include "bytecode/code_object.h"
 #include "jit/transition_executor.h"
 #include "memory/heap_reference_slot.h"
+#include "runtime/machine_address_internal.h"
 #include "runtime/native_stack.h"
 #include "runtime/reference_map_table.h"
 #include "runtime/thread_state.h"
+#include "runtime/virtual_machine.h"
 
 #include <bit>
 #include <cassert>
@@ -66,16 +68,34 @@ namespace cl
         visitor(HeapReferenceSlot(code_slot));
     }
 
-    // Native spills are not tagged slots. Registered native roots and
-    // the active accumulator are visited separately by the collector.
+    // Native roots and the active interpreter accumulator are visited
+    // separately.
     template <typename Visitor>
-    void visit_native_stack_root_slots(const NativeStackWalk &walk,
+    void visit_native_stack_root_slots(ThreadState &thread,
+                                       const NativeStackWalk &walk,
                                        Visitor &&visitor)
     {
-        walk.visit_interpreted_frames(
-            [&](Value *fp, const Value *lower, const Value *upper) {
+        const VirtualMachine &vm = *thread.get_machine();
+        auto saved_gprs = thread.transition_execution_context().saved_gprs();
+        walk.visit_frames([&](Value *fp, const char *pc, const Value *lower,
+                              const Value *upper) {
+            if(NativeStackWalk::is_interpreter_pc(pc))
+            {
                 visit_interpreted_frame_root_slots(fp, lower, upper, visitor);
-            });
+                return;
+            }
+
+            ReferenceMapLookup entry = vm.lookup_reference_map(
+                detail::MachineAddressAccess::from_pointer(pc));
+            if(!entry.map)
+                return;
+
+            // The stable owner needs a synchronous root even for an empty map.
+            if(entry.owner)
+                visitor(HeapReferenceSlot(&entry.owner));
+            visit_reference_map_root_slots(decode_reference_map(entry.map), fp,
+                                           saved_gprs, visitor);
+        });
     }
 }  // namespace cl
 

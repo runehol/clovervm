@@ -2630,7 +2630,7 @@ def run(fail):
                 bool saw_caller = false;
                 bool saw_held = false;
                 visit_native_stack_root_slots(
-                    NativeStackWalk::from_native_safepoint(),
+                    *current_thread, NativeStackWalk::from_native_safepoint(),
                     [&](HeapReferenceSlot slot) {
                         HeapObject *object = slot.load_pointer();
                         saw_caller |= object == caller;

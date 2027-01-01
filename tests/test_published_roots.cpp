@@ -43,8 +43,8 @@ namespace
                 slot.rewrite_pointer(state.replacement);
             }
         };
-        visit_native_stack_root_slots(NativeStackWalk::from_native_safepoint(),
-                                      rewrite);
+        visit_native_stack_root_slots(
+            *thread, NativeStackWalk::from_native_safepoint(), rewrite);
         thread->visit_native_root_slots(rewrite);
         state.rewrote = true;
     }

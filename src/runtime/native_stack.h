@@ -55,16 +55,6 @@ namespace cl
                    site == &cl_interpreter_resume;
         }
 
-        template <typename Visitor>
-        void visit_interpreted_frames(Visitor &&visitor) const
-        {
-            visit_frames([&](Value *current, const char *site,
-                             const Value *lower, Value *previous) {
-                if(is_interpreter_pc(site))
-                    visitor(current, lower, previous);
-            });
-        }
-
         template <typename Visitor> void visit_frames(Visitor &&visitor) const
         {
             Value *current = fp;

@@ -22,7 +22,7 @@ namespace cl::test
         };
         if(thread.managed_entry_depth())
             visit_native_stack_root_slots(
-                NativeStackWalk::from_native_safepoint(), add);
+                thread, NativeStackWalk::from_native_safepoint(), add);
         thread.visit_native_root_slots(add);
         thread.visit_persistent_root_slots(add);
         return roots;

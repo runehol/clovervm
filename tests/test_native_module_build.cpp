@@ -144,8 +144,11 @@ run_import()
             ASSERT_NE(nullptr, observed.import_hook_fp);
             EXPECT_EQ(fp, record.frame_pointer);
             bool saw_hook = false;
-            NativeStackWalk::from_native_safepoint().visit_interpreted_frames(
-                [&](Value *frame, const Value *, const Value *) {
+            NativeStackWalk::from_native_safepoint().visit_frames(
+                [&](Value *frame, const char *site, const Value *,
+                    const Value *) {
+                    if(!NativeStackWalk::is_interpreter_pc(site))
+                        return;
                     saw_hook |= frame == observed.import_hook_fp;
                 });
             EXPECT_TRUE(saw_hook);
@@ -320,8 +323,11 @@ run_import()
                       code);
 
             Value *importer_slot = nullptr;
-            NativeStackWalk::from_native_safepoint().visit_interpreted_frames(
-                [&](Value *frame, const Value *, const Value *) {
+            NativeStackWalk::from_native_safepoint().visit_frames(
+                [&](Value *frame, const char *site, const Value *,
+                    const Value *) {
+                    if(!NativeStackWalk::is_interpreter_pc(site))
+                        return;
                     auto *owner = frame[FrameHeaderCodeObjectOffset]
                                       .get_ptr<CodeObject>();
                     if(owner->name.value() != obs.importer_name)
@@ -712,7 +718,7 @@ namespace
                 HeapObject *chunk = nullptr;
                 // The caller can also retain copies of the argument.
                 visit_native_stack_root_slots(
-                    NativeStackWalk::from_native_safepoint(),
+                    *thread, NativeStackWalk::from_native_safepoint(),
                     [&](HeapReferenceSlot slot) {
                         HeapObject *object = slot.load_pointer();
                         if(object == state.argument.as.ptr ||
@@ -1147,7 +1153,7 @@ def contains_entry():
             }
             observed.fired = true;
             visit_native_stack_root_slots(
-                NativeStackWalk::from_native_safepoint(),
+                *thread, NativeStackWalk::from_native_safepoint(),
                 [&](HeapReferenceSlot slot) {
                     for(const auto &[from, to]: observed.rewrites)
                     {

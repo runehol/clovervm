@@ -6,6 +6,7 @@
 #include "jit/code_cache_slab.h"
 #include "jit/jit_code_object.h"
 #include "jit/jit_config.h"
+#include "memory/managed_frame_roots.h"
 #include "memory/native_layout_descriptor.h"
 #include "memory/root.h"
 #include "runtime/fatal.h"
@@ -17,6 +18,7 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
 #include <cstddef>
 #include <cstdint>
 #include <new>
@@ -69,6 +71,17 @@ namespace cl::jit
                                  allocation.encoded_code_size(),
                                  FrameLayout(1, 3, 5), maps.finalize());
         }
+
+        JitCodeObject *make_test_code(ThreadState *thread)
+        {
+            PublishedCode published =
+                publish_test_code(thread->code_cache(), Value::None());
+            return thread->make_internal_raw<JitCodeObject>(
+                thread->get_machine(), published.code(),
+                test_interpreter_tail_entry_thunk(), published.constant_pool(),
+                published.tagged_value_count(), published.encoded_code_size(),
+                published.frame_layout(), published.take_reference_maps());
+        }
     }  // namespace
 
     TEST(JitCodeObject, NativeDestructionLeavesCodeCacheStorageIntact)
@@ -119,19 +132,11 @@ namespace cl::jit
         test::VmTestContext context;
         ThreadState *thread = context.thread();
         ThreadState::ActivationScope activation(thread);
-        auto make_code = [&] {
-            PublishedCode published =
-                publish_test_code(thread->code_cache(), Value::None());
-            return thread->make_internal_raw<JitCodeObject>(
-                thread->get_machine(), published.code(),
-                test_interpreter_tail_entry_thunk(), published.constant_pool(),
-                published.tagged_value_count(), published.encoded_code_size(),
-                published.frame_layout(), published.take_reference_maps());
-        };
 
         for(int survivor: {0, 1})
         {
-            JitCodeObject *objects[] = {make_code(), make_code()};
+            JitCodeObject *objects[] = {make_test_code(thread),
+                                        make_test_code(thread)};
             const MachineAddress live = objects[survivor]->entry();
             const MachineAddress dead = objects[1 - survivor]->entry();
             CodeCacheSlab *slab = context.vm().lookup_code_cache_slab(live);
@@ -233,6 +238,58 @@ namespace cl::jit
         EXPECT_EQ(0x21u, map.stack_bitmap[0]);
     }
 
+    TEST(JitCodeObject, StackWalkTracesBothOwnersAcrossAnUnmappedFrame)
+    {
+        test::VmTestContext context;
+        ThreadState *thread = context.thread();
+        ThreadState::ActivationScope activation(thread);
+        JitCodeObject *inner_code = make_test_code(thread);
+        JitCodeObject *outer_code = make_test_code(thread);
+        auto original = thread->make_object_value<String>(L"original");
+        auto replacement = thread->make_object_value<String>(L"replacement");
+
+        alignas(FrameAlignmentBytes) Value stack[16]{};
+        Value *inner = stack + 2;
+        Value *native = stack + 8;
+        Value *outer = stack + 12;
+        inner[0] = encode_frame_payload_ptr(native);
+        inner[1] = encode_frame_payload_ptr(&cl_recursive_return);
+        native[0] = encode_frame_payload_ptr(outer);
+        // The outer continuation has an empty map.
+        native[1] = encode_frame_payload_ptr(reinterpret_cast<const char *>(
+            outer_code->entry().offset_by(8).bits()));
+        outer[0] = encode_frame_payload_ptr(stack + 16);
+        outer[1] = encode_frame_payload_ptr(&cl_outermost_return);
+        inner[4] = inner[-1] = native[-1] = original.raw_value();
+        auto gprs = thread->transition_execution_context().saved_gprs();
+        gprs[2] = std::bit_cast<uint64_t>(original.raw_value());
+
+        NativeStackWalk walk{
+            inner, reinterpret_cast<const char *>(inner_code->entry().bits()),
+            reinterpret_cast<uintptr_t>(stack)};
+        unsigned inner_roots = 0;
+        unsigned outer_roots = 0;
+        visit_native_stack_root_slots(
+            *thread, walk, [&](HeapReferenceSlot slot) {
+                HeapObject *object = slot.load_pointer();
+                if(object == inner_code)
+                    ++inner_roots;
+                else if(object == outer_code)
+                    ++outer_roots;
+                else
+                {
+                    ASSERT_EQ(original.extract(), object);
+                    slot.rewrite_pointer(replacement.extract());
+                }
+            });
+        EXPECT_EQ(1u, inner_roots);
+        EXPECT_EQ(1u, outer_roots);
+        EXPECT_EQ(replacement.raw_value(), inner[4]);
+        EXPECT_EQ(replacement.raw_value(), inner[-1]);
+        EXPECT_EQ(original.raw_value(), native[-1]);
+        EXPECT_EQ(std::bit_cast<uint64_t>(replacement.raw_value()), gprs[2]);
+    }
+
     TEST(ReferenceMapLookup, CacheCanPublishAMapWithoutAnOwner)
     {
         static_assert(sizeof(DirectMappedPcCache<ReferenceMapLookup, 1024>) ==
@@ -241,12 +298,26 @@ namespace cl::jit
         VirtualMachine &vm = context.vm();
         const MachineAddress pc = test_interpreter_tail_entry_thunk();
         ReferenceMapTableBuilder builder;
-        ASSERT_TRUE(builder.add(pc, {}));
+        ASSERT_TRUE(builder.add(pc, std::array{-1}));
         const ReferenceMapTable table = builder.finalize();
         vm.publish_reference_maps(table, nullptr);
         const ReferenceMapLookup result = vm.lookup_reference_map(pc);
         EXPECT_EQ(table.lookup(pc), result.map);
         EXPECT_EQ(nullptr, result.owner);
+        alignas(FrameAlignmentBytes) Value stack[4]{};
+        stack[1] = Value::None();
+        stack[2] = encode_frame_payload_ptr(stack + 4);
+        stack[3] = encode_frame_payload_ptr(&cl_outermost_return);
+        NativeStackWalk walk{stack + 2,
+                             reinterpret_cast<const char *>(pc.bits()),
+                             reinterpret_cast<uintptr_t>(stack)};
+        unsigned visited = 0;
+        visit_native_stack_root_slots(
+            *context.thread(), walk, [&](HeapReferenceSlot slot) {
+                EXPECT_EQ(nullptr, slot.load_pointer());
+                ++visited;
+            });
+        EXPECT_EQ(1u, visited);
         vm.unpublish_reference_maps(table, nullptr);
         EXPECT_EQ(ReferenceMapLookup{}, vm.lookup_reference_map(pc));
     }

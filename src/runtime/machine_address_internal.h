@@ -8,9 +8,9 @@
 
 namespace cl::detail
 {
-    // Construction is confined to code-cache and platform-memory code. Target
-    // encoders receive MachineAddress values and cannot derive them from their
-    // writable instruction pointers.
+    // Construction is confined to code-cache, platform-memory and stack-walk
+    // code. Target encoders receive MachineAddress values and cannot derive
+    // them from their writable instruction pointers.
     class MachineAddressAccess
     {
     public:

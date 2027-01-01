@@ -131,8 +131,10 @@ static Value native_sum7(ThreadState *thread, Value arg0, Value arg1,
 static Value *innermost_interpreted_frame()
 {
     Value *first = nullptr;
-    NativeStackWalk::from_native_safepoint().visit_interpreted_frames(
-        [&](Value *fp, const Value *, const Value *) {
+    NativeStackWalk::from_native_safepoint().visit_frames(
+        [&](Value *fp, const char *site, const Value *, const Value *) {
+            if(!NativeStackWalk::is_interpreter_pc(site))
+                return;
             if(!first)
                 first = fp;
         });
@@ -8604,8 +8606,11 @@ TEST(Interpreter, native_entry_links_survive_nested_reentry)
             EXPECT_EQ(Value::from_oop(code),
                       record.active_code_object_or_not_present);
             Value *outer_fp = nullptr;
-            NativeStackWalk::from_native_safepoint().visit_interpreted_frames(
-                [&](Value *frame, const Value *, const Value *) {
+            NativeStackWalk::from_native_safepoint().visit_frames(
+                [&](Value *frame, const char *site, const Value *,
+                    const Value *) {
+                    if(!NativeStackWalk::is_interpreter_pc(site))
+                        return;
                     if(frame[FrameHeaderCodeObjectOffset] ==
                        observation.outer_code)
                         outer_fp = frame;
@@ -13924,7 +13929,8 @@ static void check_method_load_return_safepoint(
     EXPECT_EQ(accumulator, record.accumulator_or_not_present);
     ASSERT_TRUE(accumulator.is_collectible_ptr());
     visit_native_stack_root_slots(
-        NativeStackWalk::from_native_safepoint(), [&](HeapReferenceSlot slot) {
+        *thread, NativeStackWalk::from_native_safepoint(),
+        [&](HeapReferenceSlot slot) {
             EXPECT_NE(accumulator.as.ptr, slot.load_pointer());
         });
     auto roots = cl::test::collect_thread_roots(*thread);
@@ -14377,7 +14383,8 @@ static void check_return_continuation_roots(void *opaque, ThreadState *thread,
     EXPECT_TRUE(roots.contains(object));
     bool saw_saved_operand = false;
     visit_native_stack_root_slots(
-        NativeStackWalk::from_native_safepoint(), [&](HeapReferenceSlot slot) {
+        *thread, NativeStackWalk::from_native_safepoint(),
+        [&](HeapReferenceSlot slot) {
             saw_saved_operand |= slot.load_pointer() == object;
         });
     EXPECT_TRUE(saw_saved_operand);
@@ -14715,7 +14722,7 @@ inputs = (x, y, replacement_x, replacement_y)
                 }
             };
             visit_native_stack_root_slots(
-                NativeStackWalk::from_native_safepoint(), rewrite);
+                *thread, NativeStackWalk::from_native_safepoint(), rewrite);
             thread->visit_native_root_slots(rewrite);
             EXPECT_EQ(cells->item_unchecked(3), *state.saved_y);
             state.rewrote = true;
@@ -14960,7 +14967,7 @@ True
             bool saw_held = false;
             bool saw_argument = false;
             visit_native_stack_root_slots(
-                NativeStackWalk::from_native_safepoint(),
+                *thread, NativeStackWalk::from_native_safepoint(),
                 [&](HeapReferenceSlot slot) {
                     HeapObject *object = slot.load_pointer();
                     saw_held |= object == held.as.ptr;

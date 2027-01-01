@@ -112,7 +112,7 @@ TEST(NativeStack, RewritesBothFramesAndSkipsPadding)
     NativeStackWalk walk{inner, &cl_interpreter_marker,
                          reinterpret_cast<uintptr_t>(stack)};
     unsigned visited = 0;
-    visit_native_stack_root_slots(walk, [&](HeapReferenceSlot slot) {
+    visit_native_stack_root_slots(thread, walk, [&](HeapReferenceSlot slot) {
         ++visited;
         if(slot.load_pointer() == original.extract())
             slot.rewrite_pointer(replacement.extract());
@@ -153,18 +153,12 @@ TEST(NativeStack, AssociatesEachReturnPcWithItsCaller)
             ASSERT_LT(count, std::size(sites));
             EXPECT_EQ(inner + 4 * count, fp);
             EXPECT_EQ(sites[count], site);
+            EXPECT_EQ(fp != middle, NativeStackWalk::is_interpreter_pc(site));
             EXPECT_EQ(fp - 2, lower);
             EXPECT_EQ(fp == outer ? std::end(stack) : fp + 4, previous);
             ++count;
         });
     EXPECT_EQ(count, 3u);
-
-    count = 0;
-    walk.visit_interpreted_frames([&](Value *fp, const Value *, const Value *) {
-        EXPECT_EQ(count == 0 ? inner : outer, fp);
-        ++count;
-    });
-    EXPECT_EQ(count, 2u);
 }
 
 TEST(NativeStackDeathTest, RejectsBrokenLinks)
@@ -173,15 +167,15 @@ TEST(NativeStackDeathTest, RejectsBrokenLinks)
     record[1] = encode_frame_payload_ptr(&cl_recursive_return);
     NativeStackWalk walk{record, &cl_recursive_return,
                          reinterpret_cast<uintptr_t>(record)};
-    auto visit = [](Value *, const Value *, const Value *) {};
+    auto visit = [](Value *, const char *, const Value *, const Value *) {};
     record[0] = encode_frame_payload_ptr(record);
-    EXPECT_DEATH(walk.visit_interpreted_frames(visit), "");
+    EXPECT_DEATH(walk.visit_frames(visit), "");
     // A readable, terminating record that fails only the alignment check.
     NativeFrameRecord terminal{std::end(record), &cl_outermost_return};
     auto *misaligned = reinterpret_cast<std::byte *>(record) + 1;
     std::memcpy(misaligned, &terminal, sizeof(terminal));
     walk.fp = reinterpret_cast<Value *>(misaligned);
-    EXPECT_DEATH(walk.visit_interpreted_frames(visit), "");
+    EXPECT_DEATH(walk.visit_frames(visit), "");
 }
 
 TEST(NativeStack, CountsOnlyCallsDiscardedBeforeTheCatchingFrame)
