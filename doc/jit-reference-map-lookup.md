@@ -4,10 +4,10 @@
 |---|---|
 | Document type | Design |
 | Status | Proposed |
-| Implementation | Partial. The runtime builds and reads packed maps. Range lookup and caching are planned. |
+| Implementation | Partial. The runtime builds and reads packed maps and indexes JIT slabs per VM. Static adapter lookup, compiled version lookup and caching are planned. |
 | Scope | Shared executable range lookup, exact reference maps and cache invalidation for static adapters and JIT code |
 | Owning layers | The runtime owns map construction, lookup and the per-VM cache. Assembly supplies adapter labels. Each JIT code object owns its compiled maps. |
-| Validated against | `212d9a4c` (2027-01-01) |
+| Validated against | `9240a547` (2027-01-01) |
 | Supersedes | N/A |
 
 Given a return PC, the stack walker needs either a pointer to a complete
@@ -23,7 +23,7 @@ Put the map reader, executable range index and direct-mapped cache in
 result for the walk. The runtime needs no compiler session or JIT code
 object to read a map.
 
-| Source | Executable range | Map storage | Registration |
+| Source | Executable range | Map storage | Setup |
 |---|---|---|---|
 | Static adapters | Linked assembly between start and end symbols | Immutable runtime table built from linked labels | Once per VM before the first adapter call |
 | JIT | Executable slab containing compiled versions | Immutable table owned by each `JitCodeObject` | Slab creation and version publication |
@@ -60,20 +60,32 @@ Keep emission and compilation errors in the JIT.
 
 ## Shared executable range lookup
 
-Use one range index implementation at two levels. Each instance stores
-disjoint half-open ranges in a vector sorted by start address. Reject
-empty or overlapping ranges on insertion. Binary search for the last
-start at or below the PC and check the exclusive end to reject gaps.
+Use the same [range index](../src/runtime/machine_address_range_index.h)
+at both levels. Insertion takes an object by reference and stores its
+address. The owner keeps the object at that address until removal.
+Lookup returns the borrowed pointer on a hit and `nullptr` on a miss.
+
+Each instance stores disjoint half-open ranges in a vector sorted by
+start address. Reject empty or overlapping ranges on insertion. Binary
+search for the last start at or below the PC and check the exclusive end
+to reject gaps.
 
 | Index owner | Range | Result |
 |---|---|---|
-| `VirtualMachine` | Linked adapter region or executable slab | Static metadata or a `CodeCacheSlab` |
+| `VirtualMachine` | Full executable address span of a JIT slab | Borrowed `CodeCacheSlab *` |
 | `CodeCacheSlab` | `[start, start + encoded_code_size)` | Weak reference to the exact `JitCodeObject` |
 
 The [VM creates a code cache per thread](../src/runtime/virtual_machine.cpp#L729).
-Its range index covers slabs from all of them. Exclude writable aliases
-and constant pools. Within a slab, padding and unused capacity resolve
-to no version. Static regions need only the VM lookup.
+Each regular thread cache registers the full slab once at its executable
+address and removes it at destruction. Separate writable aliases and the
+private AArch64 helper cache stay outside the index. A constant pool,
+padding or unused capacity can resolve to a slab. The per-slab index will
+find no compiled version there.
+
+The uncached reference map lookup will first check whether the PC falls
+between the linked adapter start (inclusive) and end (exclusive). If so,
+search the adapter table directly. Only PCs outside that range need a
+slab lookup. Static adapters require no slab index entries.
 
 **Resolve the code containing the PC before selecting a metadata table.**
 A compiled PC identifies its own version even after replacement. Reference
@@ -116,21 +128,21 @@ directly, leaving the bucket unchanged on both success and failure.
 
 **Every registered PC must hash to a nonzero bucket.** Only VM initialization,
 code publication, destruction and explicit rebuilds may change the cache.
-Each requires exclusive access outside stack walks. Register the range
-and insert every mapped PC before its code can run. Failed registration
-must leave no dangling pointers.
-Keep the adapter table alive throughout registration and include its PCs
-in every cache rebuild.
+Each requires exclusive access outside stack walks. Register each compiled
+version in its slab and insert every mapped PC before the code can run.
+Failed registration must leave no dangling pointers. Initialize the adapter
+table and cache its PCs before the first adapter call. Keep the table alive
+while its maps are reachable and include its PCs in every cache rebuild.
 
 During [JitCodeObject destruction](../src/jit/jit_code_object.cpp#L41),
 remove the version from the slow path. Walk its own index and replace each
 matching `(pc, header address)` pair with a tombstone before freeing storage.
 Leave other pairs untouched. Keep the indexes available through heap teardown,
-following the [VM's code cache destruction order](../src/runtime/virtual_machine.h#L574).
+following the [VM's code cache destruction order](../src/runtime/virtual_machine.h#L581).
 
 For example, an extension adapter A and a compiled call B hash to the
 same bucket. Publishing B displaces A. Looking up A finds its static map
-through the range index and leaves B cached. Destroying B leaves a
+by checking the linked range directly and leaves B cached. Destroying B leaves a
 tombstone. Repeated lookups of A still find its map and leave the
 tombstone intact. Writing zero would hide A.
 
@@ -152,14 +164,16 @@ begins once reclamation is permitted.
   location conversion in the JIT. Split
   [portable table tests](../tests/test_reference_map_table.cpp) from
   [AArch64 binding tests](../tests/test_jit_reference_map_table.cpp).
-- [ ] **Build the shared range index and its VM instance.** Register static
-  regions and executable slabs from multiple thread caches. Test adjacent
-  ranges, gaps, overlaps, aliases and the same image in two VMs.
+- [x] **Build the shared range index and its VM instance.** Register
+  slabs from multiple thread caches. Tests cover
+  [range boundaries and overlap](../tests/test_machine_address_range_index.cpp)
+  and [aliases, teardown and VM isolation](../tests/test_code_cache.cpp).
 - [ ] **Reuse the index in each slab.** Register compiled versions and
   remove them on destruction. Test the last instruction, failed publication,
   replacement, removal in either order and VM teardown.
-- [ ] **Connect uncached lookup.** Resolve a region or version independently
-  of map presence. Test a PC with no map in a known version, an empty map
+- [ ] **Connect uncached lookup.** Check the linked adapter range directly
+  before looking up a slab. Resolve compiled versions independently of map
+  presence. Test a PC with no map in a known version, an empty map
   and native misses. Check linked continuation labels on both ports with
   the JIT off and no slabs. Leave exception table integration separate.
 - [ ] **Add the direct-mapped cache last.** Compare results with uncached
