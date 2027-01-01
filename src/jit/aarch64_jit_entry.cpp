@@ -14,7 +14,9 @@ namespace cl::jit
     static_assert(parameter_register(0) * sizeof(Value) == 16);
 
 #if defined(__aarch64__)
-#define CL_NATIVE_ADAPTER_ARITY(n) extern "C" void cl_jit_to_intrinsic##n();
+#define CL_NATIVE_ADAPTER_ARITY(n)                                             \
+    extern "C" void cl_jit_to_intrinsic##n();                                  \
+    extern "C" void cl_jit_to_extension##n();
 #include "runtime/native_adapter_arity.def"
 #undef CL_NATIVE_ADAPTER_ARITY
 
@@ -98,6 +100,22 @@ namespace cl::jit
 #if defined(__aarch64__)
         static constexpr auto entries = std::array{
 #define CL_NATIVE_ADAPTER_ARITY(n) &cl_jit_to_intrinsic##n,
+#include "runtime/native_adapter_arity.def"
+#undef CL_NATIVE_ADAPTER_ARITY
+        };
+        assert(arity < entries.size());
+        return thunk_address(entries[arity]);
+#else
+        (void)arity;
+        return MachineAddress::null();
+#endif
+    }
+
+    MachineAddress select_aarch64_jit_to_extension_entry(uint32_t arity)
+    {
+#if defined(__aarch64__)
+        static constexpr auto entries = std::array{
+#define CL_NATIVE_ADAPTER_ARITY(n) &cl_jit_to_extension##n,
 #include "runtime/native_adapter_arity.def"
 #undef CL_NATIVE_ADAPTER_ARITY
         };

@@ -117,6 +117,20 @@ namespace cl
             code.extract()->jit_call_entry =
                 jit::select_aarch64_jit_to_intrinsic_entry(n_parameters);
         }
+#if defined(__aarch64__)
+        else
+        {
+            static constexpr InterpreterEntry entries[]{
+#define CL_NATIVE_ADAPTER_ARITY(n) cl_interpreter_to_extension##n,
+#include "runtime/native_adapter_arity.def"
+#undef CL_NATIVE_ADAPTER_ARITY
+            };
+            assert(n_parameters < std::size(entries));
+            code.extract()->interpreter_call_entry = entries[n_parameters];
+            code.extract()->jit_call_entry =
+                jit::select_aarch64_jit_to_extension_entry(n_parameters);
+        }
+#endif
         code.extract()->trusted_handler_resolver = trusted_handler_resolver;
         return Expected<TValue<Function>>::ok(
             vm->make_immortal_object_value<Function>(
