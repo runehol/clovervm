@@ -62,16 +62,10 @@ TEST(PersistentRoots, CoversClassArrayShapesAndInitializedExceptionCellsOnly)
     EXPECT_EQ(nullptr, expected[static_cast<size_t>(NativeLayoutId::Invalid)]);
     EXPECT_EQ(nullptr, expected[static_cast<size_t>(NativeLayoutId::TestOnly)]);
 
-    // Native roots and interpreter publication are visited separately.
+    // Native roots are visited separately.
     StackRoot<TValue<String>> native(
         &thread, thread.make_object_value<String>(L"native"));
-    PublishedFrameState record =
-        PublishedFrameState::idle(thread.clover_frame_sentinel());
-    record.accumulator_or_not_present = native.raw_value();
-    thread.publish_safepoint(record);
     EXPECT_EQ(expected, persistent_roots(thread));
-    thread.publish_safepoint(
-        PublishedFrameState::idle(thread.clover_frame_sentinel()));
 }
 
 TEST(PersistentRoots, RewritesEveryCachedCellWithoutChangingOwnership)

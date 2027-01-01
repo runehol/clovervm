@@ -193,7 +193,7 @@ run_import()
     context.vm().set_safepoint_callback_for_testing(nullptr, nullptr);
     EXPECT_FALSE(result.is_exception_marker());
     EXPECT_EQ(2, observation.initializer_polls);
-    EXPECT_EQ(thread->clover_frame_sentinel(), thread->clover_frame_frontier());
+    EXPECT_EQ(0u, thread->managed_entry_depth());
 }
 
 TEST(NativeModuleBuild, InitializerRegistersExportsAfterModuleRewrite)
@@ -426,13 +426,12 @@ TEST(NativeModuleBuild, ImportingNativeExtensionPopulatesModuleGlobals)
 
     TValue<String> name =
         context.vm().get_or_create_interned_string_value(L"_test_native");
-    Value *frontier = context.thread()->clover_frame_frontier();
-    PublishedFrameState publication = context.thread()->published_frame();
+    const uint64_t depth = context.thread()->managed_entry_depth();
+    const auto *walk = context.thread()->published_walk();
     Value imported = import_module_absolute(context.thread(), name);
     ASSERT_FALSE(imported.is_exception_marker());
-    EXPECT_EQ(frontier, context.thread()->clover_frame_frontier());
-    EXPECT_EQ(publication.frame_pointer,
-              context.thread()->published_frame().frame_pointer);
+    EXPECT_EQ(depth, context.thread()->managed_entry_depth());
+    EXPECT_EQ(walk, context.thread()->published_walk());
     ASSERT_TRUE(has_native_layout<ModuleObject>(imported));
     StackRoot<TValue<ModuleObject>> module(
         context.thread(), TValue<ModuleObject>::from_value_assumed(imported));
@@ -1216,8 +1215,8 @@ expect_native_import_error_and_uncached(test::VmTestContext &context,
                                         const wchar_t *module_name,
                                         const wchar_t *expected_message)
 {
-    Value *frontier = context.thread()->clover_frame_frontier();
-    PublishedFrameState publication = context.thread()->published_frame();
+    const uint64_t depth = context.thread()->managed_entry_depth();
+    const auto *walk = context.thread()->published_walk();
     TValue<String> name =
         context.vm().get_or_create_interned_string_value(module_name);
     Value imported = import_module_absolute(context.thread(), name);
@@ -1231,11 +1230,8 @@ expect_native_import_error_and_uncached(test::VmTestContext &context,
               std::wstring(string_as_wchar_t(
                   cl::test::native_exception_message(exception))));
     EXPECT_FALSE(sys_modules_contains(context, name));
-    EXPECT_EQ(frontier, context.thread()->clover_frame_frontier());
-    EXPECT_EQ(publication.resume_pc,
-              context.thread()->published_frame().resume_pc);
-    EXPECT_EQ(publication.frame_pointer,
-              context.thread()->published_frame().frame_pointer);
+    EXPECT_EQ(depth, context.thread()->managed_entry_depth());
+    EXPECT_EQ(walk, context.thread()->published_walk());
 }
 
 TEST(NativeModuleBuild, ImportingNativeExtensionWithoutInitSymbolRaises)

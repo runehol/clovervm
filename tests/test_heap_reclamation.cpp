@@ -68,43 +68,6 @@ namespace cl
         EXPECT_TRUE(roots.contains(string));
     }
 
-    TEST(HeapReclamation, RootCollectionIncludesAccumulatorRoot)
-    {
-        test::VmTestContext context;
-        ThreadState *thread = context.thread();
-        ThreadState::ActivationScope active_thread(thread);
-        String *string = thread->make_object_raw<String>(L"accumulator");
-        PublishedFrameState record =
-            PublishedFrameState::idle(thread->clover_frame_sentinel());
-        record.accumulator_or_not_present = Value::from_oop(string);
-        thread->publish_safepoint(record);
-
-        auto roots = cl::test::collect_thread_roots(*thread);
-
-        EXPECT_TRUE(roots.contains(string));
-    }
-
-    TEST(HeapReclamation, RootCollectionIncludesActiveCodeObjectRoot)
-    {
-        test::VmTestContext context;
-        ThreadState *thread = context.thread();
-        ThreadState::ActivationScope active_thread(thread);
-        TValue<String> name =
-            context.vm().get_or_create_interned_string_value(L"<active-code>");
-        ModuleObject *module = context.make_test_module_object(
-            name, context.vm().global_builtins_module().raw_value());
-        CodeObject *code = thread->make_object_raw<CodeObject>(
-            nullptr, TValue<ModuleObject>::from_oop(module), nullptr, name);
-        PublishedFrameState record =
-            PublishedFrameState::idle(thread->clover_frame_sentinel());
-        record.active_code_object_or_not_present = Value::from_oop(code);
-        thread->publish_safepoint(record);
-
-        auto roots = cl::test::collect_thread_roots(*thread);
-
-        EXPECT_TRUE(roots.contains(code));
-    }
-
     TEST(HeapReclamation, RootCollectionDoesNotDereferenceJunk)
     {
         test::VmTestContext context;

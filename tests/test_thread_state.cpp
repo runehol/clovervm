@@ -78,8 +78,7 @@ namespace cl
                                       CodeObject *target)
     {
         recorder->target = target;
-        recorder->record = PublishedFrameState::idle(
-            context.thread()->clover_frame_sentinel());
+        recorder->record = {};
         recorder->pc_offset = 0;
         context.vm().start_forcing_safepoints(
             cl::SafepointAction::ExplicitFullCollection);
@@ -886,8 +885,7 @@ run()
 
         EXPECT_EQ(Value::from_smi(42), result);
         EXPECT_EQ(bytecode_length(Bytecode::Enter), recorder.pc_offset);
-        EXPECT_NE(thread->clover_frame_sentinel(),
-                  recorder.record.frame_pointer);
+        EXPECT_NE(nullptr, recorder.record.frame_pointer);
     }
 
     TEST(ThreadState, ReturnSafepointPublishesAccumulatorInCallerFrame)
@@ -904,8 +902,7 @@ run()
 
         EXPECT_EQ(Value::from_smi(42), result);
         EXPECT_EQ(11u, recorder.pc_offset);
-        EXPECT_NE(thread->clover_frame_sentinel(),
-                  recorder.record.frame_pointer);
+        EXPECT_NE(nullptr, recorder.record.frame_pointer);
         EXPECT_EQ(Value::from_smi(42),
                   recorder.record.accumulator_or_not_present);
     }

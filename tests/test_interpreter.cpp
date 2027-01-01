@@ -66,20 +66,6 @@ using namespace cl;
 
 static constexpr int64_t kMinSmi = -288230376151711744LL;
 
-static bool clover_frame_chain_reaches_terminated_root(Value *fp, Value *root)
-{
-    for(uint32_t depth = 0; depth < 64 && fp != nullptr; ++depth)
-    {
-        if(fp == root)
-        {
-            return fp[FrameHeaderPreviousFpOffset].as.ptr == nullptr &&
-                   fp[FrameHeaderCompiledReturnPcOffset].as.ptr == nullptr;
-        }
-        fp = decode_frame_payload_ptr<Value *>(fp[FrameHeaderPreviousFpOffset]);
-    }
-    return false;
-}
-
 static std::wstring cl_test_string_to_wstring(TValue<String> string)
 {
     String *str = string.extract();
@@ -356,15 +342,6 @@ static Value run_truthiness_conversion(test::VmTestContext &test_context,
     CodeObject *code_object =
         make_truthiness_conversion_code(test_context, truthiness_opcode, value);
     return test_context.thread()->run_clovervm_code_object(code_object);
-}
-
-static Value *prepare_native_return_wrapper_frame(ThreadState *thread,
-                                                  CodeObject &code)
-{
-    Value *wrapper_fp =
-        code.interpreter_frame_pointer(thread->clover_frame_frontier());
-    thread->link_native_entry_frame(wrapper_fp, &code);
-    return wrapper_fp;
 }
 
 static CodeObject *
@@ -8582,28 +8559,12 @@ TEST(Interpreter, intrinsic_function_thunk_uses_return_or_raise_adapter)
     EXPECT_EQ(expected, actual);
 }
 
-TEST(Interpreter, thread_state_starts_with_terminated_clover_frame_sentinel)
-{
-    test::VmTestContext test_context;
-    ThreadState::ActivationScope activation_scope(test_context.thread());
-    Value *sentinel_fp = test_context.thread()->clover_frame_sentinel();
-    EXPECT_EQ(sentinel_fp, test_context.thread()->clover_frame_frontier());
-    CodeObject *code_obj = test_context.compile_file(L"42\n");
-
-    Value actual = test_context.thread()->run_clovervm_code_object(code_obj);
-
-    EXPECT_EQ(Value::from_smi(42), actual);
-    EXPECT_EQ(sentinel_fp, test_context.thread()->clover_frame_frontier());
-    EXPECT_TRUE(
-        clover_frame_chain_reaches_terminated_root(sentinel_fp, sentinel_fp));
-}
-
 TEST(Interpreter, native_entry_links_survive_nested_reentry)
 {
     test::VmTestContext test_context;
     ThreadState::ActivationScope activation_scope(test_context.thread());
-    Value *sentinel_fp = test_context.thread()->clover_frame_sentinel();
-    EXPECT_EQ(sentinel_fp, test_context.thread()->clover_frame_frontier());
+    EXPECT_EQ(0u, test_context.thread()->managed_entry_depth());
+    EXPECT_EQ(nullptr, test_context.thread()->published_walk());
 
     CodeObject *code_obj =
         test_context.compile_file(L"def inner():\n"
@@ -8666,12 +8627,8 @@ TEST(Interpreter, native_entry_links_survive_nested_reentry)
     test_context.vm().set_safepoint_callback_for_testing(nullptr, nullptr);
     EXPECT_EQ(Value::from_smi(42), actual);
     EXPECT_EQ(2, observed.visits);
-    EXPECT_EQ(sentinel_fp, test_context.thread()->clover_frame_frontier());
-    const PublishedFrameState &idle = test_context.thread()->published_frame();
-    EXPECT_EQ(sentinel_fp, idle.frame_pointer);
-    EXPECT_EQ(nullptr, idle.resume_pc);
-    EXPECT_TRUE(idle.active_code_object_or_not_present.is_not_present());
-    EXPECT_TRUE(idle.accumulator_or_not_present.is_not_present());
+    EXPECT_EQ(0u, test_context.thread()->managed_entry_depth());
+    EXPECT_EQ(nullptr, test_context.thread()->published_walk());
 }
 
 static Value native_call_and_cleanup(ThreadState *thread, Value callback)
@@ -8772,14 +8729,12 @@ True
 )");
 }
 
-TEST(Interpreter,
-     return_exception_marker_to_native_restores_clover_frame_frontier)
+TEST(Interpreter, return_exception_marker_to_native_restores_entry_depth)
 {
     test::VmTestContext test_context;
     ThreadState::ActivationScope activation_scope(test_context.thread());
     CodeObject *code_object =
         make_return_exception_marker_to_native_code(test_context);
-    Value *caller_fp = test_context.thread()->clover_frame_frontier();
     (void)test_context.thread()->set_pending_stop_iteration_no_value();
 
     Value actual = run_interpreter(Value::None(), nullptr, 0, code_object,
@@ -8787,12 +8742,8 @@ TEST(Interpreter,
 
     EXPECT_EQ(0u, test_context.thread()->managed_entry_depth());
     EXPECT_TRUE(actual.is_exception_marker());
-    EXPECT_EQ(caller_fp, test_context.thread()->clover_frame_frontier());
-    const PublishedFrameState &idle = test_context.thread()->published_frame();
-    EXPECT_EQ(caller_fp, idle.frame_pointer);
-    EXPECT_EQ(nullptr, idle.resume_pc);
-    EXPECT_TRUE(idle.active_code_object_or_not_present.is_not_present());
-    EXPECT_TRUE(idle.accumulator_or_not_present.is_not_present());
+    EXPECT_EQ(0u, test_context.thread()->managed_entry_depth());
+    EXPECT_EQ(nullptr, test_context.thread()->published_walk());
     EXPECT_TRUE(test_context.thread()->has_pending_exception());
     EXPECT_EQ(PendingExceptionKind::StopIteration,
               test_context.thread()->pending_exception_kind());
@@ -8851,11 +8802,11 @@ TEST(Interpreter, clover_function_entry_adapter_calls_managed_function)
             .clover_function_entry_adapter(test_context.thread(), 2)
             .value();
     Value args[] = {Value::from_smi(20), Value::from_smi(22)};
-    Value *caller_fp = test_context.thread()->clover_frame_frontier();
     Value actual =
         run_interpreter(function, args, 2, adapter, test_context.thread());
     EXPECT_EQ(Value::from_smi(42), actual);
-    EXPECT_EQ(caller_fp, test_context.thread()->clover_frame_frontier());
+    EXPECT_EQ(0u, test_context.thread()->managed_entry_depth());
+    EXPECT_EQ(nullptr, test_context.thread()->published_walk());
     EXPECT_FALSE(test_context.thread()->has_pending_exception());
 }
 
@@ -8873,11 +8824,11 @@ TEST(Interpreter, clover_function_entry_adapter_returns_pending_exception)
     EXPECT_EQ(1u, adapter->n_temporaries);
     EXPECT_NE(std::string::npos,
               fmt::to_string(*adapter).find("CallPositional r0, {r0:0}"));
-    Value *caller_fp = test_context.thread()->clover_frame_frontier();
     Value actual =
         run_interpreter(function, nullptr, 0, adapter, test_context.thread());
     EXPECT_TRUE(actual.is_exception_marker());
-    EXPECT_EQ(caller_fp, test_context.thread()->clover_frame_frontier());
+    EXPECT_EQ(0u, test_context.thread()->managed_entry_depth());
+    EXPECT_EQ(nullptr, test_context.thread()->published_walk());
     EXPECT_TRUE(test_context.thread()->has_pending_exception());
     EXPECT_EQ(PendingExceptionKind::Object,
               test_context.thread()->pending_exception_kind());
@@ -8890,7 +8841,6 @@ TEST(Interpreter, call_clovervm_function_overloads_call_managed_functions)
     ThreadState::ActivationScope activation_scope(test_context.thread());
     test_context.vm().start_forcing_safepoints(
         cl::SafepointAction::ExplicitFullCollection);
-    Value *caller_fp = test_context.thread()->clover_frame_frontier();
 
     Value zero = make_test_function(test_context, L"zero",
                                     L"def zero():\n"
@@ -8924,7 +8874,8 @@ TEST(Interpreter, call_clovervm_function_overloads_call_managed_functions)
                   Value::from_smi(10), Value::from_smi(20),
                   Value::from_smi(30)));
 
-    EXPECT_EQ(caller_fp, test_context.thread()->clover_frame_frontier());
+    EXPECT_EQ(0u, test_context.thread()->managed_entry_depth());
+    EXPECT_EQ(nullptr, test_context.thread()->published_walk());
     EXPECT_FALSE(test_context.thread()->has_pending_exception());
 }
 
@@ -8935,13 +8886,13 @@ TEST(Interpreter, call_clovervm_function_returns_pending_exception)
     Value function = make_test_function(test_context, L"f",
                                         L"def f(a):\n"
                                         L"    raise ValueError\n");
-    Value *caller_fp = test_context.thread()->clover_frame_frontier();
 
     Value actual = test_context.thread()->call_clovervm_function(
         TValue<Function>::from_value_assumed(function), Value::from_smi(10));
 
     EXPECT_TRUE(actual.is_exception_marker());
-    EXPECT_EQ(caller_fp, test_context.thread()->clover_frame_frontier());
+    EXPECT_EQ(0u, test_context.thread()->managed_entry_depth());
+    EXPECT_EQ(nullptr, test_context.thread()->published_walk());
     EXPECT_TRUE(test_context.thread()->has_pending_exception());
     EXPECT_EQ(PendingExceptionKind::Object,
               test_context.thread()->pending_exception_kind());
@@ -8955,13 +8906,13 @@ TEST(Interpreter, call_clovervm_function_uses_function_call_adaptation)
     Value function = make_test_function(test_context, L"f",
                                         L"def f(a, b=32):\n"
                                         L"    return a + b\n");
-    Value *caller_fp = test_context.thread()->clover_frame_frontier();
 
     Value actual = test_context.thread()->call_clovervm_function(
         TValue<Function>::from_value_assumed(function), Value::from_smi(10));
 
     EXPECT_EQ(Value::from_smi(42), actual);
-    EXPECT_EQ(caller_fp, test_context.thread()->clover_frame_frontier());
+    EXPECT_EQ(0u, test_context.thread()->managed_entry_depth());
+    EXPECT_EQ(nullptr, test_context.thread()->published_walk());
     EXPECT_FALSE(test_context.thread()->has_pending_exception());
 }
 
@@ -8985,13 +8936,13 @@ TEST(Interpreter, call_clovervm_method_binds_class_function_receiver)
     ASSERT_TRUE(
         cls->set_own_property(test_context.thread(), method_name, method)
             .value());
-    Value *caller_fp = test_context.thread()->clover_frame_frontier();
 
     Value actual = test_context.thread()->call_clovervm_method(
         instance.raw_value(), method_name, Value::from_smi(37));
 
     EXPECT_EQ(Value::from_smi(42), actual);
-    EXPECT_EQ(caller_fp, test_context.thread()->clover_frame_frontier());
+    EXPECT_EQ(0u, test_context.thread()->managed_entry_depth());
+    EXPECT_EQ(nullptr, test_context.thread()->published_walk());
     EXPECT_FALSE(test_context.thread()->has_pending_exception());
 }
 
@@ -9016,13 +8967,13 @@ TEST(Interpreter, call_clovervm_method_calls_unbound_own_function)
         instance.extract()
             ->set_own_property(test_context.thread(), method_name, method)
             .value());
-    Value *caller_fp = test_context.thread()->clover_frame_frontier();
 
     Value actual = test_context.thread()->call_clovervm_method(
         instance.raw_value(), method_name);
 
     EXPECT_EQ(Value::from_smi(42), actual);
-    EXPECT_EQ(caller_fp, test_context.thread()->clover_frame_frontier());
+    EXPECT_EQ(0u, test_context.thread()->managed_entry_depth());
+    EXPECT_EQ(nullptr, test_context.thread()->published_walk());
     EXPECT_FALSE(test_context.thread()->has_pending_exception());
 }
 
@@ -9046,13 +8997,13 @@ TEST(Interpreter, call_clovervm_method_uses_function_call_adaptation)
     ASSERT_TRUE(
         cls->set_own_property(test_context.thread(), method_name, method)
             .value());
-    Value *caller_fp = test_context.thread()->clover_frame_frontier();
 
     Value actual = test_context.thread()->call_clovervm_method(
         instance.raw_value(), method_name);
 
     EXPECT_EQ(Value::from_smi(42), actual);
-    EXPECT_EQ(caller_fp, test_context.thread()->clover_frame_frontier());
+    EXPECT_EQ(0u, test_context.thread()->managed_entry_depth());
+    EXPECT_EQ(nullptr, test_context.thread()->published_walk());
     EXPECT_FALSE(test_context.thread()->has_pending_exception());
 }
 
@@ -9285,13 +9236,13 @@ TEST(Interpreter, call_clovervm_method_reports_missing_method)
         NativeLayoutId::Instance);
     Instance *instance =
         test_context.thread()->make_internal_raw<Instance>(cls);
-    Value *caller_fp = test_context.thread()->clover_frame_frontier();
 
     Value actual = test_context.thread()->call_clovervm_method(
         Value::from_oop(instance), method_name);
 
     EXPECT_TRUE(actual.is_exception_marker());
-    EXPECT_EQ(caller_fp, test_context.thread()->clover_frame_frontier());
+    EXPECT_EQ(0u, test_context.thread()->managed_entry_depth());
+    EXPECT_EQ(nullptr, test_context.thread()->published_walk());
     expect_thread_python_error(test_context.thread(), L"AttributeError", L"");
     test_context.thread()->clear_pending_exception();
 }
@@ -9312,13 +9263,13 @@ TEST(Interpreter, call_clovervm_method_reports_non_callable_method)
     ASSERT_TRUE(cls->set_own_property(test_context.thread(), method_name,
                                       Value::from_smi(7))
                     .value());
-    Value *caller_fp = test_context.thread()->clover_frame_frontier();
 
     Value actual = test_context.thread()->call_clovervm_method(
         Value::from_oop(instance), method_name);
 
     EXPECT_TRUE(actual.is_exception_marker());
-    EXPECT_EQ(caller_fp, test_context.thread()->clover_frame_frontier());
+    EXPECT_EQ(0u, test_context.thread()->managed_entry_depth());
+    EXPECT_EQ(nullptr, test_context.thread()->published_walk());
     expect_thread_python_error(test_context.thread(), L"TypeError",
                                L"object is not callable");
     test_context.thread()->clear_pending_exception();
@@ -14501,9 +14452,12 @@ inputs = (original, replacement)
     const uint32_t offset = bytecode_length(Bytecode::Enter);
     ASSERT_NE(rewrite.from->interpreted_pc_for_offset(offset),
               rewrite.to->interpreted_pc_for_offset(offset));
-    Value *fp = prepare_native_return_wrapper_frame(thread, *rewrite.from);
-    std::fill(rewrite.from->interpreter_frame_low(fp),
-              fp + FrameHeaderCodeObjectOffset, Value::not_present());
+    std::vector<Value> frame(rewrite.from->interpreter_above_fp_slots +
+                                 rewrite.from->get_interpreter_below_fp_slots(),
+                             Value::not_present());
+    Value *fp =
+        rewrite.from->interpreter_frame_pointer(frame.data() + frame.size());
+    fp[FrameHeaderCodeObjectOffset] = Value::from_oop(rewrite.from);
     context.vm().start_forcing_safepoints(
         cl::SafepointAction::ExplicitFullCollection);
 
@@ -14562,7 +14516,6 @@ inputs = (original, replacement)
             EXPECT_FALSE(thread->has_pending_exception());
         }
     }
-    thread->restore_native_caller(fp);
 }
 
 TEST(Interpreter, immediate_operator_retry_preserves_operand_and_inplace_table)
