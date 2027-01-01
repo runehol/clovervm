@@ -72,7 +72,7 @@ namespace cl::jit
         }
 
         JitCodeObject *result = thread.make_internal_raw<JitCodeObject>(
-            thread.get_machine(), compiled.code(),
+            thread.get_machine(), &code_object, compiled.code(),
             select_aarch64_interpreter_tail_jit_entry_thunk(
                 code_object.function_signature.n_parameters),
             compiled.constant_pool(), compiled.tagged_value_count(),

@@ -5,6 +5,7 @@
 #include "jit/frame_layout.h"
 #include "memory/native_layout_declarations.h"
 #include "object_model/heap_object.h"
+#include "object_model/heap_ptr.h"
 #include "object_model/value.h"
 #include "runtime/reference_map_table.h"
 
@@ -13,8 +14,9 @@
 
 namespace cl
 {
+    class CodeObject;
     class VirtualMachine;
-}
+}  // namespace cl
 
 namespace cl::jit
 {
@@ -25,7 +27,8 @@ namespace cl::jit
             NativeLayoutId::JitCodeObject;
         static constexpr Mobility mobility = Mobility::Stable;
 
-        JitCodeObject(VirtualMachine *vm, CodeSlice code_slice,
+        JitCodeObject(VirtualMachine *vm, const CodeObject *source,
+                      CodeSlice code_slice,
                       MachineAddress interpreter_tail_entry_thunk,
                       std::span<std::byte> constant_pool,
                       size_t tagged_value_count, size_t encoded_code_size,
@@ -70,6 +73,8 @@ namespace cl::jit
         template <typename Visitor>
         void visit_custom_strong_slots(Visitor &&visitor)
         {
+            if(source_)
+                visitor(HeapReferenceSlot(&source_));
             for(Value &value: tagged_values())
             {
                 visitor(HeapReferenceSlot(&value));
@@ -88,6 +93,9 @@ namespace cl::jit
         size_t encoded_code_size_;
         FrameLayout frame_layout_;
         ReferenceMapTable reference_maps_;
+        // Side exits embed the stable source address. Synthetic code may have
+        // no source.
+        MemberHeapPtr<const CodeObject> source_;
     };
 
 }  // namespace cl::jit

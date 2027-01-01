@@ -77,7 +77,7 @@ namespace cl::jit
             PublishedCode published =
                 publish_test_code(thread->code_cache(), Value::None());
             return thread->make_internal_raw<JitCodeObject>(
-                thread->get_machine(), published.code(),
+                thread->get_machine(), nullptr, published.code(),
                 test_interpreter_tail_entry_thunk(), published.constant_pool(),
                 published.tagged_value_count(), published.encoded_code_size(),
                 published.frame_layout(), published.take_reference_maps());
@@ -100,7 +100,7 @@ namespace cl::jit
 
         alignas(JitCodeObject) std::byte storage[sizeof(JitCodeObject)];
         JitCodeObject *jit_code = new(storage) JitCodeObject(
-            &vm, published.code(), test_interpreter_tail_entry_thunk(),
+            &vm, nullptr, published.code(), test_interpreter_tail_entry_thunk(),
             published.constant_pool(), published.tagged_value_count(),
             published.encoded_code_size(), published.frame_layout(),
             published.take_reference_maps());
@@ -175,7 +175,7 @@ namespace cl::jit
         StackHeapRoot<JitCodeObject> root(
             thread,
             thread->make_internal_raw<JitCodeObject>(
-                thread->get_machine(), published.code(),
+                thread->get_machine(), nullptr, published.code(),
                 test_interpreter_tail_entry_thunk(), published.constant_pool(),
                 published.tagged_value_count(), published.encoded_code_size(),
                 published.frame_layout(), published.take_reference_maps()));
@@ -202,7 +202,7 @@ namespace cl::jit
         StackHeapRoot<JitCodeObject> root(
             thread,
             thread->make_internal_raw<JitCodeObject>(
-                thread->get_machine(), published.code(),
+                thread->get_machine(), nullptr, published.code(),
                 test_interpreter_tail_entry_thunk(), published.constant_pool(),
                 published.tagged_value_count(), published.encoded_code_size(),
                 published.frame_layout(), published.take_reference_maps()));
@@ -347,11 +347,11 @@ namespace cl::jit
 
         {
             StackHeapRoot<JitCodeObject> root(
-                thread,
-                thread->make_internal_raw<JitCodeObject>(
-                    &vm, allocation.code, test_interpreter_tail_entry_thunk(),
-                    allocation.constant_pool(), 0, size, FrameLayout(0, 0, 0),
-                    builder.finalize()));
+                thread, thread->make_internal_raw<JitCodeObject>(
+                            &vm, nullptr, allocation.code,
+                            test_interpreter_tail_entry_thunk(),
+                            allocation.constant_pool(), 0, size,
+                            FrameLayout(0, 0, 0), builder.finalize()));
             for(const ReferenceMapEntry &entry:
                 root->reference_maps().entries())
             {
@@ -377,7 +377,7 @@ namespace cl::jit
         PublishedCode published =
             publish_test_code(thread->code_cache(), Value::None());
         JitCodeObject *jit_code = thread->make_internal_raw<JitCodeObject>(
-            thread->get_machine(), published.code(),
+            thread->get_machine(), code_object, published.code(),
             test_interpreter_tail_entry_thunk(), published.constant_pool(),
             published.tagged_value_count(), published.encoded_code_size(),
             published.frame_layout(), published.take_reference_maps());
@@ -419,7 +419,7 @@ namespace cl::jit
         auto published =
             publish_test_code(thread->code_cache(), child.raw_value());
         auto *jit = thread->make_internal_raw<JitCodeObject>(
-            thread->get_machine(), published.code(),
+            thread->get_machine(), code.get(), published.code(),
             test_interpreter_tail_entry_thunk(), published.constant_pool(),
             published.tagged_value_count(), published.encoded_code_size(),
             published.frame_layout(), published.take_reference_maps());
@@ -471,7 +471,7 @@ namespace cl::jit
         StackHeapRoot<JitCodeObject> jit_code(
             thread,
             thread->make_internal_raw<JitCodeObject>(
-                thread->get_machine(), published.code(),
+                thread->get_machine(), nullptr, published.code(),
                 test_interpreter_tail_entry_thunk(), published.constant_pool(),
                 0, published.encoded_code_size(), published.frame_layout(),
                 published.take_reference_maps()));
@@ -511,7 +511,7 @@ namespace cl::jit
         StackHeapRoot<JitCodeObject> jit_code(
             thread,
             thread->make_internal_raw<JitCodeObject>(
-                thread->get_machine(), allocation.code,
+                thread->get_machine(), nullptr, allocation.code,
                 test_interpreter_tail_entry_thunk(), allocation.constant_pool(),
                 1, allocation.encoded_code_size(), FrameLayout(0, 0, 0),
                 ReferenceMapTable{}));

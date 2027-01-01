@@ -21,7 +21,8 @@ namespace cl::jit
         }
     }  // namespace
 
-    JitCodeObject::JitCodeObject(VirtualMachine *vm, CodeSlice code_slice,
+    JitCodeObject::JitCodeObject(VirtualMachine *vm, const CodeObject *source,
+                                 CodeSlice code_slice,
                                  MachineAddress interpreter_tail_entry_thunk,
                                  std::span<std::byte> constant_pool,
                                  size_t tagged_value_count,
@@ -33,7 +34,7 @@ namespace cl::jit
           constant_pool_(constant_pool),
           tagged_value_count_(tagged_value_count),
           encoded_code_size_(encoded_code_size), frame_layout_(frame_layout),
-          reference_maps_(std::move(reference_maps))
+          reference_maps_(std::move(reference_maps)), source_(source)
     {
 #if defined(__aarch64__)
         if(interpreter_tail_entry_thunk.bits() == 0)

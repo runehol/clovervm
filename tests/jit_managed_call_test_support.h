@@ -33,7 +33,7 @@ namespace cl::jit::test_support
 
         return StackHeapRoot<JitCodeObject>(
             &thread, thread.make_internal_raw<JitCodeObject>(
-                         thread.get_machine(), target.code,
+                         thread.get_machine(), nullptr, target.code,
                          target.code.execute_address(), target.constant_pool(),
                          0, target.encoded_code_size(), FrameLayout(0, 0, 0),
                          ReferenceMapTable{}));

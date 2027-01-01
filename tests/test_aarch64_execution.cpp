@@ -257,7 +257,7 @@ namespace cl::jit
             ASSERT_TRUE(thread.code_cache().publish(allocation.value()));
             auto &entry = allocation.value();
             code.publish_jit_code(thread.make_internal_raw<JitCodeObject>(
-                thread.get_machine(), entry.code,
+                thread.get_machine(), &code, entry.code,
                 compiled.interpreter_tail_entry_thunk(), entry.constant_pool(),
                 assembler.emitter().tagged_value_count(),
                 entry.encoded_code_size(), compiled.frame_layout(),
@@ -529,7 +529,8 @@ def delete_equality():
             std::array<HeapObject *, 3> forwarded{};
             unsigned collections = 0;
         } state{thread->make_internal_raw<JitCodeObject>(
-            &vm, code.code, select_aarch64_interpreter_tail_jit_entry_thunk(4),
+            &vm, nullptr, code.code,
+            select_aarch64_interpreter_tail_jit_entry_thunk(4),
             code.constant_pool(), 0, code.encoded_code_size(),
             FrameLayout(0, 1, 0), maps.finalize())};
         std::array<HeapObject *, 3> resumed{};
@@ -599,7 +600,7 @@ def delete_equality():
         ASSERT_TRUE(compiled);
         PublishedCode &code = compiled.value();
         thread->make_internal_raw<JitCodeObject>(
-            &vm, code.code(),
+            &vm, nullptr, code.code(),
             select_aarch64_interpreter_tail_jit_entry_thunk(1),
             code.constant_pool(), code.tagged_value_count(),
             code.encoded_code_size(), code.frame_layout(),
@@ -1741,7 +1742,7 @@ def delete_equality():
         ASSERT_TRUE(emission);
         PublishedCode compiled = std::move(emission).value();
         outer->publish_jit_code(thread->make_internal_raw<JitCodeObject>(
-            thread->get_machine(), compiled.code(),
+            thread->get_machine(), outer, compiled.code(),
             select_aarch64_interpreter_tail_jit_entry_thunk(1),
             compiled.constant_pool(), compiled.tagged_value_count(),
             compiled.encoded_code_size(), compiled.frame_layout(),
