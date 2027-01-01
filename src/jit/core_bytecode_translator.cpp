@@ -682,7 +682,7 @@ namespace cl::jit
         NativeCallTarget target{cache.trusted_handler.target(metadata.arity),
                                 metadata.effects};
         outputs.emplace_back(
-            builder_.emplace_instruction<NoSafepointCallInstruction>(
+            builder_.emplace_instruction<NativeCallInstruction>(
                 block, arguments, target));
     }
 

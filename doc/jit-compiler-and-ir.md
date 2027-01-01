@@ -1506,8 +1506,9 @@ prohibition on inferring purity from `MustEffects` alone are specified in
 Specialization that selects a different semantic operation constructs a
 replacement instruction and therefore adopts the new kind's bounds.
 
-[`Instruction::effects()`](../src/jit/instruction.h) currently returns
-the kind's `MayEffects`. [Dead-code elimination](../src/jit/dead_code_elimination.cpp)
+[`Instruction::effects()`](../src/jit/instruction.cpp) returns the target's
+registered effects for native calls and the kind's `MayEffects` otherwise.
+[Dead-code elimination](../src/jit/dead_code_elimination.cpp)
 keeps instructions with no result and those with any effect in
 `NonEliminableEffects`. An unused result can disappear when the only
 possible effects are `Allocate` and `SideExit`, alone or together.
@@ -1521,9 +1522,9 @@ can still remove a check when the input facts prove it will succeed.
 [MachineSSA lowering](../src/jit/machine_ssa_lowering.cpp) inserts an
 entry poll when a single instruction has both `CallPython` and
 `MayEnterSafepoint`. Each instruction that can reach a safepoint needs
-a reference map ID in MachineSSA and Machine IR. A certified
-`NoSafepointCall` has no map. Both native call kinds retain `MachineState`
-until the compiler can distinguish the effects of individual targets.
+a reference map ID in MachineSSA and Machine IR. Lowering selects
+`NativeCallWithRefMap` for a `NativeCall` with `MayEnterSafepoint`
+and `NoSafepointCall` otherwise.
 
 Core defines motion in terms of one directional adjacent-swap predicate. Given
 two consecutive instructions `A` then `B`, `can_swap(A, B)` asks whether their

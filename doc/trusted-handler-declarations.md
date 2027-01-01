@@ -526,7 +526,7 @@ argument is runtime call state rather than a cache key. Inline shape keys become
 exact tag guards, object keys become exact shape guards, and non-null lookup
 validity cells use `ValidityCellGuard`.
 
-`NoSafepointCall` receives the guarded values in the interpreter cache's
+`NativeCall` receives the guarded values in the interpreter cache's
 canonical operand order. Reflected selection and operand adaptation are already
 encoded by the concrete target, so the JIT does not swap operands or repeat
 resolution. Immediate binary bytecodes remain on the interpreter path until
@@ -536,11 +536,12 @@ replay the original bytecode.
 
 ## Recognized JIT Expansion
 
-The current JIT consumer emits an opaque `NoSafepointCall` after checking
-registered effects. Known semantics additionally permit a later Core pass to
-replace that call with the exact guarded operation sequence. For example,
-`Add` plus float/SMI-or-Boolean inline-cache shapes expands to a float
-unbox, inline-integer conversion, floating-point addition, and result boxing.
+After checking the registered effects, Core translation can specialize
+known semantics directly. For example, `Add` plus float/SMI-or-Boolean
+inline-cache shapes expands to a float unbox, inline-integer conversion,
+floating-point addition, and result boxing. When no specialization applies,
+Core emits a `NativeCall` carrying the target and its effects. MachineSSA
+lowering selects `NoSafepointCall` for the currently eligible targets.
 
 This enables a deliberate optimization chain:
 

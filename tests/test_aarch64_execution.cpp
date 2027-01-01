@@ -6531,7 +6531,7 @@ def collect(): pass
             NativeCallTarget{erase_trusted_handler_target(
                                  +[](ThreadState *, Value v) { return v; }),
                              ReentrantEffects});
-        auto helper = builder.emplace_instruction<NoSafepointCallInstruction>(
+        auto helper = builder.emplace_instruction<NativeCallInstruction>(
             entry, std::array{TaggedValueRef(native), incoming},
             NativeCallTarget{
                 erase_trusted_handler_target(test_trusted_binary_handler),
@@ -7001,7 +7001,7 @@ def collect(): pass
                 arguments.emplace_back(
                     builder.emplace_instruction<ConstInstruction>(
                         entry, Value::from_smi(static_cast<int64_t>(i + 1))));
-            auto call = builder.emplace_instruction<NoSafepointCallInstruction>(
+            auto call = builder.emplace_instruction<NativeCallInstruction>(
                 entry, arguments,
                 NativeCallTarget{reinterpret_cast<TrustedHandlerTarget>(target),
                                  TrustedHandlerEffects::None});
@@ -7376,7 +7376,7 @@ def collect(): pass
         Block *entry = builder.emplace_block();
         auto input = builder.emplace_parameter<ParameterInstruction>(entry);
         std::array args{TaggedValueRef(input), TaggedValueRef(input)};
-        auto call = builder.emplace_instruction<NoSafepointCallInstruction>(
+        auto call = builder.emplace_instruction<NativeCallInstruction>(
             entry, args,
             NativeCallTarget{
                 erase_trusted_handler_target(test_trusted_binary_handler),

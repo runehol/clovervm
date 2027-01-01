@@ -480,22 +480,28 @@ CL_JIT_INSTRUCTION(PollWithRefMap, CL_JIT_IR_LEVELS(MachineSSAMachine),
 #define CL_JIT_NativeCallWithRefMap_ATTRIBUTES(attribute)                     \
     CL_JIT_NativeCall_ATTRIBUTES(attribute)                                   \
     attribute(reference_map_id, ReferenceMapId)
+#define CL_JIT_NATIVE_CALL_EFFECTS(required)                                  \
+    (InstructionEffectBounds{EffectProfile::required,                         \
+                             EffectProfile::Allocate |                        \
+                                 EffectProfile::MutateExistingObjects |       \
+                                 EffectProfile::MayRaise |                    \
+                                 EffectProfile::CallPython |                  \
+                                 EffectProfile::MayEnterSafepoint})
 CL_JIT_INSTRUCTION(NativeCall, CL_JIT_IR_LEVELS(Core),
                    CL_JIT_RESULT(ProgramValue, TaggedValue, Def),
-                   CL_JIT_EFFECT_BOUNDS_MAY_THREE(MachineState, MachineState,
-                                                  CallPython, MayEnterSafepoint),
+                   CL_JIT_NATIVE_CALL_EFFECTS(None),
                    CL_JIT_NativeCall_OPERANDS, CL_JIT_NativeCall_ATTRIBUTES)
 CL_JIT_INSTRUCTION(NativeCallWithRefMap, CL_JIT_IR_LEVELS(MachineSSAMachine),
                    CL_JIT_RESULT(ProgramValue, TaggedValue, Def),
-                   CL_JIT_EFFECT_BOUNDS_MAY_THREE(MachineState, MachineState,
-                                                  CallPython, MayEnterSafepoint),
+                   CL_JIT_NATIVE_CALL_EFFECTS(MayEnterSafepoint),
                    CL_JIT_NativeCall_OPERANDS,
                    CL_JIT_NativeCallWithRefMap_ATTRIBUTES)
+#undef CL_JIT_NATIVE_CALL_EFFECTS
 #undef CL_JIT_NativeCallWithRefMap_ATTRIBUTES
-CL_JIT_INSTRUCTION(NoSafepointCall, CL_JIT_IR_LEVELS(CoreMachineSSAMachine),
+CL_JIT_INSTRUCTION(NoSafepointCall, CL_JIT_IR_LEVELS(MachineSSAMachine),
                    CL_JIT_RESULT(ProgramValue, TaggedValue, Def),
-                   CL_JIT_EFFECT_BOUNDS_MAY_TWO(MachineState, MachineState,
-                                                CallPython),
+                   CL_JIT_EFFECT_BOUNDS_MAY_THREE(None, Allocate,
+                                                  MutateExistingObjects, MayRaise),
                    CL_JIT_NativeCall_OPERANDS,
                    CL_JIT_NativeCall_ATTRIBUTES)
 #undef CL_JIT_NativeCall_ATTRIBUTES

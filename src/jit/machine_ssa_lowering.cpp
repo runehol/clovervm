@@ -423,6 +423,12 @@ namespace cl::jit
                 if(instruction.kind() == InstructionKind::NativeCall)
                 {
                     auto call = instruction.as<NativeCallInstruction>();
+                    if(!call.may_enter_safepoint())
+                        return RewriteResult::replace(
+                            context
+                                .make_instruction<NoSafepointCallInstruction>(
+                                    copy_call_arguments(call.arguments()),
+                                    call.target()));
                     return RewriteResult::replace(
                         context
                             .make_instruction<NativeCallWithRefMapInstruction>(

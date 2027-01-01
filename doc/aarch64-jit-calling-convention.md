@@ -167,10 +167,10 @@ immediately following the call. Neither needs a fixed `x24` input.
 
 ## Restricted Trusted-Handler Calls
 
-The bytecode translator emits `NoSafepointCall` for registered trusted
+The bytecode translator emits `NativeCall` for registered trusted
 handlers with one to three arguments that do not safepoint, raise, or call
-Python. Allocation alone is permitted. The AArch64 backend supports the
-following register convention for `NoSafepointCall`:
+Python. Allocation alone is permitted. MachineSSA lowering selects
+`NoSafepointCall` for these targets. AArch64 uses this register convention.
 
 ```text
 x0      = ThreadState * copied from fixed x25

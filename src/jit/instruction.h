@@ -961,10 +961,7 @@ namespace cl::jit
                 EffectProfile::TerminateBlock);
         }
 
-        EffectProfile effects() const
-        {
-            return instruction_kind_metadata(kind()).may_effects;
-        }
+        EffectProfile effects() const;
 
         bool may_enter_safepoint() const
         {

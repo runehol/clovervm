@@ -120,8 +120,8 @@ defines the same mapped variants for MachineSSA and Machine.
 | `Poll` | `PollWithRefMap` | Required |
 | `DirectManagedCall` | `DirectManagedCallWithRefMap` | Required |
 | `IndirectManagedCall` | `IndirectManagedCallWithRefMap` | Required |
-| `NativeCall` | `NativeCallWithRefMap` | Required |
-| `NoSafepointCall` | `NoSafepointCall` | None |
+| `NativeCall` with `MayEnterSafepoint` | `NativeCallWithRefMap` | Required |
+| `NativeCall` without `MayEnterSafepoint` | `NoSafepointCall` | None |
 | `BoxF64` | `BoxF64` | None |
 
 The opcode determines whether the ID attribute exists. There is no
@@ -132,9 +132,9 @@ Unlike a snapshot, a map introduces no operands or uses.
 
 [MachineSSA lowering](../src/jit/machine_ssa_lowering.cpp) checks whether
 any single Core instruction has both `CallPython` and `MayEnterSafepoint`
-in its possible effects. This covers the two managed call forms and
-`NativeCall`. A loop poll and a separate `NoSafepointCall` cannot jointly
-satisfy the test.
+in its effects. This covers the two managed call forms and native targets
+that can call Python. A collecting helper alone needs a map but does
+not trigger an entry poll.
 
 For a qualifying graph, lowering inserts `PollWithRefMap` at normal
 entry after the parameters, or reuses a leading Core `Poll`. Each call
@@ -159,22 +159,20 @@ effect alone. If lowering expands a Core instruction into several
 potential stops, give each stop its own ID.
 
 The mapped rows above carry the effect in Core and retain it alongside
-their other effects through Machine IR. Use `NativeCall` by default.
-Use `NoSafepointCall` only when neither the helper nor anything it calls
-can reach a safepoint. Allocation alone does not imply collection.
+their other effects through Machine IR. Core uses `NativeCall` for all
+native targets. Allocation alone does not imply collection.
 For example, the current `BoxF64` helper allocates without collecting.
 
 **Exception handling is independent of safepoint eligibility.** The choice
-between `NativeCall` and `NoSafepointCall` depends only on whether execution
+between `NativeCallWithRefMap` and `NoSafepointCall` depends only on whether execution
 can reach a safepoint. Neither opcode guarantees that the helper cannot
 raise. [Production translation](../src/jit/core_bytecode_translator.cpp)
 rejects raising helpers independently of the safepoint check. An exception
 from a managed callee can [cross a compiled caller](single-stack-interpreter.md#exception-unwinding).
 
-Both native call families retain `EffectProfile::MachineState` through
-lowering. A helper can mutate state even when it cannot collect and its
-result is unused. [Dead-code elimination](../src/jit/dead_code_elimination.cpp)
-must preserve that call.
+[Dead-code elimination](../src/jit/dead_code_elimination.cpp) can drop
+an unused native call with no effects or only `Allocate`. A helper with
+`MutateExistingObjects` must remain even when it cannot collect or raise.
 
 Optimizers must retain a reachable poll even though it produces no value.
 Scheduling within its block must respect effect ordering and keep raw
@@ -203,7 +201,7 @@ identifies writable roots while the caller is suspended. Neither field
 can reconstruct the caller's interpreter state on its own.
 
 The examples pair each Core call with its lowered form.
-`NoSafepointCall` keeps the same form throughout.
+The native call has two possible lowered forms.
 Parentheses contain value operands and braces contain attributes.
 Each managed form has its own [instruction family](jit-instruction-representation.md).
 Lowering drops `callable` from both calls. Only the indirect form keeps
@@ -224,9 +222,8 @@ IndirectManagedCallWithRefMap(function, args...)
     { interpreter_return_pc_offset, reference_map_id }
 
 NativeCall(args...)                      { target }
-NativeCallWithRefMap(args...)            { target, reference_map_id }
-
-NoSafepointCall(args...)                 { target }
+  -> NativeCallWithRefMap(args...)       { target, reference_map_id }
+  or NoSafepointCall(args...)            { target }
 ```
 
 Both native forms use the same fixed-arity helper convention. The target
@@ -320,8 +317,8 @@ The [pass](../src/jit/machine_ssa_lowering.cpp) runs
 against the original instruction IDs and uses. One [graph rewrite](../src/jit/graph_rewriter.cpp)
 removes sunk definitions from executable order and lowers their owners.
 It replaces polls and collecting calls with their `WithRefMap` variants,
-allocating an empty map for each stop. Instructions legal at both levels
-keep their form, including `NoSafepointCall` and any `BoxF64` on the main path.
+allocating an empty map for each stop. It lowers other native calls to
+`NoSafepointCall`. Any `BoxF64` on the main path keeps its form.
 
 The rewrite uses original callback inputs so plans still match their
 owners. It redirects uses of replaced definitions, including edge and

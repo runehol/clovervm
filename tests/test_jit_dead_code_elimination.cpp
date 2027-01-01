@@ -214,7 +214,7 @@ namespace cl::jit
                   entry->instruction_at(1).kind());
     }
 
-    TEST(JitDeadCodeElimination, RetainsUnusedNativeCalls)
+    TEST(JitDeadCodeElimination, EliminatesUnusedNativeCallsByTargetEffects)
     {
         CompilationSession session{test::compiler_thread()};
         auto builder = GraphBuilder::core(session);
@@ -223,17 +223,24 @@ namespace cl::jit
         const auto target = erase_trusted_handler_target(
             +[](ThreadState *, Value input) { return input; });
         std::array args{TaggedValueRef(value)};
-        auto bounded = builder.emplace_instruction<NoSafepointCallInstruction>(
-            entry, args, NativeCallTarget{target, TrustedHandlerEffects::None});
-        auto mapped = builder.emplace_instruction<NativeCallInstruction>(
-            entry, args,
-            NativeCallTarget{target, TrustedHandlerEffects::MayEnterSafepoint});
+        auto call = [&](TrustedHandlerEffects effects) {
+            return builder.emplace_instruction<NativeCallInstruction>(
+                entry, args, NativeCallTarget{target, effects});
+        };
+        auto pure = call(TrustedHandlerEffects::None);
+        auto allocating = call(TrustedHandlerEffects::Allocate);
+        auto mutating = call(TrustedHandlerEffects::MutateExistingObjects);
+        auto raising = call(TrustedHandlerEffects::MayRaise);
+        auto mapped = call(TrustedHandlerEffects::MayEnterSafepoint);
         builder.emplace_instruction<BareReturnInstruction>(
             entry, TaggedValueRef(value));
         ControlFlowGraph *graph = builder.finalize();
 
         ASSERT_TRUE(eliminate_dead_code(session, *graph));
-        EXPECT_FALSE(bounded.is_poisoned());
+        EXPECT_TRUE(pure.is_poisoned());
+        EXPECT_TRUE(allocating.is_poisoned());
+        EXPECT_FALSE(mutating.is_poisoned());
+        EXPECT_FALSE(raising.is_poisoned());
         EXPECT_FALSE(mapped.is_poisoned());
     }
 

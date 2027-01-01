@@ -867,8 +867,8 @@ namespace cl::jit
             builder.make_instruction<ValidityCellGuardInstruction>(
                 value, snapshot, validity);
         std::array<TaggedValueRef, 1> handler_arguments = {value};
-        NoSafepointCallInstruction handler_call =
-            builder.make_instruction<NoSafepointCallInstruction>(
+        NativeCallInstruction handler_call =
+            builder.make_instruction<NativeCallInstruction>(
                 std::span<const TaggedValueRef>(handler_arguments),
                 NativeCallTarget{test_trusted_handler_target(),
                                  TrustedHandlerEffects::None});
@@ -884,7 +884,7 @@ namespace cl::jit
             builder.make_instruction<SnapshotInstruction>(
                 std::span<const ProgramValueRef>(captured),
                 BytecodePCOffset{17});
-            builder.make_instruction<NoSafepointCallInstruction>(
+            builder.make_instruction<NativeCallInstruction>(
                 std::span<const TaggedValueRef>(handler_arguments),
                 NativeCallTarget{test_trusted_handler_target(),
                                  TrustedHandlerEffects::None});
@@ -900,9 +900,11 @@ namespace cl::jit
         ASSERT_EQ(1u, handler_call.arguments().size());
         EXPECT_EQ(value.instruction_id(),
                   handler_call.arguments()[0].instruction_id());
-        EXPECT_EQ(EffectProfile::MachineState,
-                  NoSafepointCallInstruction::MustEffects);
-        EXPECT_EQ(EffectProfile::MachineState | EffectProfile::CallPython,
+        EXPECT_EQ(EffectProfile::None, handler_call.effects());
+        EXPECT_EQ(EffectProfile::None, NoSafepointCallInstruction::MustEffects);
+        EXPECT_EQ(EffectProfile::Allocate |
+                      EffectProfile::MutateExistingObjects |
+                      EffectProfile::MayRaise,
                   NoSafepointCallInstruction::MayEffects);
 
         for(Instruction instruction:

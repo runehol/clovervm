@@ -263,9 +263,9 @@ The schema selects the table and typed interpretation; instruction clients do
 not observe the stored index.
 
 Compilation storage keeps value and internal heap-object attributes in distinct
-pools. Native function-pointer attributes use a third pool when the first
-call-bearing instruction lands. Function pointers are never represented as
-managed `Value`s or `HeapObject *`s.
+pools. A third pool stores each `NativeCallTarget` as a function pointer
+and its registered `TrustedHandlerEffects`. The instruction holds one
+32-bit index. Neither field needs GC tracing.
 
 For direct operands, fixed operands occupy the leading slots and attributes
 follow them. The complete layout must fit in three slots and satisfy every
@@ -1158,14 +1158,15 @@ operation itself. All guards carry `SideExit` and `ControlFlow` so the
 fallback remains reachable even when the guarded result is unused.
 `TerminateBlock` always accompanies `ControlFlow`.
 
-`Instruction::effects()` currently returns the kind's full `MayEffects`.
+`Instruction::effects()` returns the registered target effects for
+`NativeCall`, `NativeCallWithRefMap` and `NoSafepointCall`. Other
+instructions use their kind's full `MayEffects`.
 [Dead-code elimination](../src/jit/dead_code_elimination.cpp) keeps any
 instruction with `MutateExistingObjects`, `MayRaise`, `CallPython`,
 `MayEnterSafepoint`, `ControlFlow`, `TerminateBlock` or `MachineState`.
 It also keeps instructions without a result. `MachineState` covers
-physical register moves, spills and reloads. Both native call kinds
-also retain this flag conservatively. Per-target mutation and exception
-effects remain future work.
+physical register moves, spills and reloads. The allocator models
+native call clobbers through register constraints.
 
 Examples of must-effects include a return terminating its block or an operation
 performing an inherently visible write. A generic call's may-effects include
