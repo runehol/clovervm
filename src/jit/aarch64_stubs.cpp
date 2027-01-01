@@ -2,8 +2,8 @@
 #include "builtin_types/float.h"
 #include "jit/aarch64_assembler.h"
 #include "jit/aarch64_jit_registers.h"
-#include "jit/machine_address_internal.h"
 #include "object_model/class_object.h"
+#include "runtime/machine_address_internal.h"
 #include "runtime/thread_state.h"
 #include <cstring>
 
@@ -101,7 +101,7 @@ namespace cl::jit
             a.emitter().resolve(slow);
             transfer_callers(a, LoadStoreOp::Store);
             a.mov(result, ts);
-            a.bl(detail::MachineAddressAccess::from_pointer(
+            a.bl(cl::detail::MachineAddressAccess::from_pointer(
                 reinterpret_cast<const void *>(&box_float)));
             transfer_callers(a, LoadStoreOp::Load);
             a.emit_ret();

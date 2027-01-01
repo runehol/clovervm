@@ -5,10 +5,10 @@
 #include "jit/code_cache.h"
 #include "jit/jit_code_object.h"
 #include "jit/jit_config.h"
-#include "jit/machine_address_internal.h"
 #include "memory/native_layout_descriptor.h"
 #include "memory/root.h"
 #include "runtime/fatal.h"
+#include "runtime/machine_address_internal.h"
 #include "runtime/thread_state.h"
 #include "test_helpers.h"
 
@@ -34,7 +34,7 @@ namespace cl::jit
 
         MachineAddress test_interpreter_tail_entry_thunk()
         {
-            return detail::MachineAddressAccess::from_pointer(
+            return cl::detail::MachineAddressAccess::from_pointer(
                 reinterpret_cast<const void *>(&unused_interpreter_entry));
         }
 

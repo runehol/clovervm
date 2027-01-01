@@ -1,6 +1,6 @@
 #include "jit/map_jit_code_memory.h"
 
-#include "jit/machine_address_internal.h"
+#include "runtime/machine_address_internal.h"
 
 #include <cassert>
 #include <cstdint>
@@ -51,15 +51,15 @@ namespace cl::jit
             MachineAddress executable_address_at(size_t offset) const override
             {
                 assert(offset <= size_);
-                return detail::MachineAddressAccess::from_pointer(base_ +
-                                                                  offset);
+                return cl::detail::MachineAddressAccess::from_pointer(base_ +
+                                                                      offset);
             }
 
             MachineAddress data_address_at(size_t offset) const override
             {
                 assert(offset <= size_);
-                return detail::MachineAddressAccess::from_pointer(base_ +
-                                                                  offset);
+                return cl::detail::MachineAddressAccess::from_pointer(base_ +
+                                                                      offset);
             }
 
             Result<void, JitCodeError> commit(size_t code_offset,

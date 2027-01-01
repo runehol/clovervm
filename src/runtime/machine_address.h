@@ -1,5 +1,5 @@
-#ifndef CL_JIT_MACHINE_ADDRESS_H
-#define CL_JIT_MACHINE_ADDRESS_H
+#ifndef CL_MACHINE_ADDRESS_H
+#define CL_MACHINE_ADDRESS_H
 
 #include <cassert>
 #include <compare>
@@ -7,7 +7,7 @@
 #include <cstdint>
 #include <limits>
 
-namespace cl::jit
+namespace cl
 {
     namespace detail
     {
@@ -79,6 +79,6 @@ namespace cl::jit
         uintptr_t bits_;
     };
 
-}  // namespace cl::jit
+}  // namespace cl
 
-#endif  // CL_JIT_MACHINE_ADDRESS_H
+#endif  // CL_MACHINE_ADDRESS_H

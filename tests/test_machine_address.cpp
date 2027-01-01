@@ -1,6 +1,6 @@
 #include "jit/code_cache_types.h"
-#include "jit/machine_address.h"
-#include "jit/machine_address_internal.h"
+#include "runtime/machine_address.h"
+#include "runtime/machine_address_internal.h"
 
 #include <gtest/gtest.h>
 
@@ -13,7 +13,7 @@ namespace cl::jit
     {
         MachineAddress address(uintptr_t bits)
         {
-            return detail::MachineAddressAccess::from_bits(bits);
+            return cl::detail::MachineAddressAccess::from_bits(bits);
         }
     }  // namespace
 
@@ -31,7 +31,7 @@ namespace cl::jit
         alignas(16) uint8_t storage[16] = {};
 
         EXPECT_EQ(reinterpret_cast<uintptr_t>(storage),
-                  detail::MachineAddressAccess::from_pointer(storage)
+                  cl::detail::MachineAddressAccess::from_pointer(storage)
                       .bits_for_indirect_target());
     }
 

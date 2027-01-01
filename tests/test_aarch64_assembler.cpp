@@ -1,6 +1,6 @@
 #include "jit/aarch64_assembler.h"
-#include "jit/machine_address_internal.h"
 #include "jit_code_cache_test_support.h"
+#include "runtime/machine_address_internal.h"
 
 #include <gtest/gtest.h>
 
@@ -560,9 +560,10 @@ namespace cl::jit
             owner.emitter().add_value_to_constant_pool(Value::None());
 
         uint32_t instruction = 0;
-        MachineAddress pc = detail::MachineAddressAccess::from_bits(0x00001000);
+        MachineAddress pc =
+            cl::detail::MachineAddressAccess::from_bits(0x00001000);
         MachineAddress target =
-            detail::MachineAddressAccess::from_bits(0x00001100);
+            cl::detail::MachineAddressAccess::from_bits(0x00001100);
 
         AArch64BufferAssembler(&instruction)
             .emit_ldr_literal_immediate_19(XRegister(5), 8);
@@ -579,7 +580,7 @@ namespace cl::jit
 
         AArch64BufferAssembler(&instruction)
             .emit_adrp_page_immediate_21(XRegister(5), -4096);
-        target = detail::MachineAddressAccess::from_bits(0x00003000);
+        target = cl::detail::MachineAddressAccess::from_bits(0x00003000);
         AArch64Relocation(target_entry, AArch64RelocationKind::PageRelative21)
             .apply(&instruction, pc, target);
         EXPECT_EQ(0xb0000005, instruction);
@@ -587,7 +588,7 @@ namespace cl::jit
         AArch64BufferAssembler(&instruction)
             .emit_arithmetic_imm12(ArithmeticOp::Add, XRegister(5),
                                    XRegister(5), 24);
-        target = detail::MachineAddressAccess::from_bits(0x00002100);
+        target = cl::detail::MachineAddressAccess::from_bits(0x00002100);
         AArch64Relocation(target_entry, AArch64RelocationKind::PageOffset12)
             .apply(&instruction, pc, target);
         EXPECT_EQ(0x910460a5, instruction);
@@ -595,7 +596,7 @@ namespace cl::jit
         AArch64BufferAssembler(&instruction)
             .emit_load_store_unsigned_offset(LoadStoreOp::Load, XRegister(5),
                                              XRegister(5), 24);
-        target = detail::MachineAddressAccess::from_bits(0x00002100);
+        target = cl::detail::MachineAddressAccess::from_bits(0x00002100);
         AArch64Relocation(target_entry,
                           AArch64RelocationKind::PageOffset12Scaled8)
             .apply(&instruction, pc, target);
@@ -607,9 +608,9 @@ namespace cl::jit
         CacheAndPlatform fixture(16);
         AArch64MacroAssembler assembler(AArch64ValuePoolMode::NearLiteral);
         AArch64Emitter &emitter = assembler.emitter();
-        assembler.b(detail::MachineAddressAccess::from_bits(0x10000010));
+        assembler.b(cl::detail::MachineAddressAccess::from_bits(0x10000010));
         assembler.bl(
-            detail::MachineAddressAccess::from_bits(0x1234000000005678));
+            cl::detail::MachineAddressAccess::from_bits(0x1234000000005678));
 
         CodeAllocation allocation =
             take_allocation(emitter.finalize(*fixture.cache));
@@ -627,7 +628,7 @@ namespace cl::jit
         constexpr uintptr_t Base = 0x10000000;
         constexpr int64_t Limit = 128 * 1024 * 1024;
         const MachineAddress source =
-            detail::MachineAddressAccess::from_bits(Base);
+            cl::detail::MachineAddressAccess::from_bits(Base);
         struct CallCase
         {
             int64_t displacement;
@@ -642,7 +643,7 @@ namespace cl::jit
             const uintptr_t target_bits = static_cast<uintptr_t>(
                 static_cast<int64_t>(Base) + call_case.displacement);
             const MachineAddress target =
-                detail::MachineAddressAccess::from_bits(target_bits);
+                cl::detail::MachineAddressAccess::from_bits(target_bits);
             auto call = AArch64Relaxation::call(target, XRegister(16));
             ASSERT_EQ(call_case.size, call.select(source, target));
 

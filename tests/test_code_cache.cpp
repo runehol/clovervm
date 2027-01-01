@@ -1,7 +1,7 @@
 #include "jit/code_cache.h"
-#include "jit/machine_address_internal.h"
 #include "jit/standard_code_memory.h"
 #include "jit_code_cache_test_support.h"
+#include "runtime/machine_address_internal.h"
 #include "runtime/thread_state.h"
 #include "runtime/virtual_machine.h"
 
@@ -95,8 +95,10 @@ namespace cl::jit
     TEST(CodeCache, DroppingProposalPreservesBothFrontiers)
     {
         CacheAndPlatform fixture(16);
-        MachineAddress first_code = detail::MachineAddressAccess::from_bits(1);
-        MachineAddress first_pool = detail::MachineAddressAccess::from_bits(1);
+        MachineAddress first_code =
+            cl::detail::MachineAddressAccess::from_bits(1);
+        MachineAddress first_pool =
+            cl::detail::MachineAddressAccess::from_bits(1);
         {
             CodeAllocationProposal proposal =
                 take_proposal(fixture.cache->propose(33, 3, 8));
@@ -153,7 +155,7 @@ namespace cl::jit
     {
         CacheAndPlatform fixture(16);
         MachineAddress failed_address =
-            detail::MachineAddressAccess::from_bits(1);
+            cl::detail::MachineAddressAccess::from_bits(1);
         fixture.platform->fail_publication = true;
         {
             CodeAllocationProposal proposal =

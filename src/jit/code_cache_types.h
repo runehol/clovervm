@@ -1,7 +1,7 @@
 #ifndef CL_JIT_CODE_CACHE_TYPES_H
 #define CL_JIT_CODE_CACHE_TYPES_H
 
-#include "jit/machine_address.h"
+#include "runtime/machine_address.h"
 #include <cassert>
 #include <cstddef>
 #include <cstdint>

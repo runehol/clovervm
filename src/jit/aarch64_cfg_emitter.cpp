@@ -9,13 +9,13 @@
 #include "jit/control_flow_graph.h"
 #include "jit/emission_assignments.h"
 #include "jit/instruction.h"
-#include "jit/machine_address_internal.h"
 #include "jit/reference_map_table.h"
 #include "jit/transition_program_emitter.h"
 #include "object_model/object.h"
 #include "object_model/shape.h"
 #include "object_model/validity_cell.h"
 #include "runtime/fatal.h"
+#include "runtime/machine_address_internal.h"
 
 #include <absl/container/flat_hash_map.h>
 
@@ -165,7 +165,7 @@ namespace cl::jit
         MachineAddress trusted_handler_address(TrustedHandlerTarget handler)
         {
             assert(handler != nullptr);
-            return detail::MachineAddressAccess::from_pointer(
+            return cl::detail::MachineAddressAccess::from_pointer(
                 reinterpret_cast<const void *>(handler));
         }
 

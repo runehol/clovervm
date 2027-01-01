@@ -20,7 +20,6 @@
 #include "jit/jit_code_object.h"
 #include "jit/jit_compiler.h"
 #include "jit/jit_config.h"
-#include "jit/machine_address_internal.h"
 #include "jit/regalloc/allocator.h"
 #include "jit_assignment_test_support.h"
 #include "jit_managed_call_test_support.h"
@@ -29,6 +28,7 @@
 #include "object_model/cell.h"
 #include "object_model/function.h"
 #include "object_model/validity_cell.h"
+#include "runtime/machine_address_internal.h"
 #include "runtime/runtime_helpers.h"
 #include "test_helpers.h"
 #include "thread_roots.h"
@@ -83,7 +83,7 @@ namespace cl::jit
 
         MachineAddress no_side_exit_thunk()
         {
-            return detail::MachineAddressAccess::from_bits(0);
+            return cl::detail::MachineAddressAccess::from_bits(0);
         }
 
         AArch64RuntimeTargets no_runtime_targets()
@@ -1547,7 +1547,7 @@ def delete_equality():
 
             CodeCache cache;
             MachineAddress side_exit_thunk =
-                detail::MachineAddressAccess::from_pointer(
+                cl::detail::MachineAddressAccess::from_pointer(
                     reinterpret_cast<const void *>(&cl_test_guard_exit));
             auto emission =
                 emit_aarch64_from_cfg(*graph, locations, cache,
@@ -1642,7 +1642,7 @@ def delete_equality():
 
             CodeCache cache;
             MachineAddress side_exit_thunk =
-                detail::MachineAddressAccess::from_pointer(
+                cl::detail::MachineAddressAccess::from_pointer(
                     reinterpret_cast<const void *>(&cl_test_guard_exit));
             auto emission =
                 emit_aarch64_from_cfg(*graph, locations, cache,
@@ -1726,7 +1726,7 @@ def delete_equality():
 
         CodeCache cache;
         MachineAddress side_exit_thunk =
-            detail::MachineAddressAccess::from_pointer(
+            cl::detail::MachineAddressAccess::from_pointer(
                 reinterpret_cast<const void *>(&cl_test_guard_exit));
         auto emission = emit_aarch64_from_cfg(
             *graph, locations, cache, {side_exit_thunk, no_side_exit_thunk()});
@@ -1801,7 +1801,7 @@ def delete_equality():
                 std::move(occurrences).finish(*graph);
 
             MachineAddress side_exit_thunk =
-                detail::MachineAddressAccess::from_pointer(
+                cl::detail::MachineAddressAccess::from_pointer(
                     reinterpret_cast<const void *>(&cl_test_guard_exit));
             auto emission =
                 emit_aarch64_from_cfg(*graph, locations, cache,
@@ -1918,7 +1918,7 @@ def delete_equality():
 
         CodeCache cache;
         MachineAddress side_exit_thunk =
-            detail::MachineAddressAccess::from_pointer(
+            cl::detail::MachineAddressAccess::from_pointer(
                 reinterpret_cast<const void *>(&cl_test_guard_exit));
         auto emission = emit_aarch64_from_cfg(
             *graph, locations, cache, {side_exit_thunk, no_side_exit_thunk()});
@@ -1986,7 +1986,7 @@ def delete_equality():
 
         CodeCache cache;
         MachineAddress side_exit_thunk =
-            detail::MachineAddressAccess::from_pointer(
+            cl::detail::MachineAddressAccess::from_pointer(
                 reinterpret_cast<const void *>(&cl_test_guard_exit));
         auto emission = emit_aarch64_from_cfg(
             *graph, locations, cache, {side_exit_thunk, no_side_exit_thunk()});
@@ -2056,7 +2056,7 @@ def delete_equality():
 
         CodeCache cache;
         MachineAddress side_exit_thunk =
-            detail::MachineAddressAccess::from_pointer(
+            cl::detail::MachineAddressAccess::from_pointer(
                 reinterpret_cast<const void *>(&cl_test_guard_exit));
         auto emission = emit_aarch64_from_cfg(
             *graph, locations, cache, {side_exit_thunk, no_side_exit_thunk()});
@@ -5021,7 +5021,7 @@ def replace_equal():
         CompilationSession execution_session{test::compiler_thread()};
         Observer execution_observer;
         CodeCache cache;
-        MachineAddress thunk = detail::MachineAddressAccess::from_pointer(
+        MachineAddress thunk = cl::detail::MachineAddressAccess::from_pointer(
             reinterpret_cast<const void *>(&cl_test_guard_exit));
         auto compiled = compile_to_aarch64(
             execution_session, *build_graph(execution_session), cache, thunk,

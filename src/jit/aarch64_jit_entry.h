@@ -1,7 +1,7 @@
 #ifndef CL_AARCH64_JIT_ENTRY_H
 #define CL_AARCH64_JIT_ENTRY_H
 
-#include "jit/machine_address.h"
+#include "runtime/machine_address.h"
 
 #include <cstdint>
 

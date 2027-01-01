@@ -1,12 +1,12 @@
-#ifndef CL_JIT_MACHINE_ADDRESS_INTERNAL_H
-#define CL_JIT_MACHINE_ADDRESS_INTERNAL_H
+#ifndef CL_MACHINE_ADDRESS_INTERNAL_H
+#define CL_MACHINE_ADDRESS_INTERNAL_H
 
-#include "jit/machine_address.h"
+#include "runtime/machine_address.h"
 
 #include <cassert>
 #include <cstdint>
 
-namespace cl::jit::detail
+namespace cl::detail
 {
     // Construction is confined to code-cache and platform-memory code. Target
     // encoders receive MachineAddress values and cannot derive them from their
@@ -26,6 +26,6 @@ namespace cl::jit::detail
         }
     };
 
-}  // namespace cl::jit::detail
+}  // namespace cl::detail
 
-#endif  // CL_JIT_MACHINE_ADDRESS_INTERNAL_H
+#endif  // CL_MACHINE_ADDRESS_INTERNAL_H

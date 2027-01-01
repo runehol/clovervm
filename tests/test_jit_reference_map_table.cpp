@@ -2,10 +2,10 @@
 #include "jit/aarch64_cfg_emitter.h"
 #include "jit/compilation_session.h"
 #include "jit/graph_builder.h"
-#include "jit/machine_address_internal.h"
 #include "jit/reference_map_table.h"
 #include "jit/resolved_location.h"
 #include "jit_code_cache_test_support.h"
+#include "runtime/machine_address_internal.h"
 #include "runtime/trusted_handler.h"
 #include "test_helpers.h"
 
@@ -20,7 +20,7 @@ namespace cl::jit
     namespace
     {
         const MachineAddress pc =
-            detail::MachineAddressAccess::from_bits(0x100001000ull);
+            cl::detail::MachineAddressAccess::from_bits(0x100001000ull);
     }
 
     TEST(ReferenceMapBindings, BindsReturnPCsAfterRelaxationAndPoolRetry)
@@ -55,11 +55,11 @@ namespace cl::jit
             ReferenceMapBindings bindings;
             assembler.emitter().add_value_to_constant_pool(Value::None());
             const MachineAddress near_target =
-                detail::MachineAddressAccess::from_bits(0x10000100);
+                cl::detail::MachineAddressAccess::from_bits(0x10000100);
             assembler.bl(near_target);
             bindings.bind(assembler, poll.reference_map_id());
-            assembler.bl(
-                detail::MachineAddressAccess::from_bits(0x1234000000005678));
+            assembler.bl(cl::detail::MachineAddressAccess::from_bits(
+                0x1234000000005678));
             bindings.bind(assembler, call.reference_map_id());
             assembler.bl(near_target);
             bindings.bind(assembler, empty.reference_map_id());

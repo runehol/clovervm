@@ -1,6 +1,6 @@
-#include "jit/machine_address_internal.h"
 #include "jit/machine_code_emitter.h"
 #include "jit_code_cache_test_support.h"
+#include "runtime/machine_address_internal.h"
 
 #include <gtest/gtest.h>
 
@@ -153,7 +153,7 @@ namespace cl::jit
 
         emitter.emit_relaxation(TestRelaxation(target, 5));
         emitter.emit_relaxation(TestRelaxation(
-            detail::MachineAddressAccess::from_bits(0x10000004), 1));
+            cl::detail::MachineAddressAccess::from_bits(0x10000004), 1));
         emitter.resolve(target);
 
         CodeAllocation allocation =

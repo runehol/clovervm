@@ -2,7 +2,7 @@
 #define CL_JIT_PLATFORM_CODE_MEMORY_H
 
 #include "jit/code_cache_types.h"
-#include "jit/machine_address.h"
+#include "runtime/machine_address.h"
 #include "util/result.h"
 
 #include <cstddef>

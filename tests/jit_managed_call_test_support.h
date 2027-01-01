@@ -3,8 +3,8 @@
 
 #include "jit/graph_builder.h"
 #include "jit/jit_code_object.h"
-#include "jit/machine_address_internal.h"
 #include "memory/root.h"
+#include "runtime/machine_address_internal.h"
 #include "runtime/thread_state.h"
 
 #include <cassert>
@@ -20,7 +20,7 @@ namespace cl::jit::test_support
     {
         alignas(16) static constexpr uint32_t placeholder = 0;
         const MachineAddress address =
-            detail::MachineAddressAccess::from_pointer(&placeholder);
+            cl::detail::MachineAddressAccess::from_pointer(&placeholder);
         return StackHeapRoot<JitCodeObject>(
             &thread, thread.make_internal_raw<JitCodeObject>(
                          CodeSlice(address, sizeof(placeholder)), address,

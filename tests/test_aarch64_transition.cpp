@@ -9,13 +9,13 @@
 #include "jit/emission_assignments.h"
 #include "jit/graph_builder.h"
 #include "jit/jit_compiler.h"
-#include "jit/machine_address_internal.h"
 #include "jit/regalloc/allocator.h"
 #include "jit/transition_executor.h"
 #include "jit/transition_program_emitter.h"
 #include "jit_assignment_test_support.h"
 #include "jit_code_cache_test_support.h"
 #include "object_model/validity_cell.h"
+#include "runtime/machine_address_internal.h"
 #include "test_helpers.h"
 
 #include <gtest/gtest.h>
@@ -301,12 +301,13 @@ namespace cl::jit
                 std::move(occurrences).finish(*graph);
 
             CacheAndPlatform fixture(16, slab_size);
-            MachineAddress thunk = detail::MachineAddressAccess::from_pointer(
-                reinterpret_cast<const void *>(&unused_side_exit_thunk));
+            MachineAddress thunk =
+                cl::detail::MachineAddressAccess::from_pointer(
+                    reinterpret_cast<const void *>(&unused_side_exit_thunk));
             Result<PublishedCode, JitCodeError> emission =
                 emit_aarch64_from_cfg(
                     *graph, locations, *fixture.cache,
-                    {thunk, detail::MachineAddressAccess::from_bits(0)});
+                    {thunk, cl::detail::MachineAddressAccess::from_bits(0)});
             ASSERT_TRUE(emission);
             const PublishedCode &code = emission.value();
 
@@ -424,11 +425,11 @@ namespace cl::jit
             assignments.input(owner, owner.side_exit_arguments_operand_index));
 
         CacheAndPlatform fixture(16);
-        MachineAddress thunk = detail::MachineAddressAccess::from_pointer(
+        MachineAddress thunk = cl::detail::MachineAddressAccess::from_pointer(
             reinterpret_cast<const void *>(&unused_side_exit_thunk));
         Result<PublishedCode, JitCodeError> emission = emit_aarch64_from_cfg(
             *output.graph, assignments, *fixture.cache,
-            {thunk, detail::MachineAddressAccess::from_bits(0)});
+            {thunk, cl::detail::MachineAddressAccess::from_bits(0)});
         ASSERT_TRUE(emission);
         std::span<const std::byte> bytes = emission.value().constant_pool();
         ASSERT_GE(bytes.size(), sizeof(TransitionInstruction));
@@ -590,11 +591,11 @@ namespace cl::jit
 
         CacheAndPlatform fixture(16);
         MachineAddress side_exit_thunk =
-            detail::MachineAddressAccess::from_pointer(
+            cl::detail::MachineAddressAccess::from_pointer(
                 reinterpret_cast<const void *>(&unused_side_exit_thunk));
         auto emission = emit_aarch64_from_cfg(
             *output.graph, assignments, *fixture.cache,
-            {side_exit_thunk, detail::MachineAddressAccess::from_bits(0)});
+            {side_exit_thunk, cl::detail::MachineAddressAccess::from_bits(0)});
         ASSERT_TRUE(emission);
         PublishedCode code = std::move(emission).value();
         std::span<const std::byte> program_bytes = code.constant_pool();
