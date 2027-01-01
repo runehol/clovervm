@@ -5,6 +5,7 @@
 #include "jit/code_cache.h"
 #include "jit/code_cache_slab.h"
 #include "jit/jit_code_object.h"
+#include "jit/jit_compiler.h"
 #include "jit/jit_config.h"
 #include "memory/managed_frame_roots.h"
 #include "memory/native_layout_descriptor.h"
@@ -400,6 +401,40 @@ namespace cl::jit
             }
         });
         EXPECT_EQ(1u, jit_references);
+    }
+
+    TEST(JitCodeObject, CompiledRootRetainsSourceUntilCycleIsUnreachable)
+    {
+        test::VmTestContext context;
+        ThreadState *thread = context.thread();
+        ThreadState::ActivationScope active(thread);
+        // Compile without executing the module so no global binds the function.
+        CodeObject *module =
+            context.compile_file(L"def identity(x): return x\n");
+        CodeObject *source =
+            module->constant_table[0].value().get_ptr<CodeObject>();
+        auto compiled = compile_jit_code(*thread, *source);
+        ASSERT_TRUE(compiled);
+        JitCodeObject *jit = compiled.value();
+        const MachineAddress entry = jit->entry();
+        source->publish_jit_code(jit);
+
+        {
+            StackHeapRoot<JitCodeObject> root(thread, jit);
+            bool source_alive = false;
+            ASSERT_TRUE(context.collect_at_safepoint([&](const auto &marks) {
+                EXPECT_TRUE(marks.is_marked(root.get()));
+                source_alive = marks.is_marked(source);
+            }));
+            ASSERT_TRUE(source_alive);
+            EXPECT_EQ(root.get(), context.vm().lookup_jit_code_object(entry));
+        }
+
+        ASSERT_TRUE(context.collect_at_safepoint([&](const auto &marks) {
+            EXPECT_FALSE(marks.is_marked(jit));
+            EXPECT_FALSE(marks.is_marked(source));
+        }));
+        EXPECT_EQ(nullptr, context.vm().lookup_jit_code_object(entry));
     }
 
     TEST(JitCodeObject, MinorRepairsPublishedTaggedConstants)
