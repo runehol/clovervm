@@ -152,9 +152,9 @@ predates that additional test.
   Remove the object from its slab before freeing its metadata.
 - [x] Connect uncached JIT reference map lookup. Keep compiled code
   resolution reusable for future exception table lookup.
-- [ ] Add the VM's direct-mapped reference map cache. Keep lookups read-only
-  throughout stack walks. Require exclusive access for registration,
-  removal and rebuilds. Verify that tombstones preserve colliding maps.
+- [x] Add the VM's direct-mapped reference map cache. Keep lookups read-only
+  throughout stack walks. Require exclusive access to publish and
+  unpublish entries. Verify that tombstones preserve colliding maps.
 - [ ] Check the linked static adapter range before slab lookup. Verify
   adapter lookup on both ports without JIT slabs.
 - [ ] Use static intrinsic and extension adapters on both ports. Verify
