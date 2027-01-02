@@ -2335,13 +2335,18 @@ immediate(2 ** 80)
         check(L"put", E::MutateExistingObjects | E::Allocate);
         check(L"big_add", E::Allocate | E::MayRaise);
 
-        // The binary target needs the literal as well as the decoded source.
         Block *entry = translate(L"immediate")->normal_entry_block();
-        EXPECT_TRUE(
-            instructions_of_kind(entry, InstructionKind::NativeCall).empty());
-        EXPECT_EQ(1u, instructions_of_kind(entry,
-                                           InstructionKind::ResumeInInterpreter)
-                          .size());
+        auto calls = instructions_of_kind(entry, InstructionKind::NativeCall);
+        ASSERT_EQ(1u, calls.size());
+        auto args = calls.front().as<NativeCallInstruction>().arguments();
+        ASSERT_EQ(2u, args.size());
+        EXPECT_EQ(Value::from_smi(2),
+                  session.storage()
+                      ->instruction(args[1].instruction_id())
+                      .as<ConstInstruction>()
+                      .constant());
+        EXPECT_TRUE(instructions_of_kind(entry, InstructionKind::InlineTagGuard)
+                        .empty());
     }
 
     TEST_F(WarmCacheTranslationTest, FoldsDefaultsFromConstructorThunk)

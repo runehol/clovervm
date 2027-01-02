@@ -13,6 +13,7 @@
 #include "runtime/fatal.h"
 #include "runtime/virtual_machine.h"
 
+#include <algorithm>
 #include <array>
 #include <cassert>
 #include <cstddef>
@@ -828,6 +829,15 @@ namespace cl::jit
                role == BytecodeCompoundRole::TernaryOperator;
     }
 
+    static std::optional<Value>
+    operator_immediate(const BytecodeInstruction &instruction)
+    {
+        if(bytecode_info(instruction.semantic_opcode()).format !=
+           BytecodeFormat::SmiOperatorCacheWithContinuation)
+            return std::nullopt;
+        return Value::from_smi(instruction.operands()[0].value);
+    }
+
     bool CoreBytecodeTranslator::lower_operator(
         Block *block, const BytecodeInstruction &instruction,
         size_t managed_guard_count, State &state,
@@ -844,6 +854,12 @@ namespace cl::jit
                 emit_unsupported(block, instruction, state);
                 return false;
             }
+        }
+        if(auto rhs = operator_immediate(instruction);
+           rhs && ShapeKey::from_value(*rhs) != cache.operand_shape_keys[1])
+        {
+            emit_unsupported(block, instruction, state);
+            return false;
         }
         if(cache.empty() || (reflectable && cache.trusted_handler.is_null()))
         {
@@ -898,12 +914,10 @@ namespace cl::jit
         std::vector<ProgramValueRef> &outputs)
     {
         const TrustedHandlerMetadata &metadata = cache.trusted_handler_metadata;
-        // An immediate operand is absent from sources. Bail out before
-        // accessing the typed target if the call would be incomplete.
+        const size_t arity = instruction.sources().size() +
+                             operator_immediate(instruction).has_value();
         // Compiled frames cannot catch locally yet.
-        if(cache.trusted_handler.is_null() ||
-           instruction.sources().size() !=
-               static_cast<size_t>(metadata.arity) ||
+        if(arity != static_cast<size_t>(metadata.arity) ||
            (has_trusted_handler_effects(metadata.effects,
                                         TrustedHandlerEffects::MayRaise) &&
             code_object_.find_exception_handler(instruction.pc_offset())))
@@ -926,7 +940,9 @@ namespace cl::jit
     {
         SnapshotRef snapshot =
             emit_snapshot(block, instruction.pc_offset(), state);
-        for(size_t index = 0; index < guarded_argument_count; ++index)
+        const size_t dynamic_count =
+            std::min(guarded_argument_count, instruction.sources().size());
+        for(size_t index = 0; index < dynamic_count; ++index)
         {
             BytecodeValueLocation source = instruction.sources()[index];
             ProgramValueRef value = state_tracker_.value_at(state, source);
@@ -951,29 +967,32 @@ namespace cl::jit
             }
         }
 
-        for(size_t index = 0; index < guarded_argument_count; ++index)
-        {
+        auto guard_lookup = [&](size_t index, ProgramValueRef value) {
             ValidityCell *validity = cache.operand_lookup_validity_cells[index];
-            if(validity == nullptr ||
-               validity->dependency_mutability() ==
-                   ValidityCellDependencyMutability::Immutable)
-            {
-                continue;
-            }
-            BytecodeValueLocation source = instruction.sources()[index];
-            ProgramValueRef value = state_tracker_.value_at(state, source);
-            ValidityCellGuardInstruction guard =
+            if(!validity || validity->dependency_mutability() ==
+                                ValidityCellDependencyMutability::Immutable)
+                return value;
+            return ProgramValueRef(
                 builder_.emplace_instruction<ValidityCellGuardInstruction>(
-                    block, tagged(value), snapshot, validity);
-            state_tracker_.replace_value(state, value, ProgramValueRef(guard));
+                    block, tagged(value), snapshot, validity));
+        };
+        for(size_t index = 0; index < dynamic_count; ++index)
+        {
+            ProgramValueRef value =
+                state_tracker_.value_at(state, instruction.sources()[index]);
+            ProgramValueRef checked = guard_lookup(index, value);
+            if(checked != value)
+                state_tracker_.replace_value(state, value, checked);
         }
 
         std::vector<TaggedValueRef> arguments;
-        arguments.reserve(instruction.sources().size());
+        auto rhs = operator_immediate(instruction);
+        arguments.reserve(instruction.sources().size() + rhs.has_value());
         for(BytecodeValueLocation source: instruction.sources())
-        {
             arguments.push_back(tagged(state_tracker_.value_at(state, source)));
-        }
+        if(rhs)
+            arguments.push_back(
+                tagged(guard_lookup(1, emit_constant(block, *rhs))));
         return arguments;
     }
 
