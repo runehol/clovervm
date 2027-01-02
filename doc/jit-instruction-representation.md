@@ -653,13 +653,14 @@ BinaryComparisonF64 (EqualF64, NotEqualF64, LessF64, LessEqualF64,
     lhs: ProgramValue(F64)
     rhs: ProgramValue(F64)
 
-BinaryArithmeticSMIWithSnapshot (currently AddSMI)
+BinaryArithmeticSMIWithSnapshot (AddSMI, SubSMI, MulSMI, RShiftSMI, LShiftSMI,
+                                 FloorDivSMI, ModSMI)
     result: ProgramValue(TaggedValue)
     lhs: ProgramValue(TaggedValue)
     rhs: ProgramValue(TaggedValue)
     snapshot: Snapshot
 
-BinaryArithmeticSMIWithSideExit (currently AddSMIWithSideExit)
+BinaryArithmeticSMIWithSideExit (same operations with the WithSideExit suffix)
     result: ProgramValue(TaggedValue)
     lhs: ProgramValue(TaggedValue)
     rhs: ProgramValue(TaggedValue)
