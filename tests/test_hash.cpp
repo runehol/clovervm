@@ -149,11 +149,11 @@ TEST(Hash, NoneHashResolverGuardsReceiverAndArity)
         &context.vm(), none_key, unused_key, TrustedHandlerOperandOrder::Normal,
         TrustedHandlerArity::Unary);
     ASSERT_TRUE(resolution.has_trusted_handler());
-    ASSERT_EQ(TrustedHandlerArity::Unary, resolution.arity);
+    ASSERT_EQ(TrustedHandlerArity::Unary, resolution.metadata().arity);
     EXPECT_EQ(Value::from_smi(4238894112),
-              resolution.unary(context.thread(), Value::None()));
+              resolution.unary()(context.thread(), Value::None()));
     auto metadata = context.vm().trusted_handler_metadata(
-        erase_trusted_handler_target(resolution.unary));
+        erase_trusted_handler_target(resolution.unary()));
     ASSERT_TRUE(metadata.has_value());
     EXPECT_EQ(TrustedHandlerArity::Unary, metadata->arity);
     EXPECT_EQ(TrustedHandlerEffects::None, metadata->effects);
@@ -347,9 +347,9 @@ TEST(Hash, TupleHashResolverGuardsReceiverOrderAndArity)
         &context.vm(), key, unused, TrustedHandlerOperandOrder::Normal,
         TrustedHandlerArity::Unary);
     ASSERT_TRUE(resolution.has_trusted_handler());
-    EXPECT_EQ(TrustedHandlerArity::Unary, resolution.arity);
+    EXPECT_EQ(TrustedHandlerArity::Unary, resolution.metadata().arity);
     auto metadata = context.vm().trusted_handler_metadata(
-        erase_trusted_handler_target(resolution.unary));
+        erase_trusted_handler_target(resolution.unary()));
     ASSERT_TRUE(metadata.has_value());
     EXPECT_EQ(TrustedHandlerArity::Unary, metadata->arity);
     EXPECT_EQ(TrustedHandlerEffects::Allocate |
@@ -359,7 +359,7 @@ TEST(Hash, TupleHashResolverGuardsReceiverOrderAndArity)
                   TrustedHandlerEffects::CallPython,
               metadata->effects);
     EXPECT_EQ(TrustedHandlerSemantics::Generic, metadata->semantics);
-    Value hash = resolution.unary(context.thread(), tuple.raw_value());
+    Value hash = resolution.unary()(context.thread(), tuple.raw_value());
     ASSERT_TRUE(hash.is_smi());
     EXPECT_GE(hash.get_smi(), 0);
     EXPECT_LT(hash.get_smi(), clover_hash_modulus);

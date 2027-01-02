@@ -71,9 +71,9 @@ TEST(TrustedHandler, DefinitionRegistersMetadata)
     EXPECT_EQ(TrustedHandlerSemantics::Add, metadata->semantics);
 
     TrustedResolution resolution = TestHandler::resolution();
-    EXPECT_EQ(TrustedResolutionKind::TrustedHandler, resolution.kind);
-    EXPECT_EQ(TrustedHandlerArity::Binary, resolution.arity);
-    EXPECT_EQ(test_binary_handler, resolution.binary);
+    EXPECT_EQ(TrustedResolutionKind::TrustedHandler, resolution.kind());
+    EXPECT_EQ(TrustedHandlerArity::Binary, resolution.metadata().arity);
+    EXPECT_EQ(test_binary_handler, resolution.binary());
 }
 
 TEST(TrustedHandler, CallPythonImpliesAllocationMutationAndSafepoints)

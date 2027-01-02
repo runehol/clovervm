@@ -1355,7 +1355,7 @@ TEST(BigInt, TrueDivisionTrustedHandlersAndCacheReplay)
                                  TrustedHandlerArity::Binary);
                     ASSERT_TRUE(resolution.has_trusted_handler());
                     auto metadata = context.vm().trusted_handler_metadata(
-                        erase_trusted_handler_target(resolution.binary));
+                        erase_trusted_handler_target(resolution.binary()));
                     ASSERT_TRUE(metadata.has_value());
                     EXPECT_EQ(TrustedHandlerArity::Binary, metadata->arity);
                     EXPECT_EQ(TrustedHandlerEffects::Allocate |
@@ -1370,8 +1370,8 @@ TEST(BigInt, TrueDivisionTrustedHandlersAndCacheReplay)
                     {
                         StackRoot<Value> result(
                             context.thread(),
-                            resolution.binary(context.thread(), a.value(),
-                                              b.value()));
+                            resolution.binary()(context.thread(), a.value(),
+                                                b.value()));
                         ASSERT_TRUE(has_native_layout<Float>(result.value()));
                         EXPECT_EQ(expected,
                                   native_cast<Float>(result.value())->value());

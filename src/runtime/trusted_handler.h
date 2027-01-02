@@ -144,72 +144,64 @@ namespace cl
         KnownNotImplementedSkipMethod,
     };
 
-    struct TrustedResolution
+    class TrustedResolution
     {
-        TrustedResolutionKind kind =
-            TrustedResolutionKind::NoTrustedHandlerCallUntrusted;
-        TrustedHandlerArity arity = TrustedHandlerArity::None;
-        TrustedHandlerMetadata metadata{};
-
-        union
-        {
-            UnaryHandler unary;
-            BinaryHandler binary;
-            TernaryHandler ternary;
-        };
-
-        TrustedResolution() : unary(nullptr) {}
-
+    public:
         static TrustedResolution no_trusted_handler_call_untrusted()
         {
-            return TrustedResolution();
-        }
-
-        static TrustedResolution call_trusted(UnaryHandler handler)
-        {
-            TrustedResolution resolution;
-            resolution.kind = TrustedResolutionKind::TrustedHandler;
-            resolution.arity = TrustedHandlerArity::Unary;
-            resolution.unary = handler;
-            return resolution;
-        }
-
-        static TrustedResolution call_trusted(BinaryHandler handler)
-        {
-            TrustedResolution resolution;
-            resolution.kind = TrustedResolutionKind::TrustedHandler;
-            resolution.arity = TrustedHandlerArity::Binary;
-            resolution.binary = handler;
-            return resolution;
-        }
-
-        static TrustedResolution call_trusted(TernaryHandler handler)
-        {
-            TrustedResolution resolution;
-            resolution.kind = TrustedResolutionKind::TrustedHandler;
-            resolution.arity = TrustedHandlerArity::Ternary;
-            resolution.ternary = handler;
-            return resolution;
-        }
-
-        template <TrustedHandlerFunction Target>
-        static TrustedResolution call_registered(Target handler)
-        {
-            return call_trusted(handler);
+            return TrustedResolution(
+                TrustedResolutionKind::NoTrustedHandlerCallUntrusted);
         }
 
         static TrustedResolution known_not_implemented_skip_method()
         {
-            TrustedResolution resolution;
-            resolution.kind =
-                TrustedResolutionKind::KnownNotImplementedSkipMethod;
-            return resolution;
+            return TrustedResolution(
+                TrustedResolutionKind::KnownNotImplementedSkipMethod);
         }
 
+        TrustedResolutionKind kind() const { return kind_; }
         bool has_trusted_handler() const
         {
-            return kind == TrustedResolutionKind::TrustedHandler;
+            return kind_ == TrustedResolutionKind::TrustedHandler;
         }
+        TrustedHandlerMetadata metadata() const { return metadata_; }
+        UnaryHandler unary() const { return unary_; }
+        BinaryHandler binary() const { return binary_; }
+        TernaryHandler ternary() const { return ternary_; }
+
+    private:
+        template <auto, TrustedHandlerEffects, TrustedHandlerSemantics>
+        friend class TrustedHandlerDefinition;
+
+        explicit TrustedResolution(TrustedResolutionKind kind)
+            : kind_(kind), unary_(nullptr)
+        {
+        }
+
+        template <TrustedHandlerFunction Target>
+        TrustedResolution(Target target, TrustedHandlerEffects effects,
+                          TrustedHandlerSemantics semantics)
+            : kind_(TrustedResolutionKind::TrustedHandler),
+              metadata_{trusted_handler_arity(target), effects, semantics}
+        {
+            if constexpr(TrustedHandlerFunctionTraits<Target>::arity ==
+                         TrustedHandlerArity::Unary)
+                unary_ = target;
+            else if constexpr(TrustedHandlerFunctionTraits<Target>::arity ==
+                              TrustedHandlerArity::Binary)
+                binary_ = target;
+            else
+                ternary_ = target;
+        }
+
+        TrustedResolutionKind kind_;
+        TrustedHandlerMetadata metadata_{};
+        union
+        {
+            UnaryHandler unary_;
+            BinaryHandler binary_;
+            TernaryHandler ternary_;
+        };
     };
 
     template <auto Target, TrustedHandlerEffects Effects,
@@ -232,10 +224,7 @@ namespace cl
 
         static TrustedResolution resolution()
         {
-            TrustedResolution result =
-                TrustedResolution::call_registered(Target);
-            result.metadata = {arity, effects, semantics};
-            return result;
+            return TrustedResolution(Target, effects, semantics);
         }
     };
 

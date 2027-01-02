@@ -3362,14 +3362,14 @@ TEST(Interpreter, int_abs_resolver_selects_trusted_smi_and_bool_handlers)
             ShapeKey::from_value(Value::not_present()),
             TrustedHandlerOperandOrder::Normal, TrustedHandlerArity::Unary);
         ASSERT_TRUE(resolution.has_trusted_handler());
-        EXPECT_EQ(TrustedHandlerArity::Unary, resolution.arity);
-        Value result = resolution.unary(test_context.thread(), value);
+        EXPECT_EQ(TrustedHandlerArity::Unary, resolution.metadata().arity);
+        Value result = resolution.unary()(test_context.thread(), value);
         EXPECT_EQ(value.is_smi() ? Value::from_smi(3)
                                  : Value::from_smi(value == Value::True()),
                   result);
         ASSERT_TRUE(test_context.vm()
                         .trusted_handler_metadata(
-                            erase_trusted_handler_target(resolution.unary))
+                            erase_trusted_handler_target(resolution.unary()))
                         .has_value());
     }
 }
@@ -13175,9 +13175,9 @@ TEST(Interpreter, int_bool_resolver_registers_allocation_free_exact_handlers)
                           value == boxed_zero.value()
                       ? Value::False()
                       : Value::True(),
-                  resolution.unary(context.thread(), value));
+                  resolution.unary()(context.thread(), value));
         auto metadata = context.vm().trusted_handler_metadata(
-            erase_trusted_handler_target(resolution.unary));
+            erase_trusted_handler_target(resolution.unary()));
         ASSERT_TRUE(metadata.has_value());
         EXPECT_EQ(TrustedHandlerEffects::None, metadata->effects);
     }
@@ -15666,8 +15666,8 @@ TEST(Interpreter, sequence_ordering_resolvers_preserve_operand_order)
                 bool expected =
                     order == TrustedHandlerOperandOrder::Normal ? less : !less;
                 EXPECT_EQ(expected ? Value::True() : Value::False(),
-                          resolution.binary(context.thread(), left.value(),
-                                            right.value()));
+                          resolution.binary()(context.thread(), left.value(),
+                                              right.value()));
             }
             EXPECT_FALSE(resolver(&context.vm(),
                                   ShapeKey::from_value(left.value()),

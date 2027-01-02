@@ -638,14 +638,14 @@ namespace cl
                                     vm, operand0_shape_key, operand1_shape_key,
                                     TrustedHandlerOperandOrder::Normal,
                                     TrustedHandlerArity::Unary);
-                            switch(resolution.kind)
+                            switch(resolution.kind())
                             {
                                 case TrustedResolutionKind::
                                     NoTrustedHandlerCallUntrusted:
                                     break;
 
                                 case TrustedResolutionKind::TrustedHandler:
-                                    assert(resolution.arity ==
+                                    assert(resolution.metadata().arity ==
                                            TrustedHandlerArity::Unary);
                                     trusted_resolution = resolution;
                                     break;
@@ -809,14 +809,15 @@ namespace cl
                                     trusted_handler_operand_order_for(
                                         operand_order),
                                     requested_arity);
-                            switch(resolution.kind)
+                            switch(resolution.kind())
                             {
                                 case TrustedResolutionKind::
                                     NoTrustedHandlerCallUntrusted:
                                     break;
 
                                 case TrustedResolutionKind::TrustedHandler:
-                                    assert(resolution.arity == requested_arity);
+                                    assert(resolution.metadata().arity ==
+                                           requested_arity);
                                     trusted_resolution = resolution;
                                     break;
 

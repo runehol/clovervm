@@ -495,11 +495,11 @@ TEST(ByteArray, AllComparisonCachesAndReflectedHandlersPreserveOrdering)
                         TrustedHandlerOperandOrder::Reflected,
                         TrustedHandlerArity::Binary);
                     ASSERT_TRUE(resolution.has_trusted_handler());
-                    EXPECT_EQ(
-                        expected[op] ? Value::True() : Value::False(),
-                        resolution.binary(thread, left.value(), right.value()));
+                    EXPECT_EQ(expected[op] ? Value::True() : Value::False(),
+                              resolution.binary()(thread, left.value(),
+                                                  right.value()));
                     auto metadata = context.vm().trusted_handler_metadata(
-                        erase_trusted_handler_target(resolution.binary));
+                        erase_trusted_handler_target(resolution.binary()));
                     ASSERT_TRUE(metadata.has_value());
                     EXPECT_EQ(TrustedHandlerEffects::None, metadata->effects);
                     continue;

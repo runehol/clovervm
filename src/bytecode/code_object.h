@@ -180,20 +180,20 @@ namespace cl
 
         static TrustedHandler from_resolution(TrustedResolution resolution)
         {
-            assert(resolution.kind == TrustedResolutionKind::TrustedHandler);
+            assert(resolution.has_trusted_handler());
             TrustedHandler pointer;
-            switch(resolution.arity)
+            switch(resolution.metadata().arity)
             {
                 case TrustedHandlerArity::Unary:
-                    pointer.unary = resolution.unary;
+                    pointer.unary = resolution.unary();
                     return pointer;
 
                 case TrustedHandlerArity::Binary:
-                    pointer.binary = resolution.binary;
+                    pointer.binary = resolution.binary();
                     return pointer;
 
                 case TrustedHandlerArity::Ternary:
-                    pointer.ternary = resolution.ternary;
+                    pointer.ternary = resolution.ternary();
                     return pointer;
 
                 case TrustedHandlerArity::None:
@@ -389,12 +389,12 @@ namespace cl
                              ValidityCell *operand0_lookup_validity_cell,
                              ValidityCell *operand1_lookup_validity_cell)
         {
-            assert(resolution.kind == TrustedResolutionKind::TrustedHandler);
+            assert(resolution.has_trusted_handler());
             OperatorInlineCache cache;
             cache.populate_binary_shapes(operand0_shape_key,
                                          operand1_shape_key);
             cache.trusted_handler = TrustedHandler::from_resolution(resolution);
-            cache.trusted_handler_metadata = resolution.metadata;
+            cache.trusted_handler_metadata = resolution.metadata();
             cache.operand_lookup_validity_cells[0] =
                 operand0_lookup_validity_cell;
             cache.operand_lookup_validity_cells[1] =

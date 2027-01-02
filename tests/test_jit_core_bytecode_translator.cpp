@@ -855,8 +855,8 @@ namespace cl::jit
             ShapeKey float_shape_key = ShapeKey::from_shape(float_shape);
             fixture.context.vm().register_trusted_handler(
                 test_translated_trusted_handler,
-                test_case.resolution.metadata.effects,
-                test_case.resolution.metadata.semantics);
+                test_case.resolution.metadata().effects,
+                test_case.resolution.metadata().semantics);
             code_object->inline_caches.operator_caches[0] =
                 OperatorInlineCache::trusted_handler_call(
                     float_shape_key, float_shape_key, test_case.resolution,
