@@ -152,12 +152,10 @@ TEST(Hash, NoneHashResolverGuardsReceiverAndArity)
     ASSERT_EQ(TrustedHandlerArity::Unary, resolution.metadata().arity);
     EXPECT_EQ(Value::from_smi(4238894112),
               resolution.unary()(context.thread(), Value::None()));
-    auto metadata = context.vm().trusted_handler_metadata(
-        erase_trusted_handler_target(resolution.unary()));
-    ASSERT_TRUE(metadata.has_value());
-    EXPECT_EQ(TrustedHandlerArity::Unary, metadata->arity);
-    EXPECT_EQ(TrustedHandlerEffects::None, metadata->effects);
-    EXPECT_EQ(TrustedHandlerSemantics::Generic, metadata->semantics);
+    const TrustedHandlerMetadata metadata = resolution.metadata();
+    EXPECT_EQ(TrustedHandlerArity::Unary, metadata.arity);
+    EXPECT_EQ(TrustedHandlerEffects::None, metadata.effects);
+    EXPECT_EQ(TrustedHandlerSemantics::Generic, metadata.semantics);
 
     EXPECT_FALSE(code->trusted_handler_resolver(
                          &context.vm(),
@@ -348,17 +346,15 @@ TEST(Hash, TupleHashResolverGuardsReceiverOrderAndArity)
         TrustedHandlerArity::Unary);
     ASSERT_TRUE(resolution.has_trusted_handler());
     EXPECT_EQ(TrustedHandlerArity::Unary, resolution.metadata().arity);
-    auto metadata = context.vm().trusted_handler_metadata(
-        erase_trusted_handler_target(resolution.unary()));
-    ASSERT_TRUE(metadata.has_value());
-    EXPECT_EQ(TrustedHandlerArity::Unary, metadata->arity);
+    const TrustedHandlerMetadata metadata = resolution.metadata();
+    EXPECT_EQ(TrustedHandlerArity::Unary, metadata.arity);
     EXPECT_EQ(TrustedHandlerEffects::Allocate |
                   TrustedHandlerEffects::MayEnterSafepoint |
                   TrustedHandlerEffects::MayRaise |
                   TrustedHandlerEffects::MutateExistingObjects |
                   TrustedHandlerEffects::CallPython,
-              metadata->effects);
-    EXPECT_EQ(TrustedHandlerSemantics::Generic, metadata->semantics);
+              metadata.effects);
+    EXPECT_EQ(TrustedHandlerSemantics::Generic, metadata.semantics);
     Value hash = resolution.unary()(context.thread(), tuple.raw_value());
     ASSERT_TRUE(hash.is_smi());
     EXPECT_GE(hash.get_smi(), 0);

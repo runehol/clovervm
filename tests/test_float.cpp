@@ -160,13 +160,11 @@ namespace cl
                              ShapeKey::from_value(right.value()), order,
                              TrustedHandlerArity::Binary);
                 ASSERT_TRUE(resolution.has_trusted_handler());
-                auto metadata = context.vm().trusted_handler_metadata(
-                    erase_trusted_handler_target(resolution.binary()));
-                ASSERT_TRUE(metadata.has_value());
+                const TrustedHandlerMetadata metadata = resolution.metadata();
                 EXPECT_EQ(TrustedHandlerEffects::Allocate |
                               TrustedHandlerEffects::MayRaise,
-                          metadata->effects);
-                EXPECT_EQ(operation.semantics, metadata->semantics);
+                          metadata.effects);
+                EXPECT_EQ(operation.semantics, metadata.semantics);
                 StackRoot<TValue<Function>> function(
                     context.thread(), TValue<Function>::from_value_assumed(
                                           context.run_file(operation.source)));
@@ -238,13 +236,11 @@ namespace cl
                                            TrustedHandlerOperandOrder::Normal,
                                            TrustedHandlerArity::Binary);
                 ASSERT_TRUE(resolution.has_trusted_handler());
-                auto metadata = context.vm().trusted_handler_metadata(
-                    erase_trusted_handler_target(resolution.binary()));
-                ASSERT_TRUE(metadata.has_value());
+                const TrustedHandlerMetadata metadata = resolution.metadata();
                 EXPECT_EQ(
                     operation.raises_without_heap_integer,
                     has_trusted_handler_effects(
-                        metadata->effects, TrustedHandlerEffects::MayRaise));
+                        metadata.effects, TrustedHandlerEffects::MayRaise));
             }
         }
     }
@@ -354,13 +350,12 @@ namespace cl
                         EXPECT_EQ(int_method.get_ptr<Function>(),
                                   cache.function);
                     }
-                    auto metadata = context.vm().trusted_handler_metadata(
-                        erase_trusted_handler_target(resolution.binary()));
-                    ASSERT_TRUE(metadata.has_value());
-                    EXPECT_EQ(TrustedHandlerEffects::None, metadata->effects);
+                    const TrustedHandlerMetadata metadata =
+                        resolution.metadata();
+                    EXPECT_EQ(TrustedHandlerEffects::None, metadata.effects);
                     EXPECT_EQ(not_equal ? TrustedHandlerSemantics::NotEqual
                                         : TrustedHandlerSemantics::Equal,
-                              metadata->semantics);
+                              metadata.semantics);
                 }
             }
             StackRoot<Value> int_subclass(
@@ -489,13 +484,12 @@ namespace cl
                         ShapeKey::from_value(right.value()), order,
                         TrustedHandlerArity::Binary);
                     ASSERT_TRUE(resolution.has_trusted_handler());
-                    auto metadata = context.vm().trusted_handler_metadata(
-                        erase_trusted_handler_target(resolution.binary()));
-                    ASSERT_TRUE(metadata.has_value());
-                    EXPECT_EQ(TrustedHandlerEffects::None, metadata->effects);
+                    const TrustedHandlerMetadata metadata =
+                        resolution.metadata();
+                    EXPECT_EQ(TrustedHandlerEffects::None, metadata.effects);
                     EXPECT_EQ(reflected ? method.reflected_semantics
                                         : method.semantics,
-                              metadata->semantics);
+                              metadata.semantics);
                     for(int replay = 0; replay < 3; ++replay)
                         EXPECT_EQ(expected, resolution.binary()(
                                                 context.thread(), left.value(),
@@ -779,10 +773,8 @@ True
         const OperatorInlineCache &cache =
             hash_code->inline_caches.operator_caches[0];
         ASSERT_FALSE(cache.trusted_handler.is_null());
-        auto metadata = context.vm().trusted_handler_metadata(
-            cache.trusted_handler.target(TrustedHandlerArity::Unary));
-        ASSERT_TRUE(metadata.has_value());
-        EXPECT_EQ(TrustedHandlerEffects::None, metadata->effects);
+        const TrustedHandlerMetadata &metadata = cache.trusted_handler_metadata;
+        EXPECT_EQ(TrustedHandlerEffects::None, metadata.effects);
         EXPECT_EQ(Value::True(), context.run_file(LR"(
 class F(float):
     pass
@@ -851,10 +843,8 @@ True
             ASSERT_TRUE(resolution.has_trusted_handler());
             EXPECT_EQ(expected,
                       resolution.unary()(context.thread(), value.value()));
-            auto metadata = context.vm().trusted_handler_metadata(
-                erase_trusted_handler_target(resolution.unary()));
-            ASSERT_TRUE(metadata.has_value());
-            EXPECT_EQ(TrustedHandlerEffects::None, metadata->effects);
+            const TrustedHandlerMetadata metadata = resolution.metadata();
+            EXPECT_EQ(TrustedHandlerEffects::None, metadata.effects);
         }
         StackRoot<Value> subclass(
             context.thread(),

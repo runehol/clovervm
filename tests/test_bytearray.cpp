@@ -314,15 +314,13 @@ TEST(ByteArray, SliceSetterCacheCopiesStoredPayloadWithoutAllocating)
         ASSERT_EQ(1u, code->inline_caches.operator_caches.size());
         const auto &cache = code->inline_caches.operator_caches[0];
         ASSERT_FALSE(cache.trusted_handler.is_null());
-        auto metadata = context.vm().trusted_handler_metadata(
-            cache.trusted_handler.target(TrustedHandlerArity::Ternary));
-        ASSERT_TRUE(metadata.has_value());
+        const TrustedHandlerMetadata &metadata = cache.trusted_handler_metadata;
         EXPECT_EQ(TrustedHandlerEffects::MayRaise |
                       TrustedHandlerEffects::MutateExistingObjects |
                       TrustedHandlerEffects::Allocate |
                       TrustedHandlerEffects::MayEnterSafepoint |
                       TrustedHandlerEffects::CallPython,
-                  metadata->effects);
+                  metadata.effects);
         target.extract()->items.resize(thread, target.extract(), 2);
         target.extract()->items[1] = 'B';
         context.vm().clear_safepoint_request();
@@ -383,15 +381,12 @@ TEST(ByteArray, ItemOperatorsCacheSmiAndSliceHandlers)
                                          ->inline_caches.operator_caches;
                 ASSERT_EQ(1u, caches.size());
                 ASSERT_FALSE(caches[0].trusted_handler.is_null());
-                auto metadata = context.vm().trusted_handler_metadata(
-                    caches[0].trusted_handler.target(
-                        set ? TrustedHandlerArity::Ternary
-                            : TrustedHandlerArity::Binary));
-                ASSERT_TRUE(metadata.has_value());
+                const TrustedHandlerMetadata &metadata =
+                    caches[0].trusted_handler_metadata;
                 EXPECT_EQ(set || std::wstring(body).find(L"del a[k]") !=
                                      std::wstring::npos,
                           has_trusted_handler_effects(
-                              metadata->effects,
+                              metadata.effects,
                               TrustedHandlerEffects::MutateExistingObjects));
                 EXPECT_TRUE(
                     caches[0].matches_binary(target.value(), key.value()));
@@ -498,20 +493,17 @@ TEST(ByteArray, AllComparisonCachesAndReflectedHandlersPreserveOrdering)
                     EXPECT_EQ(expected[op] ? Value::True() : Value::False(),
                               resolution.binary()(thread, left.value(),
                                                   right.value()));
-                    auto metadata = context.vm().trusted_handler_metadata(
-                        erase_trusted_handler_target(resolution.binary()));
-                    ASSERT_TRUE(metadata.has_value());
-                    EXPECT_EQ(TrustedHandlerEffects::None, metadata->effects);
+                    const TrustedHandlerMetadata metadata =
+                        resolution.metadata();
+                    EXPECT_EQ(TrustedHandlerEffects::None, metadata.effects);
                     continue;
                 }
                 ASSERT_FALSE(caches[0].trusted_handler.is_null());
                 EXPECT_TRUE(
                     caches[0].matches_binary(left.value(), right.value()));
-                auto metadata = context.vm().trusted_handler_metadata(
-                    caches[0].trusted_handler.target(
-                        TrustedHandlerArity::Binary));
-                ASSERT_TRUE(metadata.has_value());
-                EXPECT_EQ(TrustedHandlerEffects::None, metadata->effects);
+                const TrustedHandlerMetadata &metadata =
+                    caches[0].trusted_handler_metadata;
+                EXPECT_EQ(TrustedHandlerEffects::None, metadata.effects);
             }
         }
     }

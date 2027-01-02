@@ -1354,16 +1354,15 @@ TEST(BigInt, TrueDivisionTrustedHandlersAndCacheReplay)
                                  ShapeKey::from_value(b.value()), order,
                                  TrustedHandlerArity::Binary);
                     ASSERT_TRUE(resolution.has_trusted_handler());
-                    auto metadata = context.vm().trusted_handler_metadata(
-                        erase_trusted_handler_target(resolution.binary()));
-                    ASSERT_TRUE(metadata.has_value());
-                    EXPECT_EQ(TrustedHandlerArity::Binary, metadata->arity);
+                    const TrustedHandlerMetadata metadata =
+                        resolution.metadata();
+                    EXPECT_EQ(TrustedHandlerArity::Binary, metadata.arity);
                     EXPECT_EQ(TrustedHandlerEffects::Allocate |
                                   TrustedHandlerEffects::MayRaise,
-                              metadata->effects);
+                              metadata.effects);
                     EXPECT_EQ(reverse ? TrustedHandlerSemantics::RTrueDiv
                                       : TrustedHandlerSemantics::TrueDiv,
-                              metadata->semantics);
+                              metadata.semantics);
                     double expected = reverse ? right.number / left.number
                                               : left.number / right.number;
                     for(int replay = 0; replay < 3; ++replay)

@@ -54,58 +54,29 @@ TEST(TrustedHandler, CacheCarriesResolutionMetadataUntilCleared)
     EXPECT_EQ(TrustedHandlerMetadata{}, cache.trusted_handler_metadata);
 }
 
-TEST(TrustedHandler, DefinitionRegistersMetadata)
+TEST(TrustedHandler, SharedTargetPreservesDistinctResolutionEffects)
 {
-    VirtualMachine vm;
-
-    TestHandler::register_with(vm);
-    TestHandler::register_with(vm);
-
-    std::optional<TrustedHandlerMetadata> metadata =
-        vm.trusted_handler_metadata(
-            erase_trusted_handler_target(test_binary_handler));
-    ASSERT_TRUE(metadata.has_value());
-    EXPECT_EQ(TrustedHandlerArity::Binary, metadata->arity);
-    EXPECT_EQ(TrustedHandlerEffects::Allocate | TrustedHandlerEffects::MayRaise,
-              metadata->effects);
-    EXPECT_EQ(TrustedHandlerSemantics::Add, metadata->semantics);
-
-    TrustedResolution resolution = TestHandler::resolution();
-    EXPECT_EQ(TrustedResolutionKind::TrustedHandler, resolution.kind());
-    EXPECT_EQ(TrustedHandlerArity::Binary, resolution.metadata().arity);
-    EXPECT_EQ(test_binary_handler, resolution.binary());
-}
-
-TEST(TrustedHandler, CallPythonImpliesAllocationMutationAndSafepoints)
-{
-    VirtualMachine vm;
-    constexpr TrustedHandlerEffects effects =
-        TrustedHandlerEffects::CallPython | TrustedHandlerEffects::Allocate |
-        TrustedHandlerEffects::MutateExistingObjects |
-        TrustedHandlerEffects::MayEnterSafepoint;
-    vm.register_trusted_handler(test_binary_handler,
-                                TrustedHandlerEffects::CallPython);
-    vm.register_trusted_handler(test_binary_handler, effects);
-
-    auto metadata = vm.trusted_handler_metadata(
-        erase_trusted_handler_target(test_binary_handler));
-    ASSERT_TRUE(metadata.has_value());
-    EXPECT_EQ(effects, metadata->effects);
-}
-
-TEST(TrustedHandlerDeathTest, ConflictingRegistrationIsFatal)
-{
-    EXPECT_DEATH(
-        {
-            VirtualMachine vm;
-            vm.register_trusted_handler(test_binary_handler,
-                                        TrustedHandlerEffects::None,
-                                        TrustedHandlerSemantics::Add);
-            vm.register_trusted_handler(test_binary_handler,
-                                        TrustedHandlerEffects::MayRaise,
-                                        TrustedHandlerSemantics::Add);
-        },
-        "conflicting trusted handler registration");
+    using Pure = TrustedHandlerDefinition<test_binary_handler,
+                                          TrustedHandlerEffects::None>;
+    using Reentrant =
+        TrustedHandlerDefinition<test_binary_handler,
+                                 TrustedHandlerEffects::CallPython>;
+    auto make_cache = [](TrustedResolution resolution) {
+        return OperatorInlineCache::trusted_handler_call(
+            ShapeKey::from_value(Value::from_smi(1)),
+            ShapeKey::from_value(Value::from_smi(2)), resolution, nullptr,
+            nullptr);
+    };
+    auto first = make_cache(Pure::resolution());
+    auto second = make_cache(Reentrant::resolution());
+    EXPECT_EQ(first.trusted_handler.binary, second.trusted_handler.binary);
+    EXPECT_EQ(TrustedHandlerEffects::None,
+              first.trusted_handler_metadata.effects);
+    EXPECT_EQ(TrustedHandlerEffects::CallPython |
+                  TrustedHandlerEffects::Allocate |
+                  TrustedHandlerEffects::MutateExistingObjects |
+                  TrustedHandlerEffects::MayEnterSafepoint,
+              second.trusted_handler_metadata.effects);
 }
 
 namespace
@@ -181,16 +152,6 @@ TEST(TrustedHandler,
         method.get_ptr<Function>()
             ->code_object.extract()
             ->trusted_handler_resolver = resolve_reenter_setitem;
-        context.vm().register_trusted_handler(
-            reenter_setitem, TrustedHandlerEffects::Allocate |
-                                 TrustedHandlerEffects::MayEnterSafepoint |
-                                 TrustedHandlerEffects::MayRaise |
-                                 TrustedHandlerEffects::CallPython);
-        context.vm().register_trusted_handler(
-            reenter_enter, TrustedHandlerEffects::Allocate |
-                               TrustedHandlerEffects::MayEnterSafepoint |
-                               TrustedHandlerEffects::MayRaise |
-                               TrustedHandlerEffects::CallPython);
         StackRoot<Value> receiver(thread, Value::None());
         // Construct through Python to exercise the normal class call boundary.
         StackRoot<TValue<Function>> factory(
@@ -295,10 +256,6 @@ class Target:
 Target()
 )"));
     ASSERT_FALSE(receiver.value().is_exception_marker());
-    context.vm().register_trusted_handler(check_published_caller,
-                                          TrustedHandlerEffects::CallPython);
-    context.vm().register_trusted_handler(check_published_binary_caller,
-                                          TrustedHandlerEffects::CallPython);
     for(auto name: {L"__neg__", L"__bool__", L"__getitem__", L"__delitem__",
                     L"__contains__"})
     {
@@ -389,11 +346,6 @@ Target()
     method.get_ptr<Function>()
         ->code_object.extract()
         ->trusted_handler_resolver = resolve_relocating_truth;
-    context.vm().register_trusted_handler(
-        relocating_truth, TrustedHandlerEffects::Allocate |
-                              TrustedHandlerEffects::MayEnterSafepoint |
-                              TrustedHandlerEffects::MayRaise |
-                              TrustedHandlerEffects::CallPython);
 
     StackRoot<TValue<Function>> exercise(
         thread, TValue<Function>::from_value_assumed(context.run_file(LR"(
