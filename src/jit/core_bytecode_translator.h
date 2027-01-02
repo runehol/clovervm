@@ -112,20 +112,53 @@ namespace cl::jit
                           TaggedValueRef dispatch_key,
                           std::span<const TaggedValueRef> arguments,
                           BytecodePCOffset return_pc);
-        struct UnarySMI
-        {
-        };
-        ProgramValueRef emit_unary_smi_operator(
-            Block *block, const BytecodeInstruction &instruction, State &state);
-        template <typename SmiOperation = void>
+        template <auto Specialize = nullptr>
         bool lower_operator(Block *block,
                             const BytecodeInstruction &instruction,
                             size_t managed_guard_count, State &state,
                             std::vector<ProgramValueRef> &outputs);
+        TaggedValueRef guard_smi_operand(Block *block,
+                                         const BytecodeInstruction &instruction,
+                                         size_t index, SnapshotRef snapshot,
+                                         State &state);
+        template <auto Emit>
+        static ProgramValueRef
+        unary_smi(CoreBytecodeTranslator &t, Block *block,
+                  const BytecodeInstruction &instruction, State &state);
+        template <auto Emit>
+        static ProgramValueRef
+        binary_smi(CoreBytecodeTranslator &t, Block *block,
+                   const BytecodeInstruction &instruction, State &state);
+
+        static ProgramValueRef emit_pos(CoreBytecodeTranslator &, Block *,
+                                        TaggedValueRef operand, SnapshotRef);
+        static ProgramValueRef emit_neg(CoreBytecodeTranslator &t, Block *block,
+                                        TaggedValueRef operand,
+                                        SnapshotRef snapshot);
+        static ProgramValueRef emit_invert(CoreBytecodeTranslator &t,
+                                           Block *block, TaggedValueRef operand,
+                                           SnapshotRef);
         template <typename Operation>
-        ProgramValueRef
-        emit_smi_operator(Block *block, const BytecodeInstruction &instruction,
-                          State &state);
+        static ProgramValueRef
+        emit_binary(CoreBytecodeTranslator &t, Block *block, TaggedValueRef lhs,
+                    TaggedValueRef rhs, SnapshotRef snapshot);
+
+        static constexpr auto emit_add = emit_binary<AddSMIInstruction>;
+        static constexpr auto emit_sub = emit_binary<SubSMIInstruction>;
+        static constexpr auto emit_mul = emit_binary<MulSMIInstruction>;
+        static constexpr auto emit_and = emit_binary<AndSMIInstruction>;
+        static constexpr auto emit_or = emit_binary<OrrSMIInstruction>;
+        static constexpr auto emit_xor = emit_binary<EorSMIInstruction>;
+        static constexpr auto emit_equal = emit_binary<EqualSMIInstruction>;
+        static constexpr auto emit_not_equal =
+            emit_binary<NotEqualSMIInstruction>;
+        static constexpr auto emit_less = emit_binary<LessSMIInstruction>;
+        static constexpr auto emit_less_equal =
+            emit_binary<LessEqualSMIInstruction>;
+        static constexpr auto emit_greater = emit_binary<GreaterSMIInstruction>;
+        static constexpr auto emit_greater_equal =
+            emit_binary<GreaterEqualSMIInstruction>;
+
         bool lower_cached_operator(Block *block,
                                    const BytecodeInstruction &instruction,
                                    const OperatorInlineCache &cache,
