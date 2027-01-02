@@ -297,6 +297,8 @@ CL_JIT_INSTRUCTION(UnboxF64, CL_JIT_IR_LEVELS(CoreMachineSSAMachine),
 #undef CL_JIT_UnboxF64_ATTRIBUTES
 #undef CL_JIT_UnboxF64_OPERANDS
 
+// A failed guard can resume an observable Python operation even when
+// the specialized result is dead. Only a proof can remove the check.
 #define CL_JIT_ShapeGuard_OPERANDS(fixed, variadic, snapshot_values)          \
     fixed(object, ProgramValue, TaggedValue)                                   \
     fixed(snapshot, Snapshot, None)
@@ -308,7 +310,8 @@ CL_JIT_INSTRUCTION(UnboxF64, CL_JIT_IR_LEVELS(CoreMachineSSAMachine),
 CL_JIT_INSTRUCTION_FAMILY(
     ShapeGuard, CL_JIT_IR_LEVELS(Core),
     CL_JIT_RESULT(ProgramValue, TaggedValue, ForwardingDef),
-    CL_JIT_EFFECT_BOUNDS(None, SideExit), CL_JIT_ShapeGuard_OPERANDS,
+    CL_JIT_EFFECT_BOUNDS_MAY_TWO(None, SideExit, ControlFlow),
+    CL_JIT_ShapeGuard_OPERANDS,
     CL_JIT_ShapeGuard_ATTRIBUTES, CL_JIT_ShapeGuard_SUBKINDS)
 #undef CL_JIT_ShapeGuard_ATTRIBUTES
 #undef CL_JIT_ShapeGuard_OPERANDS
@@ -327,7 +330,7 @@ CL_JIT_INSTRUCTION_FAMILY(ShapeGuardWithSideExit,
                           CL_JIT_IR_LEVELS(MachineSSAMachine),
                           CL_JIT_RESULT(ProgramValue, TaggedValue,
                                         ForwardingDef),
-                          CL_JIT_EFFECT_BOUNDS(None, SideExit),
+                          CL_JIT_EFFECT_BOUNDS_MAY_TWO(None, SideExit, ControlFlow),
                           CL_JIT_ShapeGuardWithSideExit_OPERANDS,
                           CL_JIT_ShapeGuardWithSideExit_ATTRIBUTES,
                           CL_JIT_ShapeGuardWithSideExit_SUBKINDS)
@@ -342,7 +345,7 @@ CL_JIT_INSTRUCTION_FAMILY(ShapeGuardWithSideExit,
 #define CL_JIT_ValueGuard_ATTRIBUTES(attribute)
 CL_JIT_INSTRUCTION(ValueGuard, CL_JIT_IR_LEVELS(Core),
                    CL_JIT_RESULT(ProgramValue, TaggedValue, ForwardingDef),
-                   CL_JIT_EFFECT_BOUNDS(None, SideExit),
+                   CL_JIT_EFFECT_BOUNDS_MAY_TWO(None, SideExit, ControlFlow),
                    CL_JIT_ValueGuard_OPERANDS, CL_JIT_ValueGuard_ATTRIBUTES)
 #undef CL_JIT_ValueGuard_ATTRIBUTES
 #undef CL_JIT_ValueGuard_OPERANDS
@@ -367,14 +370,7 @@ CL_JIT_INSTRUCTION(ValueGuardWithSideExit,
     fixed(snapshot, Snapshot, None)
 #define CL_JIT_ValidityCellGuard_ATTRIBUTES(attribute)                        \
     attribute(validity, ValidityCell)
-CL_JIT_INSTRUCTION(EliminableValidityCellGuard, CL_JIT_IR_LEVELS(Core),
-                   CL_JIT_RESULT(ProgramValue, TaggedValue, ForwardingDef),
-                   CL_JIT_EFFECT_BOUNDS(None, SideExit),
-                   CL_JIT_ValidityCellGuard_OPERANDS,
-                   CL_JIT_ValidityCellGuard_ATTRIBUTES)
-// A required check preserves a potentially observable lookup even when
-// the load using the checked value is dead.
-CL_JIT_INSTRUCTION(RequiredValidityCellGuard, CL_JIT_IR_LEVELS(Core),
+CL_JIT_INSTRUCTION(ValidityCellGuard, CL_JIT_IR_LEVELS(Core),
                    CL_JIT_RESULT(ProgramValue, TaggedValue, ForwardingDef),
                    CL_JIT_EFFECT_BOUNDS_MAY_TWO(None, SideExit, ControlFlow),
                    CL_JIT_ValidityCellGuard_OPERANDS,
@@ -405,7 +401,7 @@ CL_JIT_INSTRUCTION(ValidityCellGuardWithSideExit,
     attribute(expected_class, TaggedValueClass)
 CL_JIT_INSTRUCTION(InlineTagGuard, CL_JIT_IR_LEVELS(Core),
                    CL_JIT_RESULT(ProgramValue, TaggedValue, ForwardingDef),
-                   CL_JIT_EFFECT_BOUNDS(None, SideExit),
+                   CL_JIT_EFFECT_BOUNDS_MAY_TWO(None, SideExit, ControlFlow),
                    CL_JIT_InlineTagGuard_OPERANDS,
                    CL_JIT_InlineTagGuard_ATTRIBUTES)
 #undef CL_JIT_InlineTagGuard_ATTRIBUTES
@@ -421,7 +417,7 @@ CL_JIT_INSTRUCTION(InlineTagGuard, CL_JIT_IR_LEVELS(Core),
 CL_JIT_INSTRUCTION(InlineTagGuardWithSideExit,
                    CL_JIT_IR_LEVELS(MachineSSAMachine),
                    CL_JIT_RESULT(ProgramValue, TaggedValue, ForwardingDef),
-                   CL_JIT_EFFECT_BOUNDS(None, SideExit),
+                   CL_JIT_EFFECT_BOUNDS_MAY_TWO(None, SideExit, ControlFlow),
                    CL_JIT_InlineTagGuardWithSideExit_OPERANDS,
                    CL_JIT_InlineTagGuardWithSideExit_ATTRIBUTES)
 #undef CL_JIT_InlineTagGuardWithSideExit_ATTRIBUTES
@@ -480,26 +476,32 @@ CL_JIT_INSTRUCTION(PollWithRefMap, CL_JIT_IR_LEVELS(MachineSSAMachine),
 #define CL_JIT_NativeCall_OPERANDS(fixed, variadic, program_values)           \
     variadic(arguments, ProgramValue, TaggedValue)
 #define CL_JIT_NativeCall_ATTRIBUTES(attribute)                               \
-    attribute(target, TrustedHandlerTarget)
+    attribute(target, NativeCallTarget)
 #define CL_JIT_NativeCallWithRefMap_ATTRIBUTES(attribute)                     \
     CL_JIT_NativeCall_ATTRIBUTES(attribute)                                   \
     attribute(reference_map_id, ReferenceMapId)
+#define CL_JIT_NATIVE_CALL_EFFECTS(required)                                  \
+    (InstructionEffectBounds{EffectProfile::required,                         \
+                             EffectProfile::Allocate |                        \
+                                 EffectProfile::MutateExistingObjects |       \
+                                 EffectProfile::MayRaise |                    \
+                                 EffectProfile::CallPython |                  \
+                                 EffectProfile::MayEnterSafepoint})
 CL_JIT_INSTRUCTION(NativeCall, CL_JIT_IR_LEVELS(Core),
                    CL_JIT_RESULT(ProgramValue, TaggedValue, Def),
-                   CL_JIT_EFFECT_BOUNDS_MAY_THREE(MachineState, MachineState,
-                                                  CallPython, MayEnterSafepoint),
+                   CL_JIT_NATIVE_CALL_EFFECTS(None),
                    CL_JIT_NativeCall_OPERANDS, CL_JIT_NativeCall_ATTRIBUTES)
 CL_JIT_INSTRUCTION(NativeCallWithRefMap, CL_JIT_IR_LEVELS(MachineSSAMachine),
                    CL_JIT_RESULT(ProgramValue, TaggedValue, Def),
-                   CL_JIT_EFFECT_BOUNDS_MAY_THREE(MachineState, MachineState,
-                                                  CallPython, MayEnterSafepoint),
+                   CL_JIT_NATIVE_CALL_EFFECTS(MayEnterSafepoint),
                    CL_JIT_NativeCall_OPERANDS,
                    CL_JIT_NativeCallWithRefMap_ATTRIBUTES)
+#undef CL_JIT_NATIVE_CALL_EFFECTS
 #undef CL_JIT_NativeCallWithRefMap_ATTRIBUTES
-CL_JIT_INSTRUCTION(NoSafepointCall, CL_JIT_IR_LEVELS(CoreMachineSSAMachine),
+CL_JIT_INSTRUCTION(NoSafepointCall, CL_JIT_IR_LEVELS(MachineSSAMachine),
                    CL_JIT_RESULT(ProgramValue, TaggedValue, Def),
-                   CL_JIT_EFFECT_BOUNDS_MAY_TWO(MachineState, MachineState,
-                                                CallPython),
+                   CL_JIT_EFFECT_BOUNDS_MAY_THREE(None, Allocate,
+                                                  MutateExistingObjects, MayRaise),
                    CL_JIT_NativeCall_OPERANDS,
                    CL_JIT_NativeCall_ATTRIBUTES)
 #undef CL_JIT_NativeCall_ATTRIBUTES

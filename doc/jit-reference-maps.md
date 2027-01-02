@@ -10,10 +10,9 @@
 | Validated against | macOS ARM64 Debug and JIT Release at `494a8e30` (2027-01-01) |
 | Supersedes | N/A |
 
-**AArch64 executes polls and managed calls.** Each stop has a map at
+**AArch64 executes polls, managed calls and native calls.** Each stop has a map at
 its machine continuation. [Execution tests](../tests/test_aarch64_execution.cpp)
-exercise relocation in active and suspended frames. Collecting native
-calls have maps through Machine IR only.
+exercise relocation in active and suspended frames.
 
 A reference map lists the **writable cells the collector must repair**
 at one compiled stop. If a value moves, the next instruction that uses
@@ -91,7 +90,7 @@ The pipeline accepts translated loop polls and fixed-arity positional
 calls. Lowering inserts entry polls for graphs that can call managed code.
 The Machine IR dump shows the transfers, map ID
 and writable locations at each stop. The [integration tests](../tests/test_aarch64_execution.cpp)
-execute polls and managed calls. Mapped native calls stop at Machine IR.
+execute polls, managed calls and potentially safepointing trusted handlers.
 
 | Stage | Responsibility |
 |---|---|
@@ -120,8 +119,8 @@ defines the same mapped variants for MachineSSA and Machine.
 | `Poll` | `PollWithRefMap` | Required |
 | `DirectManagedCall` | `DirectManagedCallWithRefMap` | Required |
 | `IndirectManagedCall` | `IndirectManagedCallWithRefMap` | Required |
-| `NativeCall` | `NativeCallWithRefMap` | Required |
-| `NoSafepointCall` | `NoSafepointCall` | None |
+| `NativeCall` with `MayEnterSafepoint` | `NativeCallWithRefMap` | Required |
+| `NativeCall` without `MayEnterSafepoint` | `NoSafepointCall` | None |
 | `BoxF64` | `BoxF64` | None |
 
 The opcode determines whether the ID attribute exists. There is no
@@ -132,9 +131,9 @@ Unlike a snapshot, a map introduces no operands or uses.
 
 [MachineSSA lowering](../src/jit/machine_ssa_lowering.cpp) checks whether
 any single Core instruction has both `CallPython` and `MayEnterSafepoint`
-in its possible effects. This covers the two managed call forms and
-`NativeCall`. A loop poll and a separate `NoSafepointCall` cannot jointly
-satisfy the test.
+in its effects. This covers the two managed call forms and native targets
+that can call Python. A collecting helper alone needs a map but does
+not trigger an entry poll.
 
 For a qualifying graph, lowering inserts `PollWithRefMap` at normal
 entry after the parameters, or reuses a leading Core `Poll`. Each call
@@ -159,22 +158,20 @@ effect alone. If lowering expands a Core instruction into several
 potential stops, give each stop its own ID.
 
 The mapped rows above carry the effect in Core and retain it alongside
-their other effects through Machine IR. Use `NativeCall` by default.
-Use `NoSafepointCall` only when neither the helper nor anything it calls
-can reach a safepoint. Allocation alone does not imply collection.
+their other effects through Machine IR. Core uses `NativeCall` for all
+native targets. Allocation alone does not imply collection.
 For example, the current `BoxF64` helper allocates without collecting.
 
 **Exception handling is independent of safepoint eligibility.** The choice
-between `NativeCall` and `NoSafepointCall` depends only on whether execution
+between `NativeCallWithRefMap` and `NoSafepointCall` depends only on whether execution
 can reach a safepoint. Neither opcode guarantees that the helper cannot
 raise. [Production translation](../src/jit/core_bytecode_translator.cpp)
-rejects raising helpers independently of the safepoint check. An exception
+exits before a raising helper when a local handler covers the operator. An exception
 from a managed callee can [cross a compiled caller](single-stack-interpreter.md#exception-unwinding).
 
-Both native call families retain `EffectProfile::MachineState` through
-lowering. A helper can mutate state even when it cannot collect and its
-result is unused. [Dead-code elimination](../src/jit/dead_code_elimination.cpp)
-must preserve that call.
+[Dead-code elimination](../src/jit/dead_code_elimination.cpp) can drop
+an unused native call with no effects or only `Allocate`. A helper with
+`MutateExistingObjects` must remain even when it cannot collect or raise.
 
 Optimizers must retain a reachable poll even though it produces no value.
 Scheduling within its block must respect effect ordering and keep raw
@@ -203,7 +200,7 @@ identifies writable roots while the caller is suspended. Neither field
 can reconstruct the caller's interpreter state on its own.
 
 The examples pair each Core call with its lowered form.
-`NoSafepointCall` keeps the same form throughout.
+The native call has two possible lowered forms.
 Parentheses contain value operands and braces contain attributes.
 Each managed form has its own [instruction family](jit-instruction-representation.md).
 Lowering drops `callable` from both calls. Only the indirect form keeps
@@ -224,9 +221,8 @@ IndirectManagedCallWithRefMap(function, args...)
     { interpreter_return_pc_offset, reference_map_id }
 
 NativeCall(args...)                      { target }
-NativeCallWithRefMap(args...)            { target, reference_map_id }
-
-NoSafepointCall(args...)                 { target }
+  -> NativeCallWithRefMap(args...)       { target, reference_map_id }
+  or NoSafepointCall(args...)            { target }
 ```
 
 Both native forms use the same fixed-arity helper convention. The target
@@ -320,8 +316,8 @@ The [pass](../src/jit/machine_ssa_lowering.cpp) runs
 against the original instruction IDs and uses. One [graph rewrite](../src/jit/graph_rewriter.cpp)
 removes sunk definitions from executable order and lowers their owners.
 It replaces polls and collecting calls with their `WithRefMap` variants,
-allocating an empty map for each stop. Instructions legal at both levels
-keep their form, including `NoSafepointCall` and any `BoxF64` on the main path.
+allocating an empty map for each stop. It lowers other native calls to
+`NoSafepointCall`. Any `BoxF64` on the main path keeps its form.
 
 The rewrite uses original callback inputs so plans still match their
 owners. It redirects uses of replaced definitions, including edge and
@@ -378,17 +374,16 @@ unchanged.
 | `x1` through `x7` | Early fixed uses for explicit arguments 0 through 6 |
 | `x0` at Late | Fixed tagged result |
 
-While managed and native stacks are separate, AArch64 constraint
-construction rejects either native form with more than seven explicit
+AArch64 constraint construction rejects either native form with more than seven explicit
 arguments before allocation. Only managed calls pass arguments in
 `OutgoingCallArgument`. A materialized store can therefore select its
-base from the area alone, even when separated from the call. Once the
-stacks are unified, native arguments beyond `x7` can use the same area.
+base from the area alone, even when separated from the call.
 
-The current [restricted trusted-handler calls](aarch64-jit-calling-convention.md#restricted-trusted-handler-calls)
-fit `NoSafepointCall`. It uses platform clobbers and has no map.
+For [trusted-handler calls](aarch64-jit-calling-convention.md#trusted-handler-calls),
+`NoSafepointCall` uses platform clobbers and has no map.
 `NativeCallWithRefMap` follows the same stack-only map and register
-reservation rules as both managed call forms.
+reservation rules as both managed call forms. The emitter binds the
+map immediately after the native branch with link, before any reloads.
 
 ### Stack areas
 
@@ -697,9 +692,7 @@ observer, the [compiler](../src/jit/jit_compiler.cpp) calls
 
 Unsupported input returns a compilation error so execution can fall
 back to the interpreter. A native call with eight explicit arguments
-fails constraint construction with `UnsupportedNativeCallArity`. Emitter
-preflight rejects `NativeCallWithRefMap` with
-`JitCodeError::UnsupportedInstruction` in both Debug and Release.
+fails constraint construction with `UnsupportedNativeCallArity`.
 
 A broken compiler invariant is fatal. The scanner checks each site's
 ID before publication can index the array, even for a stop with no
@@ -858,7 +851,7 @@ collection repairs the returned pointer. A separate encoding test
 checks distinct continuations for two far calls after a pool retry.
 
 The [translator also inserts loop polls](#first-executable-poll).
-Fused closure entry and mapped native calls remain separate extensions.
+Fused closure entry remains a separate extension.
 
 ### Finding a map from a stopped frame
 
@@ -1014,11 +1007,16 @@ is possible. A consumed argument can disappear from the caller's map.
 A separate copy needed after return remains the caller's responsibility.
 Fixed VM context follows the [calling convention](aarch64-jit-calling-convention.md).
 
+**Native calls.** `SafepointingNativeCallRepairsSuspendedCallerRoot`
+requests a full collection inside a native helper that returns `None`.
+The compiled caller returns its live spill. The test checks that the
+object moved and that the spill matches an independently updated root.
+
 **Mixed frames.** `ManagedCallsRepairSuspendedCallerAcrossMixedFrames`
 forces collection in a compiled loop reached first through an interpreted
 callback and then directly. The test observes the suspended caller at
 both continuation PCs and checks that the moved object reaches the caller
-after return. `NativeCallWithRefMap` emission remains unsupported.
+after return.
 
 ## Runtime verification requirements
 

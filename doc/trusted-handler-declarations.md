@@ -35,18 +35,17 @@ The declaration mechanism must establish these invariants:
 
 ## Effects
 
-Trusted-handler effects describe the body that will actually execute. They are
-independent facts. In particular:
+[`TrustedHandlerEffects`](../src/runtime/trusted_handler.h) is an eight-bit
+mask describing the selected native target. Its flags are `Allocate`,
+`MutateExistingObjects`, `MayRaise`, `CallPython` and `MayEnterSafepoint`.
+Initializing a fresh object counts as allocation. Mutation refers to
+objects that existed before the call. Allocation and safepoint entry
+are independent.
 
-```text
-Allocate does not imply Safepoint.
-Safepoint does not imply Allocate.
-```
-
-The initial vocabulary needs to distinguish at least allocation, safepoints,
-raising, and calls into Python. A safepoint permits reclamation; reclamation does
-not need a separate capability bit. No safepoint implication should be encoded
-merely as a consequence of declaring `Allocate`.
+At registration, `CallPython` implies `Allocate`, `MutateExistingObjects`
+and `MayEnterSafepoint`. The registry expands these flags before comparing
+duplicate registrations. A handler that catches all exceptions from Python
+can still omit `MayRaise` if it has no other way to raise.
 
 Effects describe execution under the trusted-entry preconditions established
 by the resolver result and reproduced as call-site guards. They do not describe
@@ -61,15 +60,9 @@ operation may differ if an adapter itself adds behavior. Reusing effects from a
 semantic operator is valid only when every participating adapter adds no effects
 of its own.
 
-The first direct JIT call accepts only handlers proven not to raise, safepoint,
-or call Python. That eligibility is derived from registered effects rather than
-stored as an independent allow-list bit. Precise optimization effects may extend
-the metadata later without changing handler identity or resolver installation.
-
-The initial registry metadata is therefore a call-boundary capability summary,
-not a complete memory-effect model. Trusted calls retain the conservative JIT
-effect envelope: handlers may read or mutate Python-visible state unless later
-metadata proves otherwise.
+The JIT uses these effects to retain observable calls, select reference
+maps and emit exception checks. They do not describe which objects a
+handler reads, so they alone cannot justify moving calls across writes.
 
 ## Semantic Identity
 
@@ -516,19 +509,19 @@ handler alias.
 The bytecode-to-Core frontend consumes warmed unary, binary, and ternary
 operator-cache entries without rerunning their resolver. It obtains the cached
 concrete target, queries registry metadata by that target, and requires the
-registered arity to match the bytecode operation. The current native-call
-boundary accepts only handlers that do not declare `Safepoint`, `Raise`, or
-`CallPython`; `Allocate` alone is permitted because allocation and safepointing
-are independent effects.
+registered arity to match the bytecode operation. When `MayRaise` is set
+and a local exception handler covers the operator, translation resumes
+the interpreter before executing the operator. This preserves local
+exception handling without replaying any effects.
 
 Eligible lowering emits one pre-operation Snapshot, then the cached shape and
 lookup-validity guards in cache-match order. Unary calls guard operand zero;
 binary and ternary calls guard operands zero and one because the third ternary
 argument is runtime call state rather than a cache key. Inline shape keys become
 exact tag guards, object keys become exact shape guards, and non-null lookup
-validity cells become `EliminableValidityCellGuard`s.
+validity cells use `ValidityCellGuard`.
 
-`NoSafepointCall` receives the guarded values in the interpreter cache's
+`NativeCall` receives the guarded values in the interpreter cache's
 canonical operand order. Reflected selection and operand adaptation are already
 encoded by the concrete target, so the JIT does not swap operands or repeat
 resolution. Immediate binary bytecodes remain on the interpreter path until
@@ -538,11 +531,13 @@ replay the original bytecode.
 
 ## Recognized JIT Expansion
 
-The current JIT consumer emits an opaque `NoSafepointCall` after checking
-registered effects. Known semantics additionally permit a later Core pass to
-replace that call with the exact guarded operation sequence. For example,
-`Add` plus float/SMI-or-Boolean inline-cache shapes expands to a float
-unbox, inline-integer conversion, floating-point addition, and result boxing.
+After checking the registered effects, Core translation can specialize
+known semantics directly. For example, `Add` plus float/SMI-or-Boolean
+inline-cache shapes expands to a float unbox, inline-integer conversion,
+floating-point addition, and result boxing. When no specialization applies,
+Core emits a `NativeCall` carrying the target and its effects. MachineSSA
+lowering selects `NativeCallWithRefMap` when `MayEnterSafepoint` is set
+and `NoSafepointCall` otherwise.
 
 This enables a deliberate optimization chain:
 

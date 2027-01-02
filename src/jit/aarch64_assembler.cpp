@@ -535,6 +535,14 @@ namespace cl::jit
             AArch64Relaxation::page_address(destination, target));
     }
 
+    void AArch64MacroAssembler::adr(XRegister destination, Label target)
+    {
+        emit_adr_immediate_21(destination, 0);
+        emitter().add_relocation_to_last_emitted(
+            sizeof(uint32_t),
+            AArch64Relocation(target, AArch64RelocationKind::PcRelative21));
+    }
+
     void AArch64MacroAssembler::adr(XRegister destination,
                                     ConstantPoolEntry target)
     {

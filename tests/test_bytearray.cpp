@@ -317,9 +317,10 @@ TEST(ByteArray, SliceSetterCacheCopiesStoredPayloadWithoutAllocating)
         auto metadata = context.vm().trusted_handler_metadata(
             cache.trusted_handler.target(TrustedHandlerArity::Ternary));
         ASSERT_TRUE(metadata.has_value());
-        EXPECT_EQ(TrustedHandlerEffects::Raise |
+        EXPECT_EQ(TrustedHandlerEffects::MayRaise |
+                      TrustedHandlerEffects::MutateExistingObjects |
                       TrustedHandlerEffects::Allocate |
-                      TrustedHandlerEffects::Safepoint |
+                      TrustedHandlerEffects::MayEnterSafepoint |
                       TrustedHandlerEffects::CallPython,
                   metadata->effects);
         target.extract()->items.resize(thread, target.extract(), 2);
@@ -382,6 +383,16 @@ TEST(ByteArray, ItemOperatorsCacheSmiAndSliceHandlers)
                                          ->inline_caches.operator_caches;
                 ASSERT_EQ(1u, caches.size());
                 ASSERT_FALSE(caches[0].trusted_handler.is_null());
+                auto metadata = context.vm().trusted_handler_metadata(
+                    caches[0].trusted_handler.target(
+                        set ? TrustedHandlerArity::Ternary
+                            : TrustedHandlerArity::Binary));
+                ASSERT_TRUE(metadata.has_value());
+                EXPECT_EQ(set || std::wstring(body).find(L"del a[k]") !=
+                                     std::wstring::npos,
+                          has_trusted_handler_effects(
+                              metadata->effects,
+                              TrustedHandlerEffects::MutateExistingObjects));
                 EXPECT_TRUE(
                     caches[0].matches_binary(target.value(), key.value()));
             }

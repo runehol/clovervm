@@ -98,8 +98,6 @@ namespace
                             return "ReferenceMapTooLarge";
                         case cl::jit::JitCodeError::NoBytecode:
                             return "NoBytecode";
-                        case cl::jit::JitCodeError::UnsupportedInstruction:
-                            return "UnsupportedInstruction";
                         case cl::jit::JitCodeError::AllocationFailure:
                             return "AllocationFailure";
                         case cl::jit::JitCodeError::PublicationFailure:

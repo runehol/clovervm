@@ -85,36 +85,41 @@ namespace cl::jit
         Block *entry = builder.emplace_block();
         auto a = builder.emplace_parameter<ParameterInstruction>(entry);
         auto b = builder.emplace_parameter<ParameterInstruction>(entry);
-        builder.emplace_instruction<PollInstruction>(entry);
         const auto target = erase_trusted_handler_target(
             +[](ThreadState *, Value first, Value) { return first; });
         std::array args{TaggedValueRef(b), TaggedValueRef(a)};
         auto call = builder.emplace_instruction<NativeCallInstruction>(
-            entry, args, target);
+            entry, args,
+            NativeCallTarget{target, TrustedHandlerEffects::MayEnterSafepoint});
+        // A collecting helper that cannot call Python needs no entry poll.
+        builder.emplace_instruction<PollInstruction>(entry);
         builder.emplace_instruction<BareReturnInstruction>(
             entry, TaggedValueRef(call));
         auto *graph = builder.finalize();
         EXPECT_TRUE(call.may_enter_safepoint());
         EXPECT_FALSE(call.has_reference_map());
-        EXPECT_EQ(EffectProfile::MachineState,
-                  NativeCallInstruction::MustEffects);
+        EXPECT_EQ(EffectProfile::None, NativeCallInstruction::MustEffects);
+        EXPECT_EQ(EffectProfile::MayEnterSafepoint, call.effects());
 
         ASSERT_TRUE(lower_to_machine_ssa(session, *graph));
         ASSERT_EQ(3u, entry->instructions().size());
         ASSERT_EQ(2u, graph->reference_map_count());
-        EXPECT_EQ(ReferenceMapId(0),
-                  entry->instruction_at(0).reference_map_id());
+        EXPECT_EQ(ReferenceMapId(1),
+                  entry->instruction_at(1).reference_map_id());
         ASSERT_EQ(InstructionKind::NativeCallWithRefMap,
-                  entry->instruction_at(1).kind());
+                  entry->instruction_at(0).kind());
         auto lowered =
-            entry->instruction_at(1).as<NativeCallWithRefMapInstruction>();
-        EXPECT_EQ(ReferenceMapId(1), lowered.reference_map_id());
+            entry->instruction_at(0).as<NativeCallWithRefMapInstruction>();
+        EXPECT_EQ(ReferenceMapId(0), lowered.reference_map_id());
         EXPECT_TRUE(graph->reference_map(lowered.reference_map_id()).empty());
-        EXPECT_EQ(NativeCallInstruction::MustEffects,
+        EXPECT_EQ(EffectProfile::MayEnterSafepoint,
                   NativeCallWithRefMapInstruction::MustEffects);
         EXPECT_EQ(NativeCallInstruction::MayEffects,
                   NativeCallWithRefMapInstruction::MayEffects);
-        EXPECT_EQ(target, lowered.target());
+        EXPECT_EQ(EffectProfile::MayEnterSafepoint, lowered.effects());
+        EXPECT_EQ(target, lowered.target().function);
+        EXPECT_EQ(TrustedHandlerEffects::MayEnterSafepoint,
+                  lowered.target().effects);
         ASSERT_EQ(2u, lowered.arguments().size());
         EXPECT_EQ(b.id(), lowered.arguments()[0].instruction_id());
         EXPECT_EQ(a.id(), lowered.arguments()[1].instruction_id());
@@ -184,8 +189,13 @@ namespace cl::jit
             builder.emplace_instruction<ConstInstruction>(body, Value::None());
         auto call = builder.emplace_instruction<NativeCallInstruction>(
             body, std::array{TaggedValueRef(value)},
-            erase_trusted_handler_target(
-                +[](ThreadState *, Value input) { return input; }));
+            NativeCallTarget{
+                erase_trusted_handler_target(
+                    +[](ThreadState *, Value input) { return input; }),
+                TrustedHandlerEffects::MayEnterSafepoint |
+                    TrustedHandlerEffects::Allocate |
+                    TrustedHandlerEffects::CallPython |
+                    TrustedHandlerEffects::MutateExistingObjects});
         builder.emplace_instruction<BareReturnInstruction>(
             body, TaggedValueRef(call));
         auto *graph = builder.finalize();
@@ -207,15 +217,25 @@ namespace cl::jit
         auto value = builder.emplace_parameter<ParameterF64Instruction>(entry);
         auto box = builder.emplace_instruction<BoxF64Instruction>(
             entry, F64Ref(value));
-        auto call = builder.emplace_instruction<NoSafepointCallInstruction>(
+        auto call = builder.emplace_instruction<NativeCallInstruction>(
             entry, std::array{TaggedValueRef(box)},
-            erase_trusted_handler_target(
-                +[](ThreadState *, Value input) { return input; }));
+            NativeCallTarget{
+                erase_trusted_handler_target(
+                    +[](ThreadState *, Value input) { return input; }),
+                TrustedHandlerEffects::MayRaise});
         builder.emplace_instruction<BareReturnInstruction>(
             entry, TaggedValueRef(call));
         auto *graph = builder.finalize();
         ASSERT_TRUE(lower_to_machine_ssa(session, *graph));
         EXPECT_EQ(0u, graph->reference_map_count());
+        ASSERT_EQ(3u, entry->instructions().size());
+        auto lowered =
+            entry->instruction_at(1).as<NoSafepointCallInstruction>();
+        EXPECT_EQ(EffectProfile::MayRaise, lowered.effects());
+        EXPECT_EQ(lowered.id(), entry->instruction_at(2)
+                                    .as<BareReturnInstruction>()
+                                    .return_value()
+                                    .instruction_id());
     }
 
     TEST(JitMachineSSALowering, AdvancesGraphWithoutSideExits)
@@ -507,8 +527,8 @@ namespace cl::jit
             builder.emplace_instruction<ShapeOnlyGuardInstruction>(
                 entry, TaggedValueRef(pointer_and_shape_guard),
                 SnapshotRef(snapshot), shape);
-        EliminableValidityCellGuardInstruction validity_guard =
-            builder.emplace_instruction<EliminableValidityCellGuardInstruction>(
+        ValidityCellGuardInstruction validity_guard =
+            builder.emplace_instruction<ValidityCellGuardInstruction>(
                 entry, TaggedValueRef(shape_only_guard), SnapshotRef(snapshot),
                 validity);
         BareReturnInstruction return_instruction =

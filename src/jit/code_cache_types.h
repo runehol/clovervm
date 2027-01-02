@@ -18,7 +18,6 @@ namespace cl::jit
         StackOffsetOutOfRange,
         ReferenceMapTooLarge,
         NoBytecode,
-        UnsupportedInstruction,
         AllocationFailure,
         PublicationFailure,
     };

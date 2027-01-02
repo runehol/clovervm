@@ -352,10 +352,12 @@ TEST(Hash, TupleHashResolverGuardsReceiverOrderAndArity)
         erase_trusted_handler_target(resolution.unary));
     ASSERT_TRUE(metadata.has_value());
     EXPECT_EQ(TrustedHandlerArity::Unary, metadata->arity);
-    EXPECT_EQ(
-        TrustedHandlerEffects::Allocate | TrustedHandlerEffects::Safepoint |
-            TrustedHandlerEffects::Raise | TrustedHandlerEffects::CallPython,
-        metadata->effects);
+    EXPECT_EQ(TrustedHandlerEffects::Allocate |
+                  TrustedHandlerEffects::MayEnterSafepoint |
+                  TrustedHandlerEffects::MayRaise |
+                  TrustedHandlerEffects::MutateExistingObjects |
+                  TrustedHandlerEffects::CallPython,
+              metadata->effects);
     EXPECT_EQ(TrustedHandlerSemantics::Generic, metadata->semantics);
     Value hash = resolution.unary(context.thread(), tuple.raw_value());
     ASSERT_TRUE(hash.is_smi());

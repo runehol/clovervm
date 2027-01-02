@@ -229,10 +229,10 @@ namespace cl::jit
                     ProgramValueRef owner = emit_constant(
                         block, Value::from_oop(cache->slot.storage_owner));
                     TaggedValueRef checked(
-                        builder_.emplace_instruction<
-                            RequiredValidityCellGuardInstruction>(
-                            block, tagged(owner), snapshot,
-                            cache->lookup_validity_cell));
+                        builder_
+                            .emplace_instruction<ValidityCellGuardInstruction>(
+                                block, tagged(owner), snapshot,
+                                cache->lookup_validity_cell));
 
                     // The cell protects the slot location. Rebinding can
                     // change its value while the cell remains valid.
@@ -509,9 +509,9 @@ namespace cl::jit
         ValidityCell *cell = cache->guard.validity_cell;
         if(cell && cell->dependency_mutability() ==
                        ValidityCellDependencyMutability::Mutable)
-            checked = TaggedValueRef(builder_.emplace_instruction<
-                                     EliminableValidityCellGuardInstruction>(
-                block, checked, snapshot, cell));
+            checked = TaggedValueRef(
+                builder_.emplace_instruction<ValidityCellGuardInstruction>(
+                    block, checked, snapshot, cell));
 
         std::vector<TaggedValueRef> arguments;
         arguments.reserve(inputs.size() - 1);
@@ -593,13 +593,12 @@ namespace cl::jit
         TrustedHandlerTarget handler = cache->trusted_handler.target(arity);
         std::optional<TrustedHandlerMetadata> metadata =
             vm_.trusted_handler_metadata(handler);
+        // Compiled frames cannot catch locally yet. Exit before the handler
+        // can commit a mutation or call back into Python.
         if(!metadata.has_value() || metadata->arity != arity ||
-           has_trusted_handler_effects(metadata->effects,
-                                       TrustedHandlerEffects::Safepoint) ||
-           has_trusted_handler_effects(metadata->effects,
-                                       TrustedHandlerEffects::Raise) ||
-           has_trusted_handler_effects(metadata->effects,
-                                       TrustedHandlerEffects::CallPython))
+           (has_trusted_handler_effects(metadata->effects,
+                                        TrustedHandlerEffects::MayRaise) &&
+            code_object_.find_exception_handler(instruction.pc_offset())))
         {
             emit_unsupported(block, instruction, state);
             return false;
@@ -645,9 +644,8 @@ namespace cl::jit
             }
             BytecodeValueLocation source = instruction.sources()[index];
             ProgramValueRef value = state_tracker_.value_at(state, source);
-            EliminableValidityCellGuardInstruction guard =
-                builder_.emplace_instruction<
-                    EliminableValidityCellGuardInstruction>(
+            ValidityCellGuardInstruction guard =
+                builder_.emplace_instruction<ValidityCellGuardInstruction>(
                     block, tagged(value), snapshot, validity);
             state_tracker_.replace_value(state, value, ProgramValueRef(guard));
         }
@@ -681,10 +679,10 @@ namespace cl::jit
             outputs.push_back(*specialized);
             return;
         }
-        TrustedHandlerTarget target =
-            cache.trusted_handler.target(metadata.arity);
+        NativeCallTarget target{cache.trusted_handler.target(metadata.arity),
+                                metadata.effects};
         outputs.emplace_back(
-            builder_.emplace_instruction<NoSafepointCallInstruction>(
+            builder_.emplace_instruction<NativeCallInstruction>(
                 block, arguments, target));
     }
 

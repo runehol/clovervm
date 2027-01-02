@@ -35,6 +35,14 @@ namespace cl::jit
     class JitCodeObject;
     class ProgramValueRefRange;
 
+    struct NativeCallTarget
+    {
+        TrustedHandlerTarget function;
+        TrustedHandlerEffects effects;
+
+        bool operator==(const NativeCallTarget &) const = default;
+    };
+
     struct InstructionOperandAllocation
     {
         uint32_t offset;
@@ -54,9 +62,9 @@ namespace cl::jit
     load_instruction_heap_object_attribute(const CompilationStorage &storage,
                                            uint32_t index);
     uint32_t
-    store_instruction_function_pointer_attribute(CompilationStorage &storage,
-                                                 TrustedHandlerTarget target);
-    TrustedHandlerTarget load_instruction_function_pointer_attribute(
+    store_instruction_native_call_target_attribute(CompilationStorage &storage,
+                                                   NativeCallTarget target);
+    NativeCallTarget load_instruction_native_call_target_attribute(
         const CompilationStorage &storage, uint32_t index);
 
     enum class ResultClass : uint8_t
@@ -137,36 +145,48 @@ namespace cl::jit
         }
     }
 
-    enum class EffectProfile : uint8_t
+    // The low byte belongs to the runtime. JIT-only effects use the high byte.
+    enum class EffectProfile : uint16_t
     {
-        None = 0,
-        SideExit = 1 << 0,
-        Allocate = 1 << 1,
+        None = uint16_t(TrustedHandlerEffects::None),
+        Allocate = uint16_t(TrustedHandlerEffects::Allocate),
+        MutateExistingObjects =
+            uint16_t(TrustedHandlerEffects::MutateExistingObjects),
+        MayRaise = uint16_t(TrustedHandlerEffects::MayRaise),
+        CallPython = uint16_t(TrustedHandlerEffects::CallPython),
+        MayEnterSafepoint = uint16_t(TrustedHandlerEffects::MayEnterSafepoint),
 
-        PythonVisibleEffects = 1 << 2,
-        CallPython = PythonVisibleEffects,
-        ControlFlow = 1 << 3,
-        TerminateBlock = 1 << 4,
-        MachineState = 1 << 5,
-        MayEnterSafepoint = 1 << 6,
+        SideExit = 1 << 8,
+        ControlFlow = 1 << 9,
+        TerminateBlock = 1 << 10,
+        MachineState = 1 << 11,
     };
+
+    constexpr EffectProfile to_effect_profile(TrustedHandlerEffects effects)
+    {
+        return static_cast<EffectProfile>(effects);
+    }
 
     constexpr EffectProfile operator|(EffectProfile lhs, EffectProfile rhs)
     {
-        return static_cast<EffectProfile>(static_cast<uint8_t>(lhs) |
-                                          static_cast<uint8_t>(rhs));
+        return static_cast<EffectProfile>(static_cast<uint16_t>(lhs) |
+                                          static_cast<uint16_t>(rhs));
     }
 
-    constexpr bool operator<(EffectProfile lhs, EffectProfile rhs)
+    constexpr EffectProfile operator&(EffectProfile lhs, EffectProfile rhs)
     {
-        return static_cast<uint8_t>(lhs) < static_cast<uint8_t>(rhs);
+        return static_cast<EffectProfile>(static_cast<uint16_t>(lhs) &
+                                          static_cast<uint16_t>(rhs));
     }
 
-    constexpr bool has_effects(EffectProfile profile, EffectProfile effects)
+    constexpr bool has_all_effects(EffectProfile profile, EffectProfile mask)
     {
-        uint8_t profile_bits = static_cast<uint8_t>(profile);
-        uint8_t effect_bits = static_cast<uint8_t>(effects);
-        return (profile_bits & effect_bits) == effect_bits;
+        return (profile & mask) == mask;
+    }
+
+    constexpr bool has_any_effects(EffectProfile profile, EffectProfile mask)
+    {
+        return (profile & mask) != EffectProfile::None;
     }
 
     enum class IRLevel : uint8_t
@@ -936,14 +956,16 @@ namespace cl::jit
 
         bool is_block_terminator() const
         {
-            return has_effects(instruction_kind_metadata(kind()).must_effects,
-                               EffectProfile::TerminateBlock);
+            return has_all_effects(
+                instruction_kind_metadata(kind()).must_effects,
+                EffectProfile::TerminateBlock);
         }
+
+        EffectProfile effects() const;
 
         bool may_enter_safepoint() const
         {
-            return has_effects(instruction_kind_metadata(kind()).may_effects,
-                               EffectProfile::MayEnterSafepoint);
+            return has_any_effects(effects(), EffectProfile::MayEnterSafepoint);
         }
 
         bool has_reference_map() const
@@ -1248,7 +1270,7 @@ namespace cl::jit
     using InstructionAttributeStorage_SideExitRegionId = uint32_t;
     using InstructionAttributeStorage_ReferenceMapId = uint32_t;
     using InstructionAttributeStorage_BlockEdge = uint32_t;
-    using InstructionAttributeStorage_TrustedHandlerTarget = uint32_t;
+    using InstructionAttributeStorage_NativeCallTarget = uint32_t;
 
     template <typename Storage>
     Storage decode_instruction_attribute_storage(const uint32_t *words)
@@ -1359,11 +1381,10 @@ namespace cl::jit
     decode_instruction_attribute_BlockEdge(const CompilationStorage *storage,
                                            const uint32_t *words);
 
-    inline TrustedHandlerTarget
-    decode_instruction_attribute_TrustedHandlerTarget(
+    inline NativeCallTarget decode_instruction_attribute_NativeCallTarget(
         const CompilationStorage *storage, const uint32_t *words)
     {
-        return load_instruction_function_pointer_attribute(
+        return load_instruction_native_call_target_attribute(
             *storage, decode_instruction_attribute_storage<uint32_t>(words));
     }
 
@@ -1467,14 +1488,13 @@ namespace cl::jit
                                                 uint32_t *words,
                                                 BlockEdge *edge);
 
-    inline void encode_instruction_attribute_TrustedHandlerTarget(
-        CompilationStorage *storage, uint32_t *words,
-        TrustedHandlerTarget target)
+    inline void encode_instruction_attribute_NativeCallTarget(
+        CompilationStorage *storage, uint32_t *words, NativeCallTarget target)
     {
-        assert(target != nullptr);
+        assert(target.function != nullptr);
         encode_instruction_attribute_storage(
             words,
-            store_instruction_function_pointer_attribute(*storage, target));
+            store_instruction_native_call_target_attribute(*storage, target));
     }
 
     struct InstructionConstructorEnd
@@ -1536,7 +1556,7 @@ namespace cl::jit
 #define CL_JIT_ATTRIBUTE_TYPE_SideExitRegionId SideExitRegionId
 #define CL_JIT_ATTRIBUTE_TYPE_ReferenceMapId ReferenceMapId
 #define CL_JIT_ATTRIBUTE_TYPE_BlockEdge BlockEdge *
-#define CL_JIT_ATTRIBUTE_TYPE_TrustedHandlerTarget TrustedHandlerTarget
+#define CL_JIT_ATTRIBUTE_TYPE_NativeCallTarget NativeCallTarget
 #define CL_JIT_ATTRIBUTE_TYPE(attribute_class)                                 \
     CL_JIT_JOIN(CL_JIT_ATTRIBUTE_TYPE_, attribute_class)
 #define CL_JIT_DECLARE_OPERAND_INDEX(name, operand_class, representation) name,
@@ -2045,7 +2065,7 @@ namespace cl::jit
 #undef CL_JIT_DECLARE_FIXED_PARAMETER
 #undef CL_JIT_ATTRIBUTE_TYPE
 #undef CL_JIT_ATTRIBUTE_TYPE_BlockEdge
-#undef CL_JIT_ATTRIBUTE_TYPE_TrustedHandlerTarget
+#undef CL_JIT_ATTRIBUTE_TYPE_NativeCallTarget
 #undef CL_JIT_ATTRIBUTE_TYPE_ReferenceMapId
 #undef CL_JIT_ATTRIBUTE_TYPE_SideExitRegionId
 #undef CL_JIT_ATTRIBUTE_TYPE_BytecodePCOffset

@@ -1233,11 +1233,11 @@ namespace cl
                                Effects, Semantics>;
         using FloatBigInt =
             FloatBinaryHandler<Operation, FloatBinaryAdaptation::FloatBigInt,
-                               Effects | TrustedHandlerEffects::Raise,
+                               Effects | TrustedHandlerEffects::MayRaise,
                                Semantics>;
         using BigIntFloat =
             FloatBinaryHandler<Operation, FloatBinaryAdaptation::BigIntFloat,
-                               Effects | TrustedHandlerEffects::Raise,
+                               Effects | TrustedHandlerEffects::MayRaise,
                                Semantics>;
     };
 
@@ -1504,7 +1504,7 @@ namespace cl
         FloatBinaryResolver<FloatRMulHandlers, FloatMulHandlers>;
 
     static constexpr TrustedHandlerEffects FloatRaisingBinaryEffects =
-        TrustedHandlerEffects::Allocate | TrustedHandlerEffects::Raise;
+        TrustedHandlerEffects::Allocate | TrustedHandlerEffects::MayRaise;
 
     using FloatPowOperation =
         FloatBinaryOperation<float_power,

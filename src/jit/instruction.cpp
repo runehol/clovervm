@@ -55,6 +55,28 @@ namespace cl::jit
         return slot(index);
     }
 
+    EffectProfile Instruction::effects() const
+    {
+        auto native_effects = [](auto call) {
+            const EffectProfile effects =
+                to_effect_profile(call.target().effects);
+            assert(has_all_effects(effects, decltype(call)::MustEffects));
+            assert(has_all_effects(decltype(call)::MayEffects, effects));
+            return effects;
+        };
+        switch(InstructionKind k = kind(); k)
+        {
+            case InstructionKind::NativeCall:
+                return native_effects(as<NativeCallInstruction>());
+            case InstructionKind::NativeCallWithRefMap:
+                return native_effects(as<NativeCallWithRefMapInstruction>());
+            case InstructionKind::NoSafepointCall:
+                return native_effects(as<NoSafepointCallInstruction>());
+            default:
+                return instruction_kind_metadata(k).may_effects;
+        }
+    }
+
     ReferenceMapId Instruction::reference_map_id() const
     {
         const auto &metadata = instruction_kind_metadata(kind());
@@ -99,13 +121,15 @@ namespace cl::jit
             bool attributes_are_indirect)
         {
             assert(inline_slot_count <= Instruction::InlineSlotCount);
-            assert(has_effects(may_effects, must_effects));
+            assert(has_all_effects(may_effects, must_effects));
             assert((result.result_class == ResultClass::ProgramValue) ==
                    (result.definition_kind != ResultDefinitionKind::NoDef));
-            assert(!has_effects(must_effects, EffectProfile::TerminateBlock) ||
-                   has_effects(must_effects, EffectProfile::ControlFlow));
-            assert(!has_effects(may_effects, EffectProfile::TerminateBlock) ||
-                   has_effects(may_effects, EffectProfile::ControlFlow));
+            assert(
+                !has_all_effects(must_effects, EffectProfile::TerminateBlock) ||
+                has_all_effects(must_effects, EffectProfile::ControlFlow));
+            assert(
+                !has_all_effects(may_effects, EffectProfile::TerminateBlock) ||
+                has_all_effects(may_effects, EffectProfile::ControlFlow));
             assert((side_exit_region_slot !=
                     InstructionFamilyMetadata::NoAttributeSlot) ==
                    (side_exit_argument_start !=

@@ -68,10 +68,12 @@ namespace cl
         return tuple_hash(thread, TValue<Tuple>::from_value_assumed(self));
     }
 
-    using TupleHashHandler = TrustedHandlerDefinition<
-        trusted_tuple_hash,
-        TrustedHandlerEffects::Allocate | TrustedHandlerEffects::Safepoint |
-            TrustedHandlerEffects::Raise | TrustedHandlerEffects::CallPython>;
+    using TupleHashHandler =
+        TrustedHandlerDefinition<trusted_tuple_hash,
+                                 TrustedHandlerEffects::Allocate |
+                                     TrustedHandlerEffects::MayEnterSafepoint |
+                                     TrustedHandlerEffects::MayRaise |
+                                     TrustedHandlerEffects::CallPython>;
 
     class TupleHashResolver final
         : public TrustedHandlerResolverBase<TupleHashHandler>
@@ -192,10 +194,12 @@ namespace cl
         return trusted_tuple_contains(thread, self, needle);
     }
 
-    using TupleContainsHandler = TrustedHandlerDefinition<
-        trusted_tuple_contains,
-        TrustedHandlerEffects::Allocate | TrustedHandlerEffects::Safepoint |
-            TrustedHandlerEffects::Raise | TrustedHandlerEffects::CallPython>;
+    using TupleContainsHandler =
+        TrustedHandlerDefinition<trusted_tuple_contains,
+                                 TrustedHandlerEffects::Allocate |
+                                     TrustedHandlerEffects::MayEnterSafepoint |
+                                     TrustedHandlerEffects::MayRaise |
+                                     TrustedHandlerEffects::CallPython>;
 
     class TupleContainsResolver final
         : public TrustedHandlerResolverBase<TupleContainsHandler>
@@ -294,10 +298,12 @@ namespace cl
     }
 
     template <OrderingOp Operation, bool Reflected>
-    using TupleOrderHandler = TrustedHandlerDefinition<
-        trusted_tuple_order<Operation, Reflected>,
-        TrustedHandlerEffects::Allocate | TrustedHandlerEffects::Safepoint |
-            TrustedHandlerEffects::Raise | TrustedHandlerEffects::CallPython>;
+    using TupleOrderHandler =
+        TrustedHandlerDefinition<trusted_tuple_order<Operation, Reflected>,
+                                 TrustedHandlerEffects::Allocate |
+                                     TrustedHandlerEffects::MayEnterSafepoint |
+                                     TrustedHandlerEffects::MayRaise |
+                                     TrustedHandlerEffects::CallPython>;
 
     template <OrderingOp Operation>
     class TupleOrderResolver final

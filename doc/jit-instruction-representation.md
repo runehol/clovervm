@@ -263,9 +263,9 @@ The schema selects the table and typed interpretation; instruction clients do
 not observe the stored index.
 
 Compilation storage keeps value and internal heap-object attributes in distinct
-pools. Native function-pointer attributes use a third pool when the first
-call-bearing instruction lands. Function pointers are never represented as
-managed `Value`s or `HeapObject *`s.
+pools. A third pool stores each `NativeCallTarget` as a function pointer
+and its registered `TrustedHandlerEffects`. The instruction holds one
+32-bit index. Neither field needs GC tracing.
 
 For direct operands, fixed operands occupy the leading slots and attributes
 follow them. The complete layout must fit in three slots and satisfy every
@@ -725,8 +725,7 @@ ValueGuard
     expected: ProgramValue(TaggedValue)
     snapshot: Snapshot
 
-EliminableValidityCellGuard
-RequiredValidityCellGuard
+ValidityCellGuard
     result: ProgramValue(TaggedValue)
     value: ProgramValue(TaggedValue)
     validity: attr ValidityCell
@@ -1140,34 +1139,34 @@ Each instruction kind declares two immutable effect bounds in
 - `MayEffects` is the upper bound: every effect that any instance of that kind
   may perform without changing instruction kind.
 
-The currently implemented coarse vocabulary is:
+[`EffectProfile`](../src/jit/instruction.h) is a 16-bit mask. Its low
+byte takes its flag values from the runtime's eight-bit
+[`TrustedHandlerEffects`](../src/runtime/trusted_handler.h). The JIT
+converts a handler mask with `to_effect_profile`. The upper byte is
+reserved for `SideExit`, `ControlFlow`, `TerminateBlock` and `MachineState`.
+The runtime can declare a handler’s effects without depending on the JIT.
 
-```cpp
-enum class EffectProfile : uint8_t
-{
-    None = 0,
-    SideExit = 1 << 0,
-    Allocate = 1 << 1,
+`has_all_effects(profile, mask)` requires every bit in the mask.
+`has_any_effects(profile, mask)` requires at least one. For an empty
+mask these return true and false respectively. Bit positions carry
+no ordering or priority.
 
-    PythonVisibleEffects = 1 << 2,
-    CallPython = PythonVisibleEffects,
-    ControlFlow = 1 << 3,
-    TerminateBlock = 1 << 4,
-    MachineState = 1 << 5,
-};
-```
+`Allocate` covers creating and initializing fresh objects.
+`MutateExistingObjects` describes writes to objects that existed before
+the operation began. `MayRaise` describes a possible exception from the
+operation itself. All guards carry `SideExit` and `ControlFlow` so the
+fallback remains reachable even when the guarded result is unused.
+`TerminateBlock` always accompanies `ControlFlow`.
 
-These are composable flags, but their powers-of-two ordering also establishes
-the initial DCE boundary: any complete profile numerically below
-`PythonVisibleEffects` is discardable when its result is dead. Thus allocation
-and a side exit are not by themselves Python-visible effects. An instruction
-that can change control flow is not discarded merely because the exit itself
-is invisible to Python. `TerminateBlock` is used together with `ControlFlow`.
-`MachineState` orders explicit target-machine state changes, such as saving or
-restoring the link register around a native call. It lies outside the
-Python-visible DCE range even though it is not itself a Python semantic effect.
-This coarse boundary is implemented; the refined dependency and
-proven-absence analyses below remain later work.
+`Instruction::effects()` returns the registered target effects for
+`NativeCall`, `NativeCallWithRefMap` and `NoSafepointCall`. Other
+instructions use their kind's full `MayEffects`.
+[Dead-code elimination](../src/jit/dead_code_elimination.cpp) keeps any
+instruction with `MutateExistingObjects`, `MayRaise`, `CallPython`,
+`MayEnterSafepoint`, `ControlFlow`, `TerminateBlock` or `MachineState`.
+It also keeps instructions without a result. `MachineState` covers
+physical register moves, spills and reloads. The allocator models
+native call clobbers through register constraints.
 
 Examples of must-effects include a return terminating its block or an operation
 performing an inherently visible write. A generic call's may-effects include

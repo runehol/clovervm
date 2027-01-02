@@ -17,6 +17,7 @@
 #include "object_model/shape.h"
 #include "object_model/validity_cell.h"
 #include "runtime/fatal.h"
+#include "runtime/interpreter.h"
 #include "runtime/machine_address_internal.h"
 #include "runtime/reference_map_table.h"
 
@@ -172,6 +173,22 @@ namespace cl::jit
             assert(handler != nullptr);
             return cl::detail::MachineAddressAccess::from_pointer(
                 reinterpret_cast<const void *>(handler));
+        }
+
+        void emit_native_exception_check(AArch64MacroAssembler &assembler,
+                                         Label resume)
+        {
+            const Label success = assembler.emitter().make_label();
+            assembler.cmp(XRegister(0), value_exception);
+            assembler.b(AArch64Condition::NotEqual, success);
+            // The native callee can clobber LR. Recover the exact continuation
+            // for exception lookup and the runtime entry's frame record.
+            assembler.adr(AArch64InterpreterPcRegister, resume);
+            assembler.mov(XRegister(30), AArch64InterpreterPcRegister);
+            assembler.mov(XRegister(21), AArch64FramePointerRegister);
+            assembler.b(cl::detail::MachineAddressAccess::from_pointer(
+                reinterpret_cast<const void *>(&cl_propagate_jit_exception)));
+            assembler.emitter().resolve(success);
         }
 
         void emit_binary_logical_smi(AArch64MacroAssembler &assembler,
@@ -777,24 +794,37 @@ namespace cl::jit
                     break;
                 }
 
-                CL_JIT_MACHINE_INSTRUCTION_CASE(NoSafepointCall,
-                                                call_instruction)
+                CL_JIT_MACHINE_INSTRUCTION_KIND_CASE(NoSafepointCall)
+                CL_JIT_MACHINE_INSTRUCTION_KIND_CASE(NativeCallWithRefMap)
                 {
-                    assert(gpr(assignments.result(call_instruction.id()))
-                               .encoding() == 0);
-                    for(size_t index = 0;
-                        index < call_instruction.arguments().size(); ++index)
-                    {
-                        assert(
-                            gpr(assignments.input(
-                                    call_instruction,
-                                    call_instruction.arguments_operand_index +
-                                        index))
-                                .encoding() == index + 1);
-                    }
+                    assert(
+                        gpr(assignments.result(instruction.id())).encoding() ==
+                        0);
+                    for(uint32_t index = 0; index < instruction.operand_count();
+                        ++index)
+                        assert(gpr(assignments.input(instruction, index))
+                                   .encoding() == index + 1);
+                    const bool needs_map = instruction.has_reference_map();
+                    const NativeCallTarget target =
+                        needs_map
+                            ? instruction.as<NativeCallWithRefMapInstruction>()
+                                  .target()
+                            : instruction.as<NoSafepointCallInstruction>()
+                                  .target();
                     assembler.mov(XRegister(0), AArch64ThreadStateRegister);
-                    assembler.bl(
-                        trusted_handler_address(call_instruction.target()));
+                    assembler.bl(trusted_handler_address(target.function));
+                    const bool may_raise = has_trusted_handler_effects(
+                        target.effects, TrustedHandlerEffects::MayRaise);
+                    if(!needs_map && !may_raise)
+                        break;
+                    const Label resume = assembler.emitter().make_label();
+                    if(needs_map)
+                        reference_maps.bind(assembler, resume,
+                                            instruction.reference_map_id());
+                    else
+                        assembler.emitter().resolve(resume);
+                    if(may_raise)
+                        emit_native_exception_check(assembler, resume);
                     break;
                 }
 
@@ -1247,8 +1277,6 @@ namespace cl::jit
                 switch(instruction.kind())
                 {
                     case InstructionKind::NativeCallWithRefMap:
-                        return Result<PublishedCode, JitCodeError>::error(
-                            JitCodeError::UnsupportedInstruction);
                     case InstructionKind::DirectManagedCallWithRefMap:
                     case InstructionKind::IndirectManagedCallWithRefMap:
                     case InstructionKind::PollWithRefMap:

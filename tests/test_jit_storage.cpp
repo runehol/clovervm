@@ -23,15 +23,39 @@ namespace cl::jit
 {
     static_assert(std::ranges::random_access_range<InstructionRange>);
 
-    static_assert(EffectProfile::None < EffectProfile::PythonVisibleEffects);
-    static_assert((EffectProfile::SideExit | EffectProfile::Allocate) <
-                  EffectProfile::PythonVisibleEffects);
-    static_assert(!(EffectProfile::CallPython <
-                    EffectProfile::PythonVisibleEffects));
-    static_assert(!(EffectProfile::MachineState <
-                    EffectProfile::PythonVisibleEffects));
-    static_assert(!((EffectProfile::SideExit | EffectProfile::ControlFlow) <
-                    EffectProfile::PythonVisibleEffects));
+    TEST(JitInstructionSchema, RuntimeEffectsOccupyOnlyTheLowByte)
+    {
+        constexpr TrustedHandlerEffects runtime =
+            TrustedHandlerEffects::Allocate |
+            TrustedHandlerEffects::MutateExistingObjects |
+            TrustedHandlerEffects::MayRaise |
+            TrustedHandlerEffects::CallPython |
+            TrustedHandlerEffects::MayEnterSafepoint;
+        constexpr EffectProfile jit_only =
+            EffectProfile::SideExit | EffectProfile::ControlFlow |
+            EffectProfile::TerminateBlock | EffectProfile::MachineState;
+        EXPECT_EQ(EffectProfile::Allocate |
+                      EffectProfile::MutateExistingObjects |
+                      EffectProfile::MayRaise | EffectProfile::CallPython |
+                      EffectProfile::MayEnterSafepoint,
+                  to_effect_profile(runtime));
+        EXPECT_EQ(0u, uint16_t(jit_only) & 0xffu);
+    }
+
+    TEST(JitInstructionSchema, EffectMasksDistinguishAnyFromAll)
+    {
+        constexpr EffectProfile effects =
+            EffectProfile::MachineState | EffectProfile::Allocate;
+        constexpr EffectProfile mask =
+            EffectProfile::MachineState | EffectProfile::MayRaise;
+        EXPECT_TRUE(has_any_effects(effects, mask));
+        EXPECT_FALSE(has_all_effects(effects, mask));
+        EXPECT_TRUE(has_all_effects(effects, effects));
+        EXPECT_FALSE(
+            has_any_effects(effects, EffectProfile::MutateExistingObjects));
+        EXPECT_TRUE(has_all_effects(effects, EffectProfile::None));
+        EXPECT_FALSE(has_any_effects(effects, EffectProfile::None));
+    }
 
     namespace
     {
@@ -654,14 +678,12 @@ namespace cl::jit
                       Shape *>);
         static_assert(
             std::is_same_v<
-                decltype(std::declval<
-                             const EliminableValidityCellGuardInstruction &>()
+                decltype(std::declval<const ValidityCellGuardInstruction &>()
                              .value()),
                 TaggedValueRef>);
         static_assert(
             std::is_same_v<
-                decltype(std::declval<
-                             const EliminableValidityCellGuardInstruction &>()
+                decltype(std::declval<const ValidityCellGuardInstruction &>()
                              .validity()),
                 ValidityCell *>);
         static_assert(std::is_same_v<
@@ -751,8 +773,7 @@ namespace cl::jit
         EXPECT_TRUE(ExitToInterpreterInstruction::IsVariadic);
         EXPECT_TRUE(ExitToInterpreterInstruction::OperandsAreIndirect);
         EXPECT_FALSE(ShapeGuardInstruction::OperandsAreIndirect);
-        EXPECT_FALSE(
-            EliminableValidityCellGuardInstruction::OperandsAreIndirect);
+        EXPECT_FALSE(ValidityCellGuardInstruction::OperandsAreIndirect);
         EXPECT_FALSE(InlineTagGuardInstruction::OperandsAreIndirect);
         EXPECT_EQ(1u, instruction_kind_metadata(InstructionKind::UnboxF64)
                           .fixed_operand_count);
@@ -775,8 +796,8 @@ namespace cl::jit
                   ResumeInInterpreterInstruction::MustEffects);
         EXPECT_EQ(terminating_side_exit,
                   ResumeInInterpreterInstruction::MayEffects);
-        EXPECT_TRUE(has_effects(ResumeInInterpreterInstruction::MustEffects,
-                                EffectProfile::TerminateBlock));
+        EXPECT_TRUE(has_all_effects(ResumeInInterpreterInstruction::MustEffects,
+                                    EffectProfile::TerminateBlock));
         EXPECT_EQ(IRLevelMask::MachineSSA | IRLevelMask::Machine,
                   ResumeInInterpreterWithSideExitInstruction::AllowedIRLevels);
         EXPECT_EQ(IRLevelMask::MachineSSA | IRLevelMask::Machine,
@@ -842,14 +863,15 @@ namespace cl::jit
             builder.make_instruction<ShapeGuardInstruction>(
                 ShapeGuardSubkind::PointerAndShapeGuard, value, snapshot,
                 shape);
-        EliminableValidityCellGuardInstruction validity_guard =
-            builder.make_instruction<EliminableValidityCellGuardInstruction>(
+        ValidityCellGuardInstruction validity_guard =
+            builder.make_instruction<ValidityCellGuardInstruction>(
                 value, snapshot, validity);
         std::array<TaggedValueRef, 1> handler_arguments = {value};
-        NoSafepointCallInstruction handler_call =
-            builder.make_instruction<NoSafepointCallInstruction>(
+        NativeCallInstruction handler_call =
+            builder.make_instruction<NativeCallInstruction>(
                 std::span<const TaggedValueRef>(handler_arguments),
-                test_trusted_handler_target());
+                NativeCallTarget{test_trusted_handler_target(),
+                                 TrustedHandlerEffects::None});
 
         std::array<ProgramValueRef, 1> captured = {value};
         for(size_t index = 0; index < 1024; ++index)
@@ -862,23 +884,27 @@ namespace cl::jit
             builder.make_instruction<SnapshotInstruction>(
                 std::span<const ProgramValueRef>(captured),
                 BytecodePCOffset{17});
-            builder.make_instruction<NoSafepointCallInstruction>(
+            builder.make_instruction<NativeCallInstruction>(
                 std::span<const TaggedValueRef>(handler_arguments),
-                test_trusted_handler_target());
+                NativeCallTarget{test_trusted_handler_target(),
+                                 TrustedHandlerEffects::None});
         }
 
         EXPECT_EQ(Value::True(), constant.constant());
         EXPECT_EQ(shape, shape_guard.expected_shape());
         EXPECT_EQ(validity, validity_guard.validity());
-        EXPECT_EQ(test_trusted_handler_target(), handler_call.target());
+        EXPECT_EQ(test_trusted_handler_target(),
+                  handler_call.target().function);
         EXPECT_FALSE(Instruction(handler_call).may_enter_safepoint());
         EXPECT_FALSE(Instruction(handler_call).has_reference_map());
         ASSERT_EQ(1u, handler_call.arguments().size());
         EXPECT_EQ(value.instruction_id(),
                   handler_call.arguments()[0].instruction_id());
-        EXPECT_EQ(EffectProfile::MachineState,
-                  NoSafepointCallInstruction::MustEffects);
-        EXPECT_EQ(EffectProfile::MachineState | EffectProfile::CallPython,
+        EXPECT_EQ(EffectProfile::None, handler_call.effects());
+        EXPECT_EQ(EffectProfile::None, NoSafepointCallInstruction::MustEffects);
+        EXPECT_EQ(EffectProfile::Allocate |
+                      EffectProfile::MutateExistingObjects |
+                      EffectProfile::MayRaise,
                   NoSafepointCallInstruction::MayEffects);
 
         for(Instruction instruction:

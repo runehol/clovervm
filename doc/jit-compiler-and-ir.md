@@ -157,7 +157,7 @@ The [reference map](jit-reference-maps.md#compiler-pipeline) for the
 machine continuation identifies writable roots in the stopped frame
 and saved registers. The [frame visitor](jit-register-allocation.md#frame-visibility-at-safepoints)
 skips raw spills. Managed calls have [return maps](jit-reference-maps.md#managed-call-continuations).
-Mapped native calls remain unsupported.
+Potentially safepointing native calls also have return maps on AArch64.
 
 Generated code accesses the managed frame through a fixed register. The
 interpreter, generated code and native helpers retain the native stack.
@@ -202,10 +202,10 @@ Exit state must therefore distinguish:
 [Exception search](single-stack-interpreter.md#exception-unwinding) crosses
 compiled callers. Local handlers still run in interpreted frames.
 A replayable operation that would raise exits before taking the exception
-and retries the bytecode in the interpreter. Compiled trusted-handler
-calls are restricted to non-raising handlers. Supporting a handler that
-can install a pending exception would require a handoff that preserves
-the exception without replaying the operation.
+and retries the bytecode in the interpreter. For a trusted handler that
+may raise, the JIT exits before the operation if a local handler covers it.
+Otherwise the compiled call propagates a pending exception to the caller
+without replaying the operation.
 
 Every deoptimizing check retains a bytecode origin and consumes a Snapshot of
 its logical resume state. Moving or commoning checks must preserve a legal
@@ -235,8 +235,9 @@ discipline, re-entry, native result transport, and root publication across C or
 C++ calls are defined by
 [Native/Managed Boundary Contracts](native-managed-boundaries.md).
 
-AArch64 also emits [restricted native calls](aarch64-jit-calling-convention.md#restricted-trusted-handler-calls).
-Live values can survive them in registers or ordinary spill slots.
+AArch64 also emits [trusted-handler calls](aarch64-jit-calling-convention.md#trusted-handler-calls).
+Live references can survive a non-collecting call in registers or spill
+slots. A potentially safepointing call requires stack roots.
 
 ### Cached global reads
 
@@ -249,7 +250,7 @@ validity cell. Core retains the owner as a managed constant.
 
 ```text
 owner = Const(module)
-checked = RequiredValidityCellGuard(owner, snapshot, cell)
+checked = ValidityCellGuard(owner, snapshot, cell)
 value = LoadInlineSlot(checked, slot_index)
 ```
 
@@ -284,22 +285,18 @@ These cases exit before invocation with the original callable and arguments.
 
 `ValueGuard(actual, expected, snapshot)` compares two tagged values by
 their bits and forwards `actual` on success. The call site supplies the
-cached identity as `expected`. A mutable lookup cell adds an
-`EliminableValidityCellGuard` on that result. Both checks use the same
+cached identity as `expected`. A mutable lookup cell adds a
+`ValidityCellGuard` on that result. Both checks use the same
 pre-call snapshot. A global lookup guard alone cannot establish callable
 identity because the slot can be rebound.
 
-In Core, `ValueGuard` and `EliminableValidityCellGuard` can disappear
-with their last use. `RequiredValidityCellGuard` also carries the
-`ControlFlow` effect, so it survives even when the load is dead.
-Both validity checks lower to `ValidityCellGuardWithSideExit`.
-
-Both Core calls consume the guarded callable, keeping the checks live.
+Both Core calls consume the guarded callable to order the checks before dispatch.
 For a class call this value is the class, while the selected function
 is its constructor thunk. A compiled target without free variables can
 use `DirectManagedCall`. Otherwise `IndirectManagedCall` takes the selected
 function for dispatch. [MachineSSA lowering](jit-reference-maps.md#call-instructions-and-lowering)
-drops the callable dependency once the guards carry control-flow effects.
+drops the callable dependency and lowers `ValidityCellGuard` to
+`ValidityCellGuardWithSideExit`.
 It preserves the next bytecode PC and adds a reference map for the
 suspended caller. The call itself takes no snapshot.
 
@@ -981,7 +978,7 @@ property.
 The implemented forwarding instruction kinds are:
 
 ```text
-Core:    ShapeGuard, ValueGuard, EliminableValidityCellGuard, RequiredValidityCellGuard,
+Core:    ShapeGuard, ValueGuard, ValidityCellGuard,
          InlineTagGuard, CheckNotImplemented
 MachineSSA: ShapeGuardWithSideExit, ValueGuardWithSideExit,
          ValidityCellGuardWithSideExit,
@@ -1510,20 +1507,25 @@ prohibition on inferring purity from `MustEffects` alone are specified in
 Specialization that selects a different semantic operation constructs a
 replacement instruction and therefore adopts the new kind's bounds.
 
-The current implementation uses a deliberately coarse ordered flag vocabulary:
-`SideExit`, `Allocate`, the `PythonVisibleEffects` boundary (`CallPython`),
-`ControlFlow`, `TerminateBlock`, and `MachineState`. Global DCE may discard a
-dead result only when the kind's conservative `MayEffects` profile is below the
-Python-visible boundary. This already permits removal of dead allocations and
-dead side exits while retaining instructions that can alter control flow or
-explicit target-machine state. The finer dependency taxonomy and per-instance
-proven-absence analysis described here remain future precision work.
+[`Instruction::effects()`](../src/jit/instruction.cpp) returns the target's
+registered effects for native calls and the kind's `MayEffects` otherwise.
+[Dead-code elimination](../src/jit/dead_code_elimination.cpp)
+keeps instructions with no result and those with any effect in
+`NonEliminableEffects`. An unused result can disappear when the only
+possible effects are `Allocate` and `SideExit`, alone or together.
+All guards carry `SideExit` and `ControlFlow`. For example, in `a + b`
+with an unused result, DCE can discard the specialized addition. The
+operand guards must survive because a different type can invoke
+`__add__` or raise `TypeError`. Likewise a failed validity check can
+resume a global lookup that raises `NameError`. [Guard simplification](jit-tagged-value-facts.md#redundant-guard-elimination)
+can still remove a check when the input facts prove it will succeed.
 
-Effect implications are centralized. `MayCallPython`, for example, implies
-broad heap access, possible shape mutation, validity invalidation, raising, and
-safepoint behavior. A surviving call that can enter a safepoint must
-carry a reference map ID in MachineSSA and Machine IR. A certified
-`NoSafepointCall` has no map. Omitting a required effect breaks correctness.
+[MachineSSA lowering](../src/jit/machine_ssa_lowering.cpp) inserts an
+entry poll when a single instruction has both `CallPython` and
+`MayEnterSafepoint`. Each instruction that can reach a safepoint needs
+a reference map ID in MachineSSA and Machine IR. Lowering selects
+`NativeCallWithRefMap` for a `NativeCall` with `MayEnterSafepoint`
+and `NoSafepointCall` otherwise.
 
 Core defines motion in terms of one directional adjacent-swap predicate. Given
 two consecutive instructions `A` then `B`, `can_swap(A, B)` asks whether their

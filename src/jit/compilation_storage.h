@@ -57,9 +57,9 @@ namespace cl::jit
                                                 HeapObject *object);
         friend HeapObject *load_instruction_heap_object_attribute(
             const CompilationStorage &storage, uint32_t index);
-        friend uint32_t store_instruction_function_pointer_attribute(
-            CompilationStorage &storage, TrustedHandlerTarget target);
-        friend TrustedHandlerTarget load_instruction_function_pointer_attribute(
+        friend uint32_t store_instruction_native_call_target_attribute(
+            CompilationStorage &storage, NativeCallTarget target);
+        friend NativeCallTarget load_instruction_native_call_target_attribute(
             const CompilationStorage &storage, uint32_t index);
 
         CompilationStorage() = default;
@@ -119,8 +119,8 @@ namespace cl::jit
         InstructionOperandTable instruction_operands_;
         InstructionAttributePool<Value> instruction_values_;
         InstructionAttributePool<HeapObject *> instruction_heap_objects_;
-        InstructionAttributePool<TrustedHandlerTarget>
-            instruction_function_pointers_;
+        InstructionAttributePool<NativeCallTarget>
+            instruction_native_call_targets_;
     };
 
 }  // namespace cl::jit

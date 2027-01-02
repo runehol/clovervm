@@ -14,11 +14,17 @@ namespace cl::jit
 {
     namespace
     {
+        constexpr EffectProfile NonEliminableEffects =
+            EffectProfile::MutateExistingObjects | EffectProfile::MayRaise |
+            EffectProfile::CallPython | EffectProfile::MayEnterSafepoint |
+            EffectProfile::ControlFlow | EffectProfile::TerminateBlock |
+            EffectProfile::MachineState;
+
         bool instruction_can_be_eliminated(const Instruction &instruction)
         {
             return instruction.result_class() != ResultClass::None &&
-                   instruction_kind_metadata(instruction.kind()).may_effects <
-                       EffectProfile::PythonVisibleEffects;
+                   !has_any_effects(instruction.effects(),
+                                    NonEliminableEffects);
         }
 
         class DeadCodeRewrite

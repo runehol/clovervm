@@ -150,7 +150,9 @@ namespace cl::jit
         std::array args{TaggedValueRef(value), TaggedValueRef(value)};
         auto call = builder.emplace_instruction<NoSafepointCallInstruction>(
             entry, args,
-            erase_trusted_handler_target(test_trusted_binary_handler));
+            NativeCallTarget{
+                erase_trusted_handler_target(test_trusted_binary_handler),
+                TrustedHandlerEffects::None});
         builder.emplace_instruction<BareReturnInstruction>(
             entry, TaggedValueRef(call));
         ControlFlowGraph *graph = builder.finalize();
@@ -335,15 +337,17 @@ namespace cl::jit
         TaggedValueRef value(
             builder.emplace_parameter<ParameterInstruction>(entry));
         std::array<TaggedValueRef, 1> arguments = {value};
-        NoSafepointCallInstruction call =
-            builder.emplace_instruction<NoSafepointCallInstruction>(
+        NativeCallInstruction call =
+            builder.emplace_instruction<NativeCallInstruction>(
                 entry, arguments,
-                erase_trusted_handler_target(test_trusted_unary_handler));
+                NativeCallTarget{
+                    erase_trusted_handler_target(test_trusted_unary_handler),
+                    TrustedHandlerEffects::None});
         builder.emplace_instruction<BareReturnInstruction>(
             entry, TaggedValueRef(call));
         ControlFlowGraph *graph = builder.finalize();
 
-        EXPECT_EQ("%1 = no_safepoint_call [%0] "
+        EXPECT_EQ("%1 = native_call [%0] "
                   "{target = <trusted_handler>}",
                   format_instruction(*graph, call));
     }

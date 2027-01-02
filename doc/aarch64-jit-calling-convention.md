@@ -165,12 +165,12 @@ traced constant pool retains that exact version. An indirect call loads
 before `blr x16`. Both forms bind a reference map at the instruction
 immediately following the call. Neither needs a fixed `x24` input.
 
-## Restricted Trusted-Handler Calls
+## Trusted-Handler Calls
 
-The bytecode translator emits `NoSafepointCall` for registered trusted
-handlers with one to three arguments that do not safepoint, raise, or call
-Python. Allocation alone is permitted. The AArch64 backend supports the
-following register convention for `NoSafepointCall`:
+The bytecode translator emits `NativeCall` for eligible registered
+handlers with one to three arguments. MachineSSA lowering selects
+`NativeCallWithRefMap` if the handler may reach a safepoint and
+`NoSafepointCall` otherwise. Both use the same register convention.
 
 ```text
 x0      = ThreadState * copied from fixed x25
@@ -183,18 +183,33 @@ constraint construction returns `UnsupportedNativeCallArity` before
 allocation because native stack arguments are not yet supported.
 
 Each argument is an Early use with a `FixedLocation` requirement in its
-ABI register. The result is a Late definition in `x0`. The call clobbers
+ABI register. The result is a Late definition in `x0`. `NoSafepointCall` clobbers
 every other allocatable caller-saved register. The requirement applies to
 the argument occurrence. The register allocator can preserve the same
 value across the call in a surviving register or an ordinary JIT spill slot.
 These calls cannot trigger a safepoint. Spilling a tagged value does not
 by itself make that value visible to the collector.
 
+`NativeCallWithRefMap` uses the same argument and result registers.
+The allocator spills live caller roots to the stack. The emitter binds
+their map at the exact return PC of the native call, including when a
+distant target requires an indirect branch. The native handler must root
+any argument it needs after a safepoint.
+
+For either native call form, `MayRaise` makes the first instruction
+after the call compare `x0` with the exception marker. On failure, `adr`
+recovers that instruction's address in `x22`. The callee may have
+clobbered `x30`, so the emitter also copies the recovered address into
+`x30` for the runtime frame record. A tail branch passes the compiled
+frame pointer in `x21` and the thread in `x25` to `cl_propagate_jit_exception`.
+The runtime normalizes the pending exception and starts unwinding at the
+compiled frame. The native helper has already returned.
+
 The [emitter](../src/jit/aarch64_cfg_emitter.cpp) decides whether to
 build a frame while validating the allocated Machine graph. A nonempty
 stack area, explicit stack access, managed call, helper call
 (including `BoxF64`), poll or side exit requires a frame. Both constant-pool
-layouts use the same decision. Mapped native calls remain unsupported.
+layouts use the same decision.
 
 Framed functions save `x29` and `x30` on entry. Both `Return` and
 `BareReturn` restore the pair before `ret`. A register-only leaf returns

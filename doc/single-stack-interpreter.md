@@ -939,7 +939,7 @@ record. Reload repaired values after re-entry.
 Each [`JitCodeObject`](../src/jit/jit_code_object.h) owns a frame layout
 and a [return-PC reference map table](../src/runtime/reference_map_table.h).
 The table identifies roots within a known version. The [AArch64 emitter](../src/jit/aarch64_cfg_emitter.cpp)
-binds maps for polls and managed calls. Mapped native calls remain unsupported.
+binds maps for polls, managed calls and potentially safepointing native calls.
 
 The [VM lookup](jit-reference-map-lookup.md) returns the exact owner
 with the map. The index and cache hold borrowed pointers.
@@ -1236,7 +1236,7 @@ walkable native frame chain. The separate stack, sentinel and saved frontier are
 
 [AArch64 execution tests](../tests/test_aarch64_execution.cpp) verify
 root repair across direct calls and interpreted callbacks.
-[`RecursiveEntryPollRepairsLiveRoots`](../tests/test_aarch64_execution.cpp#L5609)
+[`RecursiveEntryPollRepairsLiveRoots`](../tests/test_aarch64_execution.cpp#L5653)
 forces collection at four compiled entries. It checks register and stack
 arguments, the closure function and suspended callers. The test uses Core
 directly because `CopyFreeVars` currently exits to the interpreter.

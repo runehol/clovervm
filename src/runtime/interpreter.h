@@ -57,6 +57,10 @@ namespace cl
         [[nodiscard]] PRESERVE_NONE Value cl_recursive_entry(
             Value callable, const Value *args, uintptr_t n_args, void *dispatch,
             CodeObject *adapter, ThreadState *thread);
+        // Enter by tail branch with the raising compiled frame still intact.
+        [[nodiscard]] PRESERVE_NONE Value cl_propagate_jit_exception(
+            Value, Value *fp, const uint8_t *continuation, void *, CodeObject *,
+            ThreadState *thread);
         extern const char cl_native_adapters_begin;
 #define CL_NATIVE_ADAPTER_ARITY(n)                                             \
     [[nodiscard]] PRESERVE_NONE Value cl_interpreter_to_intrinsic##n(          \

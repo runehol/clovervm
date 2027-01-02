@@ -34,6 +34,7 @@
 #include "object_model/function.h"
 #include "object_model/native_function.h"
 #include "object_model/validity_cell.h"
+#include "runtime/exception_object.h"
 #include "runtime/machine_address_internal.h"
 #include "runtime/native_stack.h"
 #include "runtime/runtime_helpers.h"
@@ -78,6 +79,12 @@ namespace cl::jit
         constinit thread_local ThreadState *expected_trusted_handler_thread =
             nullptr;
 
+        constexpr TrustedHandlerEffects ReentrantEffects =
+            TrustedHandlerEffects::Allocate |
+            TrustedHandlerEffects::MutateExistingObjects |
+            TrustedHandlerEffects::CallPython |
+            TrustedHandlerEffects::MayEnterSafepoint;
+
         Value test_trusted_binary_handler(ThreadState *thread, Value lhs,
                                           Value rhs)
         {
@@ -118,6 +125,7 @@ namespace cl::jit
         extern "C" PRESERVE_NONE Value cl_test_call_interpreted(
             Value function, const Value *args, size_t padded_bytes,
             uintptr_t entry, CodeObject *, ThreadState *thread);
+        extern "C" Value cl_test_marker_without_lr(ThreadState *, Value);
         extern "C" void cl_test_guard_exit();
         extern "C" uint64_t cl_test_guard_result()
         {
@@ -2702,6 +2710,50 @@ read()
         EXPECT_EQ(Value::from_smi(73), fixture.call(L"read"));
     }
 
+    TEST(AArch64Execution, UnusedAdditionStillDispatchesAndRaises)
+    {
+        for(bool use_float: {false, true})
+        {
+            SCOPED_TRACE(use_float ? "float" : "SMI");
+            PythonJitExecutionFixture fixture;
+            fixture.execute_module(LR"(
+calls = []
+class A:
+    def __add__(self, other):
+        calls.append(other)
+        return 0
+
+def discard(a, b):
+    a + b
+    return 42
+
+def probe(x):
+    discard(A(), x)
+    return len(calls)
+
+def invalid(x):
+    try:
+        return discard(x, None)
+    except TypeError:
+        return 73
+)");
+            ASSERT_FALSE(fixture.thread()->has_pending_exception());
+            StackRoot<> x(fixture.thread(),
+                          use_float ? fixture.thread()
+                                          ->make_object_value<Float>(1.5)
+                                          .raw_value()
+                                    : Value::from_smi(1));
+            ASSERT_EQ(Value::from_smi(42),
+                      fixture.call(L"discard", x.raw_value(), x.raw_value()));
+            ASSERT_TRUE(fixture.jit_compile(L"discard"));
+            EXPECT_EQ(Value::from_smi(1),
+                      fixture.call(L"probe", x.raw_value()));
+            EXPECT_EQ(Value::from_smi(73),
+                      fixture.call(L"invalid", x.raw_value()));
+            EXPECT_FALSE(fixture.thread()->has_pending_exception());
+        }
+    }
+
     TEST(AArch64Execution, GlobalReadRaisesAfterDeletionEvenWhenUnused)
     {
         PythonJitExecutionFixture fixture;
@@ -4044,6 +4096,92 @@ def replace_equal():
         EXPECT_EQ(Value::NotImplemented(), fixture.call(L"direct"));
     }
 
+    TEST(AArch64Execution, TrustedOrderingReentersPythonAndUnwindsOnce)
+    {
+        PythonJitExecutionFixture fixture;
+        fixture.execute_module(LR"(
+import gc
+calls = []
+error = ValueError("comparison")
+class Replace:
+    def __eq__(self, other):
+        calls.append(1)
+        left[0] = 1
+        gc.collect()
+        return False
+class Fail:
+    def __eq__(self, other): return False
+    def __lt__(self, other):
+        calls.append(2)
+        gc.collect()
+        raise error
+
+def lists(a, b): return a < b
+def tuples(a, b): return a < b
+def local(a, b):
+    try: return a < b
+    except ValueError as caught: return caught is error
+
+lists([1], [2])
+tuples((1,), (2,))
+local([1], [2])
+left = [Replace()]
+def run():
+    if not lists(left, [2]): return False
+    try: tuples((Fail(),), (2,))
+    except ValueError as caught:
+        if caught is not error: return False
+    else: return False
+    return local([Fail()], [2]) and calls == [1, 2, 2]
+)");
+        ThreadState *thread = fixture.thread();
+        ASSERT_FALSE(thread->has_pending_exception());
+        ASSERT_TRUE(fixture.jit_compile(L"lists"));
+        ASSERT_TRUE(fixture.jit_compile(L"tuples"));
+        ASSERT_TRUE(fixture.jit_compile(L"local"));
+
+        auto maps = [&](const wchar_t *name) {
+            return fixture.code_object(name)
+                ->get_jit_code()
+                ->reference_maps()
+                .entries();
+        };
+        // The first PC is the entry poll. Observe the suspended operator
+        // itself so an interpreter fallback cannot satisfy the test.
+        ASSERT_EQ(2u, maps(L"lists").size());
+        ASSERT_EQ(2u, maps(L"tuples").size());
+        EXPECT_TRUE(maps(L"local").empty());
+        struct Observation
+        {
+            ThreadState *thread;
+            MachineAddress list_pc;
+            MachineAddress tuple_pc;
+            bool saw_list = false;
+            bool saw_tuple = false;
+        } state{thread, maps(L"lists").back().pc, maps(L"tuples").back().pc};
+        VirtualMachine &vm = *thread->get_machine();
+        vm.set_safepoint_trace_observer_for_testing(
+            [](void *opaque, const gc::CloverHeapAdapter &) {
+                auto &seen = *static_cast<Observation *>(opaque);
+                const NativeStackWalk *walk = seen.thread->published_walk();
+                ASSERT_NE(nullptr, walk);
+                walk->visit_frames(
+                    [&](Value *, const char *pc, const Value *, const Value *) {
+                        MachineAddress address =
+                            cl::detail::MachineAddressAccess::from_pointer(pc);
+                        seen.saw_list |= address == seen.list_pc;
+                        seen.saw_tuple |= address == seen.tuple_pc;
+                    });
+            },
+            &state);
+        Value result = fixture.call(L"run");
+        vm.set_safepoint_trace_observer_for_testing(nullptr, nullptr);
+        EXPECT_TRUE(state.saw_list);
+        EXPECT_TRUE(state.saw_tuple);
+        EXPECT_EQ(Value::True(), result);
+        EXPECT_FALSE(thread->has_pending_exception());
+    }
+
     TEST(AArch64Execution, CompilesAllPythonSMIComparisons)
     {
         PythonJitExecutionFixture fixture;
@@ -4903,8 +5041,10 @@ target = make(42)
         // Only x1, the tenth argument at FP + 24 and x20 reach the call.
         auto call = builder.emplace_instruction<NativeCallInstruction>(
             entry, std::array{args[1], args[9], TaggedValueRef(function)},
-            erase_trusted_handler_target(
-                +[](ThreadState *, Value a, Value, Value) { return a; }));
+            NativeCallTarget{
+                erase_trusted_handler_target(
+                    +[](ThreadState *, Value a, Value, Value) { return a; }),
+                ReentrantEffects});
         builder.emplace_instruction<ReturnInstruction>(
             entry, TaggedValueRef(call), PointerRef(fp));
         auto *graph = builder.finalize();
@@ -4971,7 +5111,7 @@ target = make(42)
             machine.reference_map(backedge.reference_map_id()).empty());
     }
 
-    TEST(AArch64Execution, MappedNativeCallSpillsLiveCallerRoot)
+    TEST(AArch64Execution, SafepointingNativeCallSpillsLiveCallerRoot)
     {
         CompilationSession session{test::compiler_thread()};
         auto builder = GraphBuilder::core(session);
@@ -4980,7 +5120,10 @@ target = make(42)
         std::array args{TaggedValueRef(value)};
         auto target = erase_trusted_handler_target(
             +[](ThreadState *, Value input) { return input; });
-        builder.emplace_instruction<NativeCallInstruction>(entry, args, target);
+        builder.emplace_instruction<NativeCallInstruction>(
+            entry, args,
+            NativeCallTarget{target, TrustedHandlerEffects::MayEnterSafepoint |
+                                         TrustedHandlerEffects::MayRaise});
         builder.emplace_instruction<BareReturnInstruction>(
             entry, TaggedValueRef(value));
         auto *graph = builder.finalize();
@@ -4989,19 +5132,31 @@ target = make(42)
         ASSERT_TRUE(allocation);
         const auto &output = allocation.value();
         const auto &machine = *output.graph;
-        ASSERT_EQ(2u, machine.reference_map_count());
-        const Instruction call = entry->instruction_at(1);
+        ASSERT_EQ(1u, machine.reference_map_count());
+        const Instruction call = entry->instruction_at(0);
         ASSERT_EQ(InstructionKind::NativeCallWithRefMap, call.kind());
         const auto roots = machine.reference_map(call.reference_map_id());
         ASSERT_EQ(1u, roots.size());
         ASSERT_FALSE(roots.front().is_register());
         EXPECT_EQ(StackOffset(-8), roots.front().stack());
 
-        CodeCache cache;
-        auto emission = emit_aarch64_from_cfg(machine, output.assignments,
-                                              cache, no_runtime_targets());
-        ASSERT_FALSE(emission);
-        EXPECT_EQ(JitCodeError::UnsupportedInstruction, emission.error());
+        test_support::CacheAndPlatform fixture(16);
+        auto emission = emit_aarch64_from_cfg(
+            machine, output.assignments, *fixture.cache, no_runtime_targets());
+        ASSERT_TRUE(emission);
+        const auto maps = emission.value().reference_maps().entries();
+        ASSERT_EQ(1u, maps.size());
+        const auto offset =
+            emission.value().entry().displacement_to(maps.front().pc);
+        const void *resume =
+            fixture.platform->last_slab->write_pointer_at(offset);
+        EXPECT_EQ(0xf1000c1fu, instruction_at(resume, 0));  // cmp x0, #3
+        EXPECT_EQ(0x10ffffd6u, instruction_at(resume, 2));  // adr x22, -8
+        const ReferenceMapView map = decode_reference_map(maps.front().map);
+        EXPECT_EQ(0u, map.register_mask);
+        EXPECT_EQ(-1, map.highest_slot);
+        ASSERT_EQ(1u, map.stack_bitmap.size());
+        EXPECT_EQ(1u, map.stack_bitmap.front());
     }
 
     // Publish a constructed Core body behind a real function's vector entry.
@@ -5025,6 +5180,108 @@ target = make(42)
             compiled.constant_pool(), compiled.tagged_value_count(),
             compiled.encoded_code_size(), compiled.frame_layout(),
             compiled.take_reference_maps()));
+    }
+
+    TEST(AArch64Execution, SafepointingNativeCallRepairsSuspendedCallerRoot)
+    {
+        PythonJitExecutionFixture fixture;
+        fixture.execute_module(L"def caller(held): return None\n");
+        ThreadState *thread = fixture.thread();
+        CompilationSession session{*thread};
+        auto builder = GraphBuilder::core(session);
+        Block *entry = builder.emplace_block();
+        auto held = builder.emplace_parameter<ParameterInstruction>(entry);
+        auto collect = +[](ThreadState *thread, Value) {
+            thread->get_machine()->request_collection(CollectionKind::Full);
+            thread->poll_safepoint();
+            return Value::None();
+        };
+        builder.emplace_instruction<NativeCallInstruction>(
+            entry, std::array{TaggedValueRef(held)},
+            NativeCallTarget{erase_trusted_handler_target(collect),
+                             TrustedHandlerEffects::MayEnterSafepoint});
+        // Return the caller's spill, independently of the native result.
+        builder.emplace_instruction<BareReturnInstruction>(
+            entry, TaggedValueRef(held));
+        ASSERT_NO_FATAL_FAILURE(publish_managed_caller(
+            fixture, L"caller", session, *builder.finalize()));
+
+        StackRoot<TValue<Float>> expected(
+            thread, thread->make_object_value<Float>(42.0));
+        const int64_t before = expected.raw_value().as.integer;
+        Value result = fixture.call(L"caller", expected.raw_value());
+        ASSERT_NE(before, expected.raw_value().as.integer);
+        EXPECT_EQ(expected.raw_value(), result);
+    }
+
+    TEST(AArch64Execution, NativeCallPropagatesExceptionsFromCompiledFrame)
+    {
+        PythonJitExecutionFixture fixture;
+        fixture.execute_module(LR"(
+def invoke(arg): return None
+def broken(arg): return None
+def check():
+    error = ValueError("native")
+    try:
+        invoke(error)
+    except ValueError as caught:
+        return caught is error
+    return False
+def stop():
+    try:
+        invoke(None)
+    except StopIteration:
+        return True
+    return False
+def missing():
+    try:
+        broken(None)
+    except SystemError as caught:
+        return str(caught) == "exception marker without pending exception"
+    return False
+)");
+        auto publish = [&](const wchar_t *name, NativeCallTarget target) {
+            CompilationSession session{*fixture.thread()};
+            auto builder = GraphBuilder::core(session);
+            Block *entry = builder.emplace_block();
+            auto arg = builder.emplace_parameter<ParameterInstruction>(entry);
+            auto call = builder.emplace_instruction<NativeCallInstruction>(
+                entry, std::array{TaggedValueRef(arg)}, target);
+            builder.emplace_instruction<BareReturnInstruction>(
+                entry, TaggedValueRef(call));
+            publish_managed_caller(fixture, name, session, *builder.finalize());
+        };
+        auto invoke = +[](ThreadState *thread, Value arg) {
+            if(arg.is_smi())
+                return arg;
+            if(arg == Value::None())
+                return thread->set_pending_stop_iteration_no_value();
+            StackRoot<Value> error(thread, arg);
+            thread->get_machine()->request_collection(CollectionKind::Full);
+            thread->poll_safepoint();
+            return thread->set_pending_exception_object(
+                TValue<Exception>::from_value_assumed(error.value()));
+        };
+        ASSERT_NO_FATAL_FAILURE(
+            publish(L"invoke", {erase_trusted_handler_target(invoke),
+                                TrustedHandlerEffects::MayRaise |
+                                    TrustedHandlerEffects::MayEnterSafepoint}));
+        ASSERT_NO_FATAL_FAILURE(publish(
+            L"broken", {erase_trusted_handler_target(cl_test_marker_without_lr),
+                        TrustedHandlerEffects::MayRaise}));
+
+        EXPECT_EQ(Value::from_smi(42),
+                  fixture.call(L"invoke", Value::from_smi(42)));
+        for(const wchar_t *name: {L"check", L"stop", L"missing"})
+        {
+            SCOPED_TRACE(name);
+            EXPECT_EQ(Value::True(), fixture.call(name));
+            ASSERT_FALSE(fixture.thread()->has_pending_exception());
+        }
+        EXPECT_TRUE(
+            fixture.call(L"broken", Value::None()).is_exception_marker());
+        ASSERT_TRUE(fixture.thread()->has_pending_exception());
+        fixture.thread()->clear_pending_exception();
     }
 
     TEST(AArch64Execution, ValueGuardChecksTaggedIdentityAcrossCollection)
@@ -6475,11 +6732,14 @@ def collect(): pass
         builder.emplace_instruction<PollInstruction>(entry);
         auto native = builder.emplace_instruction<NativeCallInstruction>(
             entry, std::array{TaggedValueRef(plain)},
-            erase_trusted_handler_target(
-                +[](ThreadState *, Value v) { return v; }));
-        auto helper = builder.emplace_instruction<NoSafepointCallInstruction>(
+            NativeCallTarget{erase_trusted_handler_target(
+                                 +[](ThreadState *, Value v) { return v; }),
+                             ReentrantEffects});
+        auto helper = builder.emplace_instruction<NativeCallInstruction>(
             entry, std::array{TaggedValueRef(native), incoming},
-            erase_trusted_handler_target(test_trusted_binary_handler));
+            NativeCallTarget{
+                erase_trusted_handler_target(test_trusted_binary_handler),
+                TrustedHandlerEffects::None});
         auto indirect =
             builder.emplace_instruction<IndirectManagedCallInstruction>(
                 entry, function, function,
@@ -6513,6 +6773,8 @@ def collect(): pass
              "poll_with_ref_map {reference_map_id = rm2 [[fp - 8], "
              "[fp + 16], x0]}",
              "native_call_with_ref_map [%9@x1] {target = <trusted_handler>, "
+             "effects = "
+             "Allocate|MutateExistingObjects|CallPython|MayEnterSafepoint, "
              "reference_map_id = rm3 [[fp - 8], [fp + 16]]}",
              "no_safepoint_call [%10@x1, %8@x2] {target = <trusted_handler>}",
              "indirect_managed_call_with_ref_map %1@x20, [%11@x0, %8@x1] "
@@ -6783,7 +7045,7 @@ def collect(): pass
             machine.reference_map((*second).reference_map_id()).empty());
     }
 
-    TEST(AArch64Execution, MappedNativeCallArgumentRegisterLimit)
+    TEST(AArch64Execution, SafepointingNativeCallArgumentRegisterLimit)
     {
         auto check = []<typename... Args>(
                          Value (*target)(ThreadState *, Args...)) {
@@ -6795,7 +7057,9 @@ def collect(): pass
             auto input = builder.emplace_parameter<ParameterInstruction>(entry);
             std::vector<TaggedValueRef> args(arity, TaggedValueRef(input));
             auto call = builder.emplace_instruction<NativeCallInstruction>(
-                entry, args, reinterpret_cast<TrustedHandlerTarget>(target));
+                entry, args,
+                NativeCallTarget{reinterpret_cast<TrustedHandlerTarget>(target),
+                                 ReentrantEffects});
             builder.emplace_instruction<BareReturnInstruction>(
                 entry, TaggedValueRef(call));
             auto *graph = builder.finalize();
@@ -6842,7 +7106,7 @@ def collect(): pass
                   Value, Value) { return a; });
     }
 
-    TEST(AArch64Execution, MappedNativeCallOnlyReportsTaggedSpill)
+    TEST(AArch64Execution, SafepointingNativeCallOnlyReportsTaggedSpill)
     {
         CompilationSession session{test::compiler_thread()};
         auto builder = GraphBuilder::core(session);
@@ -6854,7 +7118,8 @@ def collect(): pass
         std::array args{TaggedValueRef(tagged)};
         auto target = erase_trusted_handler_target(
             +[](ThreadState *, Value value) { return value; });
-        builder.emplace_instruction<NativeCallInstruction>(entry, args, target);
+        builder.emplace_instruction<NativeCallInstruction>(
+            entry, args, NativeCallTarget{target, ReentrantEffects});
         auto unboxed = builder.emplace_instruction<UnboxF64Instruction>(
             entry, TaggedValueRef(tagged));
         auto sum = builder.emplace_instruction<AddF64Instruction>(
@@ -6940,9 +7205,10 @@ def collect(): pass
                 arguments.emplace_back(
                     builder.emplace_instruction<ConstInstruction>(
                         entry, Value::from_smi(static_cast<int64_t>(i + 1))));
-            auto call = builder.emplace_instruction<NoSafepointCallInstruction>(
+            auto call = builder.emplace_instruction<NativeCallInstruction>(
                 entry, arguments,
-                reinterpret_cast<TrustedHandlerTarget>(target));
+                NativeCallTarget{reinterpret_cast<TrustedHandlerTarget>(target),
+                                 TrustedHandlerEffects::None});
             builder.emplace_instruction<BareReturnInstruction>(
                 entry, TaggedValueRef(call));
             ControlFlowGraph *graph = builder.finalize();
@@ -6997,7 +7263,9 @@ def collect(): pass
         NoSafepointCallInstruction call =
             builder.emplace_instruction<NoSafepointCallInstruction>(
                 entry, std::span<const TaggedValueRef>(arguments),
-                erase_trusted_handler_target(test_trusted_binary_handler));
+                NativeCallTarget{
+                    erase_trusted_handler_target(test_trusted_binary_handler),
+                    TrustedHandlerEffects::None});
         builder.emplace_instruction<BareReturnInstruction>(
             entry, TaggedValueRef(call));
         ControlFlowGraph *graph = builder.finalize();
@@ -7312,9 +7580,11 @@ def collect(): pass
         Block *entry = builder.emplace_block();
         auto input = builder.emplace_parameter<ParameterInstruction>(entry);
         std::array args{TaggedValueRef(input), TaggedValueRef(input)};
-        auto call = builder.emplace_instruction<NoSafepointCallInstruction>(
+        auto call = builder.emplace_instruction<NativeCallInstruction>(
             entry, args,
-            erase_trusted_handler_target(test_trusted_binary_handler));
+            NativeCallTarget{
+                erase_trusted_handler_target(test_trusted_binary_handler),
+                TrustedHandlerEffects::None});
         builder.emplace_instruction<BareReturnInstruction>(
             entry, TaggedValueRef(call));
         ControlFlowGraph *graph = builder.finalize();

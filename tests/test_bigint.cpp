@@ -1359,7 +1359,7 @@ TEST(BigInt, TrueDivisionTrustedHandlersAndCacheReplay)
                     ASSERT_TRUE(metadata.has_value());
                     EXPECT_EQ(TrustedHandlerArity::Binary, metadata->arity);
                     EXPECT_EQ(TrustedHandlerEffects::Allocate |
-                                  TrustedHandlerEffects::Raise,
+                                  TrustedHandlerEffects::MayRaise,
                               metadata->effects);
                     EXPECT_EQ(reverse ? TrustedHandlerSemantics::RTrueDiv
                                       : TrustedHandlerSemantics::TrueDiv,

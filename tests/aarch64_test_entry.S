@@ -52,6 +52,14 @@ SYM(cl_test_call_interpreted):
     ldp x29, x30, [sp], #16
     ret
 
+// Return a marker without a pending exception or a usable LR.
+.globl SYM(cl_test_marker_without_lr)
+SYM(cl_test_marker_without_lr):
+    mov x16, x30
+    mov x30, xzr
+    mov x0, #3
+    ret x16
+
 // Guard tests return a sentinel instead of reconstructing Python state.
 // Skip the transition program and return via the compiled frame record.
 .globl SYM(cl_test_guard_exit)

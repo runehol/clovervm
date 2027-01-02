@@ -61,7 +61,7 @@ namespace cl::jit
     };
 
     using CodeTarget = std::variant<Label, MachineAddress>;
-    using RelocationTarget = ConstantPoolEntry;
+    using RelocationTarget = std::variant<Label, ConstantPoolEntry>;
 
     template <typename Relaxation, typename Relocation> class MachineCodeEmitter
     {
@@ -342,9 +342,13 @@ namespace cl::jit
         }
 
         MachineAddress
-        resolve_relocation_target(RelocationTarget target,
+        resolve_relocation_target(const RelocationTarget &relocation,
+                                  MachineAddress code_address,
                                   MachineAddress pool_address) const
         {
+            if(const auto *label = std::get_if<Label>(&relocation))
+                return final_label_address(*label, code_address);
+            const auto &target = std::get<ConstantPoolEntry>(relocation);
             size_t tagged_size = values_.size() * sizeof(Value);
             switch(target.area_)
             {
@@ -383,7 +387,7 @@ namespace cl::jit
                     size_t instruction_offset =
                         add_sizes(fragment.final_start, entry.offset);
                     MachineAddress target = resolve_relocation_target(
-                        entry.relocation.target(), pool_address);
+                        entry.relocation.target(), code_address, pool_address);
                     entry.relocation.apply(
                         write_base + instruction_offset,
                         code_address.offset_by(instruction_offset), target);

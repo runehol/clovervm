@@ -61,11 +61,9 @@ namespace cl::jit
                 return false;
             }
 
-            EffectProfile may_effects =
-                instruction_kind_metadata(instruction.kind()).may_effects;
-            constexpr uint8_t allowed_effects =
-                static_cast<uint8_t>(EffectProfile::Allocate);
-            if((static_cast<uint8_t>(may_effects) & ~allowed_effects) != 0)
+            const EffectProfile may_effects = instruction.effects();
+            if(may_effects != EffectProfile::None &&
+               may_effects != EffectProfile::Allocate)
             {
                 return false;
             }
@@ -219,13 +217,8 @@ namespace cl::jit
             {
                 case InstructionKind::ValueGuard:
                     return instruction.as<ValueGuardInstruction>().snapshot();
-                case InstructionKind::RequiredValidityCellGuard:
-                    return instruction
-                        .as<RequiredValidityCellGuardInstruction>()
-                        .snapshot();
-                case InstructionKind::EliminableValidityCellGuard:
-                    return instruction
-                        .as<EliminableValidityCellGuardInstruction>()
+                case InstructionKind::ValidityCellGuard:
+                    return instruction.as<ValidityCellGuardInstruction>()
                         .snapshot();
                 case InstructionKind::InlineTagGuard:
                     return instruction.as<InlineTagGuardInstruction>()
@@ -337,15 +330,13 @@ namespace cl::jit
         {
             // Recursive descent can run indefinitely without a loop backedge.
             // Allocation alone and bounded native helpers do not qualify.
-            constexpr EffectProfile effects =
+            constexpr EffectProfile required_effects =
                 EffectProfile::CallPython | EffectProfile::MayEnterSafepoint;
             for(const Block *block: graph.blocks())
             {
                 for(Instruction instruction: block->instructions())
                 {
-                    const auto &metadata =
-                        instruction_kind_metadata(instruction.kind());
-                    if(has_effects(metadata.may_effects, effects))
+                    if(has_all_effects(instruction.effects(), required_effects))
                         return true;
                 }
             }
@@ -432,6 +423,12 @@ namespace cl::jit
                 if(instruction.kind() == InstructionKind::NativeCall)
                 {
                     auto call = instruction.as<NativeCallInstruction>();
+                    if(!call.may_enter_safepoint())
+                        return RewriteResult::replace(
+                            context
+                                .make_instruction<NoSafepointCallInstruction>(
+                                    copy_call_arguments(call.arguments()),
+                                    call.target()));
                     return RewriteResult::replace(
                         context
                             .make_instruction<NativeCallWithRefMapInstruction>(
@@ -518,16 +515,18 @@ namespace cl::jit
                                     guard.actual(), guard.expected(),
                                     region.arguments, region.region->id()));
                         }
-                    case InstructionKind::EliminableValidityCellGuard:
-                        return lower_validity_guard(
-                            context, plan,
-                            instruction
-                                .as<EliminableValidityCellGuardInstruction>());
-                    case InstructionKind::RequiredValidityCellGuard:
-                        return lower_validity_guard(
-                            context, plan,
-                            instruction
-                                .as<RequiredValidityCellGuardInstruction>());
+                    case InstructionKind::ValidityCellGuard:
+                        {
+                            const BuiltSideExitRegion &region =
+                                region_for_snapshot(context, plan);
+                            ValidityCellGuardInstruction guard =
+                                instruction.as<ValidityCellGuardInstruction>();
+                            return RewriteResult::replace(
+                                context.make_instruction<
+                                    ValidityCellGuardWithSideExitInstruction>(
+                                    guard.value(), region.arguments,
+                                    guard.validity(), region.region->id()));
+                        }
                     case InstructionKind::InlineTagGuard:
                         {
                             const BuiltSideExitRegion &region =
@@ -556,20 +555,6 @@ namespace cl::jit
             }
 
         private:
-            template <typename Guard>
-            RewriteResult lower_validity_guard(RewriteContext &context,
-                                               const PlannedSideExit &plan,
-                                               Guard guard)
-            {
-                const BuiltSideExitRegion &region =
-                    region_for_snapshot(context, plan);
-                return RewriteResult::replace(
-                    context.make_instruction<
-                        ValidityCellGuardWithSideExitInstruction>(
-                        guard.value(), region.arguments, guard.validity(),
-                        region.region->id()));
-            }
-
             Instruction make_region_parameter(RewriteContext &context,
                                               ProgramValueRef argument)
             {

@@ -647,7 +647,7 @@ namespace cl::jit
     }
 
     TEST(JitCoreBytecodeTranslator,
-         LowersEligiblePopulatedCacheToGuardedNoSafepointCall)
+         LowersEligiblePopulatedCacheToGuardedNativeCall)
     {
         TranslatorFixture fixture;
         uint32_t add_pc;
@@ -694,10 +694,10 @@ namespace cl::jit
             instructions_of_kind(entry, InstructionKind::PointerAndShapeGuard);
         std::vector<Instruction> inline_guards =
             instructions_of_kind(entry, InstructionKind::InlineTagGuard);
-        std::vector<Instruction> validity_guards = instructions_of_kind(
-            entry, InstructionKind::EliminableValidityCellGuard);
+        std::vector<Instruction> validity_guards =
+            instructions_of_kind(entry, InstructionKind::ValidityCellGuard);
         std::vector<Instruction> calls =
-            instructions_of_kind(entry, InstructionKind::NoSafepointCall);
+            instructions_of_kind(entry, InstructionKind::NativeCall);
         ASSERT_EQ(1u, snapshots.size());
         ASSERT_EQ(1u, shape_guards.size());
         ASSERT_EQ(1u, inline_guards.size());
@@ -719,13 +719,13 @@ namespace cl::jit
         EXPECT_EQ(TaggedValueClass::smi(), inline_guard.expected_class());
         EXPECT_EQ(snapshot.id(), inline_guard.snapshot().instruction_id());
 
-        NoSafepointCallInstruction call =
-            calls.front().as<NoSafepointCallInstruction>();
+        NativeCallInstruction call = calls.front().as<NativeCallInstruction>();
         ASSERT_EQ(2u, call.arguments().size());
         EXPECT_EQ(shape_guard.id(), call.arguments()[0].instruction_id());
         EXPECT_EQ(inline_guard.id(), call.arguments()[1].instruction_id());
         EXPECT_EQ(erase_trusted_handler_target(test_translated_trusted_handler),
-                  call.target());
+                  call.target().function);
+        EXPECT_EQ(TrustedHandlerEffects::Allocate, call.target().effects);
         ReturnInstruction return_instruction =
             entry->instruction_at(entry->instructions().size() - 1)
                 .as<ReturnInstruction>();
@@ -773,24 +773,22 @@ namespace cl::jit
             instructions_of_kind(entry, InstructionKind::PointerAndShapeGuard);
         std::vector<Instruction> inline_guards =
             instructions_of_kind(entry, InstructionKind::InlineTagGuard);
-        std::vector<Instruction> validity_guards = instructions_of_kind(
-            entry, InstructionKind::EliminableValidityCellGuard);
+        std::vector<Instruction> validity_guards =
+            instructions_of_kind(entry, InstructionKind::ValidityCellGuard);
         std::vector<Instruction> calls =
-            instructions_of_kind(entry, InstructionKind::NoSafepointCall);
+            instructions_of_kind(entry, InstructionKind::NativeCall);
 
         ASSERT_EQ(1u, shape_guards.size());
         ASSERT_EQ(1u, inline_guards.size());
         ASSERT_EQ(1u, validity_guards.size());
         ASSERT_EQ(1u, calls.size());
-        EliminableValidityCellGuardInstruction validity_guard =
-            validity_guards.front()
-                .as<EliminableValidityCellGuardInstruction>();
+        ValidityCellGuardInstruction validity_guard =
+            validity_guards.front().as<ValidityCellGuardInstruction>();
         EXPECT_EQ(mutable_validity, validity_guard.validity());
         EXPECT_EQ(shape_guards.front().id(),
                   validity_guard.value().instruction_id());
 
-        NoSafepointCallInstruction call =
-            calls.front().as<NoSafepointCallInstruction>();
+        NativeCallInstruction call = calls.front().as<NativeCallInstruction>();
         ASSERT_EQ(2u, call.arguments().size());
         EXPECT_EQ(validity_guard.id(), call.arguments()[0].instruction_id());
         EXPECT_EQ(inline_guards.front().id(),
@@ -870,9 +868,8 @@ namespace cl::jit
             ASSERT_EQ(2u, unboxes.size());
             ASSERT_EQ(1u, operations.size());
             EXPECT_EQ(test_case.boxes_result ? 1u : 0u, boxes.size());
-            EXPECT_TRUE(
-                instructions_of_kind(entry, InstructionKind::NoSafepointCall)
-                    .empty());
+            EXPECT_TRUE(instructions_of_kind(entry, InstructionKind::NativeCall)
+                            .empty());
             EXPECT_EQ(
                 guards[0].id(),
                 unboxes[0].as<UnboxF64Instruction>().source().instruction_id());
@@ -890,7 +887,7 @@ namespace cl::jit
         }
     }
 
-    TEST(JitCoreBytecodeTranslator, MixedFloatEqualityKeepsNoSafepointCall)
+    TEST(JitCoreBytecodeTranslator, MixedFloatEqualityKeepsNativeCall)
     {
         for(bool not_equal: {false, true})
         {
@@ -946,7 +943,7 @@ namespace cl::jit
                         fixture.context.vm(), *code, fixture.graph_builder);
                     Block *entry = translator.translate()->normal_entry_block();
                     EXPECT_EQ(1u, instructions_of_kind(
-                                      entry, InstructionKind::NoSafepointCall)
+                                      entry, InstructionKind::NativeCall)
                                       .size());
                     EXPECT_TRUE(
                         instructions_of_kind(entry, InstructionKind::UnboxF64)
@@ -962,7 +959,7 @@ namespace cl::jit
         }
     }
 
-    TEST(JitCoreBytecodeTranslator, MixedFloatOrderingKeepsNoSafepointCall)
+    TEST(JitCoreBytecodeTranslator, MixedFloatOrderingKeepsNativeCall)
     {
         struct Method
         {
@@ -1030,7 +1027,7 @@ namespace cl::jit
                         fixture.context.vm(), *code, fixture.graph_builder);
                     Block *entry = translator.translate()->normal_entry_block();
                     EXPECT_EQ(1u, instructions_of_kind(
-                                      entry, InstructionKind::NoSafepointCall)
+                                      entry, InstructionKind::NativeCall)
                                       .size());
                     EXPECT_TRUE(
                         instructions_of_kind(entry, InstructionKind::UnboxF64)
@@ -1089,8 +1086,7 @@ namespace cl::jit
         ASSERT_EQ(1u, negations.size());
         ASSERT_EQ(1u, boxes.size());
         EXPECT_TRUE(
-            instructions_of_kind(entry, InstructionKind::NoSafepointCall)
-                .empty());
+            instructions_of_kind(entry, InstructionKind::NativeCall).empty());
         EXPECT_EQ(guards.front().id(), unboxes.front()
                                            .as<UnboxF64Instruction>()
                                            .source()
@@ -1144,8 +1140,7 @@ namespace cl::jit
         EXPECT_TRUE(
             instructions_of_kind(entry, InstructionKind::BoxF64).empty());
         EXPECT_TRUE(
-            instructions_of_kind(entry, InstructionKind::NoSafepointCall)
-                .empty());
+            instructions_of_kind(entry, InstructionKind::NativeCall).empty());
         EXPECT_EQ(guards.front().id(),
                   entry->instruction_at(entry->instructions().size() - 1)
                       .as<ReturnInstruction>()
@@ -1192,9 +1187,8 @@ namespace cl::jit
             EXPECT_EQ(
                 resumes.front().id(),
                 entry->instruction_at(entry->instructions().size() - 1).id());
-            EXPECT_TRUE(
-                instructions_of_kind(entry, InstructionKind::NoSafepointCall)
-                    .empty());
+            EXPECT_TRUE(instructions_of_kind(entry, InstructionKind::NativeCall)
+                            .empty());
         }
     }
 
@@ -1258,20 +1252,18 @@ namespace cl::jit
         EXPECT_EQ(resumes.front().id(),
                   entry->instruction_at(entry->instructions().size() - 1).id());
         EXPECT_TRUE(
-            instructions_of_kind(entry, InstructionKind::NoSafepointCall)
-                .empty());
+            instructions_of_kind(entry, InstructionKind::NativeCall).empty());
     }
 
-    TEST(JitCoreBytecodeTranslator, RaiseOnlyHandlerResumesAtOperator)
+    TEST(JitCoreBytecodeTranslator, LowersRaisingHandlerWithoutLocalCatch)
     {
         TranslatorFixture fixture;
         fixture.code_builder.emit_lda_smi(0, 2).value();
-        const uint32_t pc =
-            fixture.code_builder.emit_unary_op(0, Bytecode::Neg).value();
+        fixture.code_builder.emit_unary_op(0, Bytecode::Neg).value();
         fixture.code_builder.emit_return(0).value();
         CodeObject *code = fixture.code_builder.finalize().value();
         fixture.context.vm().register_trusted_handler(
-            test_translated_unary_handler, TrustedHandlerEffects::Raise,
+            test_translated_unary_handler, TrustedHandlerEffects::MayRaise,
             TrustedHandlerSemantics::Neg);
         code->inline_caches.operator_caches[0] =
             OperatorInlineCache::trusted_handler_call(
@@ -1282,27 +1274,16 @@ namespace cl::jit
         CoreBytecodeTranslator translator(fixture.context.vm(), *code,
                                           fixture.graph_builder);
         Block *entry = translator.translate()->normal_entry_block();
+        const auto calls =
+            instructions_of_kind(entry, InstructionKind::NativeCall);
+        ASSERT_EQ(1u, calls.size());
+        EXPECT_EQ(EffectProfile::MayRaise, calls.front().effects());
         EXPECT_TRUE(
-            instructions_of_kind(entry, InstructionKind::NoSafepointCall)
+            instructions_of_kind(entry, InstructionKind::ResumeInInterpreter)
                 .empty());
-        EXPECT_TRUE(
-            instructions_of_kind(entry, InstructionKind::NativeCall).empty());
-        const auto snapshots =
-            instructions_of_kind(entry, InstructionKind::Snapshot);
-        const auto resumes =
-            instructions_of_kind(entry, InstructionKind::ResumeInInterpreter);
-        ASSERT_EQ(1u, snapshots.size());
-        ASSERT_EQ(1u, resumes.size());
-        EXPECT_EQ(
-            pc, snapshots.front().as<SnapshotInstruction>().resume_pc_offset());
-        EXPECT_EQ(snapshots.front().id(),
-                  resumes.front()
-                      .as<ResumeInInterpreterInstruction>()
-                      .snapshot()
-                      .instruction_id());
     }
 
-    TEST(JitCoreBytecodeTranslator, LowersUnaryAndTernaryNoSafepointCalls)
+    TEST(JitCoreBytecodeTranslator, LowersUnaryAndTernaryNativeCalls)
     {
         TranslatorFixture fixture;
         {
@@ -1350,23 +1331,23 @@ namespace cl::jit
         std::vector<Instruction> guards =
             instructions_of_kind(entry, InstructionKind::InlineTagGuard);
         std::vector<Instruction> calls =
-            instructions_of_kind(entry, InstructionKind::NoSafepointCall);
+            instructions_of_kind(entry, InstructionKind::NativeCall);
         ASSERT_EQ(3u, guards.size());
         ASSERT_EQ(2u, calls.size());
-        EXPECT_EQ(1u,
-                  calls[0].as<NoSafepointCallInstruction>().arguments().size());
-        EXPECT_EQ(3u,
-                  calls[1].as<NoSafepointCallInstruction>().arguments().size());
+        EXPECT_EQ(1u, calls[0].as<NativeCallInstruction>().arguments().size());
+        EXPECT_EQ(3u, calls[1].as<NativeCallInstruction>().arguments().size());
         EXPECT_TRUE(
             instructions_of_kind(entry, InstructionKind::ResumeInInterpreter)
                 .empty());
 
-        // The following LdaSmi discards the unary result, but the call has
-        // effects.
+        // The following LdaSmi discards the allocation-only unary result.
         ASSERT_TRUE(optimize_core_ir(fixture.session, *graph));
-        EXPECT_EQ(2u,
-                  instructions_of_kind(entry, InstructionKind::NoSafepointCall)
-                      .size());
+        const auto remaining =
+            instructions_of_kind(entry, InstructionKind::NativeCall);
+        ASSERT_EQ(1u, remaining.size());
+        EXPECT_EQ(
+            3u,
+            remaining.front().as<NativeCallInstruction>().arguments().size());
     }
 
     TEST(JitCoreBytecodeTranslator, LowersAddSmiWithAnEmptyCacheToGuardedSMIAdd)
@@ -1923,14 +1904,13 @@ builtin()
             const auto &caches = code->inline_caches.module_global_read_caches;
             ControlFlowGraph *graph = translate(name);
             Block *entry = graph->normal_entry_block();
-            auto guards = instructions_of_kind(
-                entry, InstructionKind::RequiredValidityCellGuard);
+            auto guards =
+                instructions_of_kind(entry, InstructionKind::ValidityCellGuard);
             ASSERT_FALSE(guards.empty());
             ASSERT_EQ(caches.size(), guards.size());
             for(Instruction instruction: guards)
             {
-                auto guard =
-                    instruction.as<RequiredValidityCellGuardInstruction>();
+                auto guard = instruction.as<ValidityCellGuardInstruction>();
                 auto snapshot =
                     session.storage()
                         ->instruction(guard.snapshot().instruction_id())
@@ -1979,7 +1959,7 @@ builtin()
         auto storage = session.storage()
                            ->instruction(load.base().instruction_id())
                            .as<LoadOverflowStorageInstruction>();
-        EXPECT_EQ(InstructionKind::RequiredValidityCellGuard,
+        EXPECT_EQ(InstructionKind::ValidityCellGuard,
                   session.storage()
                       ->instruction(storage.base().instruction_id())
                       .kind());
@@ -2100,8 +2080,8 @@ caller(C)
         auto definition = [&](auto ref) {
             return session.storage()->instruction(ref.instruction_id());
         };
-        auto validity = definition(call.callable())
-                            .as<EliminableValidityCellGuardInstruction>();
+        auto validity =
+            definition(call.callable()).as<ValidityCellGuardInstruction>();
         auto identity =
             definition(validity.value()).as<ValueGuardInstruction>();
         EXPECT_EQ(identity.snapshot().instruction_id(),
@@ -2120,6 +2100,33 @@ caller(C)
         EXPECT_EQ(1u, instructions_of_kind(
                           entry, InstructionKind::ValidityCellGuardWithSideExit)
                           .size());
+    }
+
+    TEST_F(WarmCacheTranslationTest,
+           RaisingComparisonWithLocalCatchResumesBeforeOperator)
+    {
+        ASSERT_NO_FATAL_FAILURE(execute(LR"(
+def compare(a, b):
+    try: return a < b
+    except ValueError: return False
+compare([1], [2])
+)"));
+        Block *entry = translate(L"compare")->normal_entry_block();
+        EXPECT_TRUE(
+            instructions_of_kind(entry, InstructionKind::NativeCall).empty());
+        const auto resumes =
+            instructions_of_kind(entry, InstructionKind::ResumeInInterpreter);
+        ASSERT_EQ(1u, resumes.size());
+        const auto resume =
+            resumes.front().as<ResumeInInterpreterInstruction>();
+        const auto snapshot =
+            session.storage()
+                ->instruction(resume.snapshot().instruction_id())
+                .as<SnapshotInstruction>();
+        EXPECT_EQ(Bytecode::TestLess,
+                  decode_instruction(*code_for(L"compare"),
+                                     snapshot.resume_pc_offset())
+                      .semantic_opcode());
     }
 
     TEST_F(WarmCacheTranslationTest,
