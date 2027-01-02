@@ -263,7 +263,7 @@ CL_JIT_INSTRUCTION(BoxF64, CL_JIT_IR_LEVELS(CoreMachineSSAMachineTransition),
     each(WriteBarrierChildFirst, __VA_ARGS__)                                 \
     each(WriteBarrierOwnerFirst, __VA_ARGS__)
 CL_JIT_INSTRUCTION_FAMILY(
-    WriteBarrier, CL_JIT_IR_LEVELS(Core),
+    WriteBarrier, CL_JIT_IR_LEVELS(CoreMachineSSAMachine),
     CL_JIT_RESULT(ProgramValue, TaggedValue, ForwardingDef),
     CL_JIT_EFFECT_BOUNDS(None, GCState), CL_JIT_WriteBarrier_OPERANDS,
     CL_JIT_WriteBarrier_ATTRIBUTES, CL_JIT_WriteBarrier_SUBKINDS)
@@ -271,7 +271,7 @@ CL_JIT_INSTRUCTION_FAMILY(
 
 #define CL_JIT_WriteBarrierOwnerOnly_OPERANDS(fixed, variadic, snapshot_values) \
     fixed(owner, ProgramValue, TaggedValue)
-CL_JIT_INSTRUCTION(WriteBarrierOwnerOnly, CL_JIT_IR_LEVELS(Core),
+CL_JIT_INSTRUCTION(WriteBarrierOwnerOnly, CL_JIT_IR_LEVELS(CoreMachineSSAMachine),
                    CL_JIT_RESULT(ProgramValue, TaggedValue, ForwardingDef),
                    CL_JIT_EFFECT_BOUNDS(None, GCState),
                    CL_JIT_WriteBarrierOwnerOnly_OPERANDS,

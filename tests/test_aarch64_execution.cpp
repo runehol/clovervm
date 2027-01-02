@@ -56,6 +56,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -110,7 +111,7 @@ namespace cl::jit
             return targets;
         }
 
-        AArch64RuntimeTargets boxing_targets(test::VmTestContext &context)
+        AArch64RuntimeTargets stub_targets(test::VmTestContext &context)
         {
             const AArch64Stubs *stubs =
                 context.vm().aarch64_stubs(*context.thread()).value();
@@ -861,6 +862,75 @@ def delete_equality():
                   execute_published_jit(code, {0x12345678, 0xabcdef00}));
     }
 
+    TEST(AArch64Execution, WriteBarriersRememberOnlyEligibleOwners)
+    {
+        auto check = []<typename Barrier>() {
+            test::VmTestContext context;
+            ThreadState *thread = context.thread();
+            ThreadState::ActivationScope active(thread);
+            CompilationSession session{*thread};
+            auto builder = GraphBuilder::machine(session, {});
+            Block *entry = builder.emplace_block();
+            auto base = builder.emplace_parameter<ParameterInstruction>(entry);
+            auto child = builder.emplace_parameter<ParameterInstruction>(entry);
+            constexpr bool owner_only =
+                std::is_same_v<Barrier, WriteBarrierOwnerOnlyInstruction>;
+            auto barrier = [&] {
+                if constexpr(owner_only)
+                    return builder.emplace_instruction<Barrier>(
+                        entry, TaggedValueRef(base));
+                else
+                    return builder.emplace_instruction<Barrier>(
+                        entry, TaggedValueRef(base), TaggedValueRef(child));
+            }();
+            builder.emplace_instruction<BareReturnInstruction>(
+                entry, TaggedValueRef(barrier));
+            auto *graph = builder.finalize();
+            HandAssignedLocations occurrences;
+            occurrences.assign_result(base.id(), PhysicalLocation::reg(x0));
+            occurrences.assign_result(child.id(), PhysicalLocation::reg(x1));
+            occurrences.assign_result(barrier.id(), PhysicalLocation::reg(x0));
+            const auto locations = std::move(occurrences).finish(*graph);
+            CodeCache cache;
+            auto code = emit_aarch64_from_cfg(*graph, locations, cache,
+                                              stub_targets(context));
+            ASSERT_TRUE(code);
+            StackRoot<> owner(thread, box_float(thread, 2.5));
+            auto run = [&](Value value, HeapGenerationState expected) {
+                const uintptr_t address =
+                    static_cast<uintptr_t>(owner.raw_value().as.integer);
+                EXPECT_EQ(
+                    address,
+                    execute_published_jit(
+                        *code,
+                        {address, static_cast<uint64_t>(value.as.integer)},
+                        thread));
+                EXPECT_EQ(
+                    expected,
+                    owner.raw_value().get_ptr<Float>()->generation_state());
+            };
+
+            Value immortal = Value::from_oop(
+                context.vm().make_immortal_object_raw<Float>(3.5));
+            run(owner.raw_value(), HeapGenerationState::Young);
+            ASSERT_TRUE(context.collect_at_safepoint());
+            ASSERT_EQ(HeapGenerationState::Old,
+                      owner.raw_value().get_ptr<Float>()->generation_state());
+            constexpr auto after_immediate =
+                owner_only ? HeapGenerationState::OldRemembered
+                           : HeapGenerationState::Old;
+            run(Value::None(), after_immediate);
+            run(immortal, after_immediate);
+            run(owner.raw_value(), after_immediate);
+            Value young = box_float(thread, 1.5);
+            run(young, HeapGenerationState::OldRemembered);
+            run(young, HeapGenerationState::OldRemembered);
+        };
+        check.operator()<WriteBarrierChildFirstInstruction>();
+        check.operator()<WriteBarrierOwnerFirstInstruction>();
+        check.operator()<WriteBarrierOwnerOnlyInstruction>();
+    }
+
     TEST(AArch64Execution, LoadsTaggedValuesAcrossScaledOffsetLimit)
     {
         std::vector<Value> slots(4097, Value::None());
@@ -1252,8 +1322,8 @@ def delete_equality():
             const auto &assignments = output.assignments;
 
             CodeCache cache;
-            auto emission = emit_aarch64_from_cfg(
-                *output.graph, assignments, cache, boxing_targets(context));
+            auto emission = emit_aarch64_from_cfg(*output.graph, assignments,
+                                                  cache, stub_targets(context));
             ASSERT_TRUE(emission);
             PublishedCode code = std::move(emission).value();
 
@@ -8100,7 +8170,7 @@ subtract(5.0, 2.0)
         EXPECT_EQ(0u, output.assignments.frame_layout().spill_slots());
         CodeCache cache;
         Result<PublishedCode, JitCodeError> emission = emit_aarch64_from_cfg(
-            *output.graph, assignments, cache, boxing_targets(context));
+            *output.graph, assignments, cache, stub_targets(context));
         ASSERT_TRUE(emission);
         Value boxed_result;
         boxed_result.as.integer = static_cast<int64_t>(
@@ -8157,7 +8227,7 @@ subtract(5.0, 2.0)
 
         CodeCache cache;
         auto emission = emit_aarch64_from_cfg(*output.graph, assignments, cache,
-                                              boxing_targets(context));
+                                              stub_targets(context));
         ASSERT_TRUE(emission);
         PublishedCode code = std::move(emission).value();
 
@@ -8319,7 +8389,7 @@ subtract(5.0, 2.0)
 
         CodeCache cache(2 * CodeCache::DefaultSlabSize);
         auto emission = emit_aarch64_from_cfg(*output.graph, assignments, cache,
-                                              boxing_targets(context));
+                                              stub_targets(context));
         ASSERT_TRUE(emission);
         PublishedCode code = std::move(emission).value();
 

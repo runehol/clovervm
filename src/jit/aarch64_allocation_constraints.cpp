@@ -397,6 +397,12 @@ namespace cl::jit
                     CL_JIT_MACHINE_SSA_INSTRUCTION_KIND_CASE(MovPointer)
                     CL_JIT_MACHINE_SSA_INSTRUCTION_KIND_CASE(LoadTaggedValue)
                     CL_JIT_MACHINE_SSA_INSTRUCTION_KIND_CASE(StoreTaggedValue)
+                    CL_JIT_MACHINE_SSA_INSTRUCTION_KIND_CASE(
+                        WriteBarrierChildFirst)
+                    CL_JIT_MACHINE_SSA_INSTRUCTION_KIND_CASE(
+                        WriteBarrierOwnerFirst)
+                    CL_JIT_MACHINE_SSA_INSTRUCTION_KIND_CASE(
+                        WriteBarrierOwnerOnly)
                     CL_JIT_MACHINE_SSA_INSTRUCTION_KIND_CASE(UnboxF64)
                     CL_JIT_MACHINE_SSA_INSTRUCTION_KIND_CASE(AddSMIWithSideExit)
                     CL_JIT_MACHINE_SSA_INSTRUCTION_KIND_CASE(SubSMIWithSideExit)

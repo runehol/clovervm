@@ -346,6 +346,7 @@ namespace cl::jit
         Call,
         ConditionalBranch,
         CompareAndBranchZero,
+        TestBitAndBranch,
         PageAddress,
     };
 
@@ -622,6 +623,17 @@ namespace cl::jit
                 static_cast<uint8_t>(source.encoding()), condition);
         }
 
+        static AArch64Relaxation test_bit_and_branch(XRegister source,
+                                                     uint8_t bit,
+                                                     AArch64Condition condition,
+                                                     Label target)
+        {
+            assert(bit < 64);
+            return AArch64Relaxation(
+                target, AArch64RelaxationKind::TestBitAndBranch,
+                static_cast<uint8_t>(source.encoding()), condition, bit);
+        }
+
         static AArch64Relaxation page_address(XRegister destination,
                                               MachineAddress target)
         {
@@ -641,6 +653,7 @@ namespace cl::jit
                     return 20;
                 case AArch64RelaxationKind::PageAddress:
                     return 16;
+                case AArch64RelaxationKind::TestBitAndBranch:
                 case AArch64RelaxationKind::CompareAndBranchZero:
                 case AArch64RelaxationKind::ConditionalBranch:
                     return 8;
@@ -660,9 +673,10 @@ namespace cl::jit
 
         AArch64Relaxation(CodeTarget target, AArch64RelaxationKind kind,
                           uint8_t register_number,
-                          AArch64Condition condition = AArch64Condition::Equal)
+                          AArch64Condition condition = AArch64Condition::Equal,
+                          uint8_t bit = 0)
             : target_(target), kind_(kind), register_number_(register_number),
-              condition_(condition)
+              condition_(condition), bit_(bit)
         {
         }
 
@@ -670,6 +684,7 @@ namespace cl::jit
         AArch64RelaxationKind kind_;
         uint8_t register_number_;
         AArch64Condition condition_;
+        uint8_t bit_;
         uint8_t mode_ = UnselectedMode;
     };
 
@@ -1151,6 +1166,23 @@ namespace cl::jit
                 destination.encoding());
         }
 
+        void emit_test_bit_and_branch_immediate(XRegister source, uint8_t bit,
+                                                AArch64Condition condition,
+                                                int32_t byte_displacement)
+        {
+            assert(bit < 64);
+            assert(condition == AArch64Condition::Equal ||
+                   condition == AArch64Condition::NotEqual);
+            const uint32_t opcode = condition == AArch64Condition::Equal
+                                        ? 0x36000000u
+                                        : 0x37000000u;
+            const uint32_t immediate =
+                aarch64_detail::signed_immediate(byte_displacement, 14, 2);
+            write_instruction(opcode | ((uint32_t{bit} >> 5) << 31) |
+                              ((bit & 31u) << 19) | (immediate << 5) |
+                              source.encoding());
+        }
+
         void emit_compare_and_branch_zero_immediate(WRegister source,
                                                     AArch64Condition condition,
                                                     int32_t byte_displacement)
@@ -1331,6 +1363,8 @@ namespace cl::jit
 
         void b(CodeTarget target, XRegister scratch = XRegister(16));
         void b(AArch64Condition condition, Label target);
+        void tbz(XRegister source, uint8_t bit, Label target);
+        void tbnz(XRegister source, uint8_t bit, Label target);
         void cbz(WRegister source, Label target);
         void cbnz(WRegister source, Label target);
         void bl(CodeTarget target, XRegister scratch = XRegister(16));
