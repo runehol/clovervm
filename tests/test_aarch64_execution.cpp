@@ -74,11 +74,13 @@ namespace cl::jit
             auto parameter = builder.make_instruction<ParameterInstruction>();
             std::vector<ProgramValueRef> captured(order.size(),
                                                   ProgramValueRef(parameter));
+            auto empty = builder.make_instruction<NotPresentInstruction>();
+            captured.resize(order.snapshot_size(), ProgramValueRef(empty));
             auto exit = builder.make_instruction<ExitToInterpreterInstruction>(
                 captured, offset);
             return builder
                 .make_side_exit_region(std::array{parameter.id()},
-                                       std::array{exit.id()})
+                                       std::array{empty.id(), exit.id()})
                 ->id();
         }
 
@@ -1895,11 +1897,13 @@ def delete_equality():
             ProgramValueRef(caller);
         state[order.position_for_frame_offset(
             FrameHeaderCompiledReturnPcOffset)] = ProgramValueRef(link);
+        auto empty = builder.make_instruction<NotPresentInstruction>();
+        state.resize(order.snapshot_size(), ProgramValueRef(empty));
         auto exit = builder.make_instruction<ExitToInterpreterInstruction>(
             state, bytecode_length(Bytecode::Enter));
         auto region = builder.make_side_exit_region(
             std::array{value.id(), caller.id(), link.id(), accumulator.id()},
-            std::array{exit.id()});
+            std::array{empty.id(), exit.id()});
         auto resume = builder.emplace_instruction<
             ResumeInInterpreterWithSideExitInstruction>(
             entry,
@@ -5862,7 +5866,8 @@ def missing():
                 std::array{ProgramValueRef(fp), ProgramValueRef(lr)}, empty,
                 empty, empty);
             auto snapshot = builder.emplace_instruction<SnapshotInstruction>(
-                entry, tracker.values(state), bytecode_length(Bytecode::Enter));
+                entry, tracker.snapshot_values(state, empty),
+                bytecode_length(Bytecode::Enter));
 
             // Both guards recover the same interpreter body on a mismatch.
             auto first = builder.emplace_instruction<ValueGuardInstruction>(
@@ -7928,6 +7933,10 @@ def collect(): pass
                                                   ProgramValueRef(input));
             captured[BytecodeStateOrder::AccumulatorPosition] =
                 ProgramValueRef(box);
+            auto empty =
+                builder.emplace_instruction<NotPresentInstruction>(entry);
+            captured.resize(state_order.snapshot_size(),
+                            ProgramValueRef(empty));
             SnapshotInstruction snapshot =
                 builder.emplace_instruction<SnapshotInstruction>(
                     entry, captured, BytecodePCOffset{0});
@@ -7979,7 +7988,9 @@ def collect(): pass
                 instruction.as<InlineTagGuardWithSideExitInstruction>();
             const SideExitRegion &region =
                 session.storage()->side_exit_region(guard.side_exit_region());
-            ASSERT_EQ(2u, region.instruction_ids().size());
+            ASSERT_EQ(3u, region.instruction_ids().size());
+            ASSERT_EQ(InstructionKind::NotPresent,
+                      region.instruction_at(1).kind());
             ASSERT_EQ(InstructionKind::BoxF64, region.instruction_at(0).kind());
             auto box = region.instruction_at(0).as<BoxF64Instruction>();
             ASSERT_EQ(2u, region.parameter_ids().size());

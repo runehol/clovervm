@@ -302,11 +302,14 @@ namespace cl::jit
                     builder.make_instruction<ParameterInstruction>();
                 std::vector<ProgramValueRef> captured(
                     state_order.size(), ProgramValueRef(parameter));
+                auto empty = builder.make_instruction<NotPresentInstruction>();
+                captured.resize(state_order.snapshot_size(),
+                                ProgramValueRef(empty));
                 auto exit =
                     builder.make_instruction<ExitToInterpreterInstruction>(
                         captured, offset);
                 std::array parameters{parameter.id()};
-                std::array instructions{exit.id()};
+                std::array instructions{empty.id(), exit.id()};
                 return builder.make_side_exit_region(parameters, instructions)
                     ->id();
             };
@@ -435,10 +438,12 @@ namespace cl::jit
         auto parameter = builder.make_instruction<ParameterInstruction>();
         std::vector<ProgramValueRef> captured(state_order.size(),
                                               ProgramValueRef(parameter));
+        auto empty = builder.make_instruction<NotPresentInstruction>();
+        captured.resize(state_order.snapshot_size(), ProgramValueRef(empty));
         auto exit = builder.make_instruction<ExitToInterpreterInstruction>(
             captured, BytecodePCOffset{0});
         std::array params{parameter.id()};
-        std::array body{exit.id()};
+        std::array body{empty.id(), exit.id()};
         SideExitRegionId region =
             builder.make_side_exit_region(params, body)->id();
         std::array args{ProgramValueRef(argument)};
@@ -508,10 +513,12 @@ namespace cl::jit
             builder.make_instruction<BoxF64Instruction>(F64Ref(parameter));
         std::vector<ProgramValueRef> captured(state_order.size(),
                                               ProgramValueRef(box));
+        auto empty = builder.make_instruction<NotPresentInstruction>();
+        captured.resize(state_order.snapshot_size(), ProgramValueRef(empty));
         auto exit = builder.make_instruction<ExitToInterpreterInstruction>(
             captured, BytecodePCOffset{0});
         std::array params{parameter.id()};
-        std::array body{box.id(), exit.id()};
+        std::array body{box.id(), empty.id(), exit.id()};
         SideExitRegionId region =
             builder.make_side_exit_region(params, body)->id();
         std::array args{ProgramValueRef(value)};
@@ -607,8 +614,8 @@ namespace cl::jit
 
         std::vector<ProgramValueRef> captured(state_order.size(),
                                               ProgramValueRef(argument));
-        captured[BytecodeStateOrder::AccumulatorPosition] =
-            ProgramValueRef(argument);
+        auto empty = builder.emplace_instruction<NotPresentInstruction>(entry);
+        captured.resize(state_order.snapshot_size(), ProgramValueRef(empty));
         SnapshotInstruction snapshot =
             builder.emplace_instruction<SnapshotInstruction>(
                 entry, captured, BytecodePCOffset{0});

@@ -100,8 +100,10 @@ namespace cl::jit
             EXPECT_EQ(
                 1u, instructions_of_kind(block, InstructionKind::Poll).size());
             const size_t end = block->instructions().size();
-            ASSERT_GE(end, 4u);
+            ASSERT_GE(end, 5u);
             EXPECT_EQ(InstructionKind::Poll,
+                      block->instruction_at(end - 5).kind());
+            EXPECT_EQ(InstructionKind::NotPresent,
                       block->instruction_at(end - 4).kind());
             EXPECT_EQ(InstructionKind::Snapshot,
                       block->instruction_at(end - 3).kind());
@@ -217,7 +219,14 @@ namespace cl::jit
             const BytecodeStateOrder &order =
                 graph->bytecode_state_order().value();
             ProgramValueRefRange captured = snapshot.captured_values();
-            ASSERT_EQ(order.size(), captured.size());
+            ASSERT_EQ(order.snapshot_size(), captured.size());
+            auto empty =
+                captured[order.continuation_position()].instruction_id();
+            EXPECT_EQ(InstructionKind::NotPresent,
+                      graph->storage()->instruction(empty).kind());
+            EXPECT_EQ(
+                empty,
+                captured[order.saved_operand_position()].instruction_id());
             EXPECT_EQ(constants[0].id(),
                       captured[BytecodeStateOrder::AccumulatorPosition]
                           .instruction_id());
@@ -1180,7 +1189,7 @@ namespace cl::jit
             SnapshotInstruction snapshot =
                 snapshots.front().as<SnapshotInstruction>();
             EXPECT_EQ(operator_pc, snapshot.resume_pc_offset());
-            EXPECT_EQ(bytecode_state_size(*graph),
+            EXPECT_EQ(graph->bytecode_state_order()->snapshot_size(),
                       snapshot.captured_values().size());
             EXPECT_EQ(
                 constants.front().id(),
@@ -1235,7 +1244,7 @@ namespace cl::jit
         SnapshotInstruction snapshot =
             snapshots.front().as<SnapshotInstruction>();
         EXPECT_EQ(operator_pc, snapshot.resume_pc_offset());
-        EXPECT_EQ(bytecode_state_size(*graph),
+        EXPECT_EQ(graph->bytecode_state_order()->snapshot_size(),
                   snapshot.captured_values().size());
         const BytecodeStateOrder &order = *graph->bytecode_state_order();
         EXPECT_EQ(constants[0].id(),
@@ -2821,7 +2830,7 @@ except NotImplementedError: pass
             EXPECT_EQ(
                 call_pc,
                 snapshots.front().as<SnapshotInstruction>().resume_pc_offset());
-            EXPECT_EQ(bytecode_state_size(*graph),
+            EXPECT_EQ(graph->bytecode_state_order()->snapshot_size(),
                       snapshots.front()
                           .as<SnapshotInstruction>()
                           .captured_values()
@@ -2848,12 +2857,12 @@ except NotImplementedError: pass
             instructions_of_kind(entry, InstructionKind::NotPresent);
         ASSERT_EQ(1u, snapshots.size());
         ASSERT_EQ(1u, resumes.size());
-        ASSERT_EQ(3u, not_present.size());
+        ASSERT_EQ(4u, not_present.size());
 
         SnapshotInstruction snapshot =
             snapshots.front().as<SnapshotInstruction>();
         EXPECT_EQ(5u, snapshot.resume_pc_offset());
-        ASSERT_EQ(bytecode_state_size(*graph),
+        ASSERT_EQ(graph->bytecode_state_order()->snapshot_size(),
                   snapshot.captured_values().size());
         std::vector<Instruction> constants =
             instructions_of_kind(entry, InstructionKind::Const);
@@ -2894,7 +2903,8 @@ except NotImplementedError: pass
         ASSERT_EQ(1u, snapshots.size());
         ProgramValueRefRange captured =
             snapshots.front().as<SnapshotInstruction>().captured_values();
-        ASSERT_EQ(bytecode_state_size(*graph), captured.size());
+        ASSERT_EQ(graph->bytecode_state_order()->snapshot_size(),
+                  captured.size());
         EXPECT_EQ(parameter.id(), captured[0].instruction_id());
         EXPECT_EQ(parameter.id(), captured[1].instruction_id());
         const BytecodeStateOrder &state_order =

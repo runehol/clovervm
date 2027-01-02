@@ -1308,24 +1308,31 @@ namespace cl::jit
     }
 
     SnapshotRef CoreBytecodeTranslator::emit_snapshot(
-        Block *block, BytecodePCOffset resume_pc_offset, const State &state)
+        Block *block, BytecodePCOffset resume_pc_offset, const State &state,
+        std::optional<OperatorContinuation> continuation)
     {
-        std::span<const ProgramValueRef> values = state_tracker_.values(state);
-        std::vector<ProgramValueRef> captured(values.begin(), values.end());
+        // A block-edge use would prevent sinking. Share a snapshot-only
+        // NotPresent for empty continuation slots and dead temporaries.
+        auto not_present = [&]() {
+            if(!snapshot_not_present_)
+                snapshot_not_present_.emplace(
+                    builder_.emplace_instruction<NotPresentInstruction>(block));
+            return *snapshot_not_present_;
+        };
+        std::vector<ProgramValueRef> captured =
+            continuation
+                ? state_tracker_.operator_snapshot_values(
+                      state, continuation->result,
+                      emit_constant(
+                          block, Value::from_smi(continuation->resume_index)))
+                : state_tracker_.snapshot_values(state, not_present());
         uint32_t count = state_tracker_.n_temporaries();
         size_t first_temporary =
             state_tracker_.order().first_temporary_position();
         for(uint32_t i = 0; i < count; ++i)
         {
-            if(liveness_.live_before(instruction_index_, i))
-                continue;
-
-            // A block argument use would prevent side-exit sinking. Keep this
-            // definition separate from the translation state's NotPresent.
-            if(!snapshot_not_present_)
-                snapshot_not_present_.emplace(
-                    builder_.emplace_instruction<NotPresentInstruction>(block));
-            captured[first_temporary + i] = *snapshot_not_present_;
+            if(!liveness_.live_before(instruction_index_, i))
+                captured[first_temporary + i] = not_present();
         }
 
         return SnapshotRef(builder_.emplace_instruction<SnapshotInstruction>(

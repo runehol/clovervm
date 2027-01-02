@@ -150,10 +150,6 @@ namespace cl::jit
                                 code_object->n_locals -
                                 code_object->n_temporaries,
                             Value::not_present());
-                        frame_pointer[FrameHeaderSavedOperandOffset] =
-                            Value::not_present();
-                        frame_pointer[FrameHeaderContinuationOffset] =
-                            Value::not_present();
                         frame_pointer[FrameHeaderCodeObjectOffset] =
                             Value::from_oop(code_object);
                         frame_pointer[FrameHeaderSavedPcOffset] =
