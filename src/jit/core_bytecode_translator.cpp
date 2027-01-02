@@ -827,46 +827,47 @@ namespace cl::jit
         assert(cache != nullptr);
         assert(!cache->empty());
 
-        TrustedHandlerArity arity;
-        size_t argument_count;
-        size_t guarded_argument_count;
-        switch(bytecode_info(instruction.encoded_opcode()).compound_role)
-        {
-            case BytecodeCompoundRole::BinaryOperator:
-                arity = TrustedHandlerArity::Binary;
-                argument_count = 2;
-                guarded_argument_count = 2;
-                break;
-            case BytecodeCompoundRole::TernaryOperator:
-                arity = TrustedHandlerArity::Ternary;
-                argument_count = 3;
-                guarded_argument_count = 2;
-                break;
-            case BytecodeCompoundRole::None:
-                arity = TrustedHandlerArity::Unary;
-                argument_count = 1;
-                guarded_argument_count = 1;
-                break;
-            case BytecodeCompoundRole::Truthiness:
-            case BytecodeCompoundRole::TruthinessContinuation:
-            case BytecodeCompoundRole::ConditionalTruthiness:
-            case BytecodeCompoundRole::ConditionalTruthinessContinuation:
-            case BytecodeCompoundRole::BinaryOperatorContinuation:
-            case BytecodeCompoundRole::TernaryOperatorContinuation:
-            case BytecodeCompoundRole::MethodLoad:
-            case BytecodeCompoundRole::MethodLoadContinuation:
-                emit_unsupported(block, instruction, state);
-                return false;
-        }
-
-        if(instruction.sources().size() != argument_count ||
-           cache->trusted_handler.is_null())
+        // Immediate operators omit their literal from the decoded sources.
+        // Never interpret the binary handler union member as a unary one.
+        if(bytecode_info(instruction.encoded_opcode()).compound_role ==
+               BytecodeCompoundRole::BinaryOperator &&
+           inputs.size() != 2)
         {
             emit_unsupported(block, instruction, state);
             return false;
         }
+        return lower_operator_trusted_call(block, instruction, *cache, state,
+                                           outputs);
+    }
 
-        TrustedHandlerTarget handler = cache->trusted_handler.target(arity);
+    bool CoreBytecodeTranslator::lower_operator_trusted_call(
+        Block *block, const BytecodeInstruction &instruction,
+        const OperatorInlineCache &cache, State &state,
+        std::vector<ProgramValueRef> &outputs)
+    {
+        if(cache.trusted_handler.is_null())
+        {
+            emit_unsupported(block, instruction, state);
+            return false;
+        }
+        TrustedHandlerArity arity;
+        switch(instruction.sources().size())
+        {
+            case 1:
+                arity = TrustedHandlerArity::Unary;
+                break;
+            case 2:
+                arity = TrustedHandlerArity::Binary;
+                break;
+            case 3:
+                arity = TrustedHandlerArity::Ternary;
+                break;
+            default:
+                emit_unsupported(block, instruction, state);
+                return false;
+        }
+
+        TrustedHandlerTarget handler = cache.trusted_handler.target(arity);
         std::optional<TrustedHandlerMetadata> metadata =
             vm_.trusted_handler_metadata(handler);
         // Compiled frames cannot catch locally yet. Exit before the handler
@@ -880,14 +881,25 @@ namespace cl::jit
             return false;
         }
 
-        assert(instruction.sources().size() == inputs.size());
+        auto arguments = guard_operator_operands(
+            block, instruction, cache,
+            arity == TrustedHandlerArity::Unary ? 1 : 2, state);
+        emit_trusted_handler_call(block, cache, *metadata, arguments, outputs);
+        return true;
+    }
+
+    std::vector<TaggedValueRef> CoreBytecodeTranslator::guard_operator_operands(
+        Block *block, const BytecodeInstruction &instruction,
+        const OperatorInlineCache &cache, size_t guarded_argument_count,
+        State &state)
+    {
         SnapshotRef snapshot =
             emit_snapshot(block, instruction.pc_offset(), state);
         for(size_t index = 0; index < guarded_argument_count; ++index)
         {
             BytecodeValueLocation source = instruction.sources()[index];
             ProgramValueRef value = state_tracker_.value_at(state, source);
-            ShapeKey shape_key = cache->operand_shape_keys[index];
+            ShapeKey shape_key = cache.operand_shape_keys[index];
             if(shape_key.is_inline())
             {
                 emit_inline_tag_guard(block, value, snapshot,
@@ -910,8 +922,7 @@ namespace cl::jit
 
         for(size_t index = 0; index < guarded_argument_count; ++index)
         {
-            ValidityCell *validity =
-                cache->operand_lookup_validity_cells[index];
+            ValidityCell *validity = cache.operand_lookup_validity_cells[index];
             if(validity == nullptr ||
                validity->dependency_mutability() ==
                    ValidityCellDependencyMutability::Immutable)
@@ -927,13 +938,12 @@ namespace cl::jit
         }
 
         std::vector<TaggedValueRef> arguments;
-        arguments.reserve(inputs.size());
+        arguments.reserve(instruction.sources().size());
         for(BytecodeValueLocation source: instruction.sources())
         {
             arguments.push_back(tagged(state_tracker_.value_at(state, source)));
         }
-        emit_trusted_handler_call(block, *cache, *metadata, arguments, outputs);
-        return true;
+        return arguments;
     }
 
     void CoreBytecodeTranslator::emit_trusted_handler_call(

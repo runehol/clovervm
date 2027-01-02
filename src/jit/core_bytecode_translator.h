@@ -116,6 +116,16 @@ namespace cl::jit
             Block *block, const BytecodeInstruction &instruction,
             std::span<const ProgramValueRef> inputs, State &state,
             std::vector<ProgramValueRef> &outputs);
+        bool lower_operator_trusted_call(Block *block,
+                                         const BytecodeInstruction &instruction,
+                                         const OperatorInlineCache &cache,
+                                         State &state,
+                                         std::vector<ProgramValueRef> &outputs);
+        std::vector<TaggedValueRef>
+        guard_operator_operands(Block *block,
+                                const BytecodeInstruction &instruction,
+                                const OperatorInlineCache &cache,
+                                size_t guarded_argument_count, State &state);
         void
         emit_trusted_handler_call(Block *block,
                                   const OperatorInlineCache &cache,
