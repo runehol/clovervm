@@ -632,13 +632,14 @@ namespace cl::jit
                 target, AArch64RelaxationKind::ConditionalBranch, 0, condition);
         }
 
+        template <GPRWidth Width>
         static AArch64Relaxation
-        compare_and_branch_zero(WRegister source, AArch64Condition condition,
-                                Label target)
+        compare_and_branch_zero(GPRRegister<Width> source,
+                                AArch64Condition condition, Label target)
         {
             return AArch64Relaxation(
                 target, AArch64RelaxationKind::CompareAndBranchZero,
-                static_cast<uint8_t>(source.encoding()), condition);
+                static_cast<uint8_t>(source.encoding()), condition, 0, Width);
         }
 
         static AArch64Relaxation test_bit_and_branch(XRegister source,
@@ -692,9 +693,9 @@ namespace cl::jit
         AArch64Relaxation(CodeTarget target, AArch64RelaxationKind kind,
                           uint8_t register_number,
                           AArch64Condition condition = AArch64Condition::Equal,
-                          uint8_t bit = 0)
+                          uint8_t bit = 0, GPRWidth width = GPRWidth::Bits32)
             : target_(target), kind_(kind), register_number_(register_number),
-              condition_(condition), bit_(bit)
+              condition_(condition), bit_(bit), width_(width)
         {
         }
 
@@ -703,6 +704,7 @@ namespace cl::jit
         uint8_t register_number_;
         AArch64Condition condition_;
         uint8_t bit_;
+        GPRWidth width_;
         uint8_t mode_ = UnselectedMode;
     };
 
@@ -1232,7 +1234,8 @@ namespace cl::jit
                               source.encoding());
         }
 
-        void emit_compare_and_branch_zero_immediate(WRegister source,
+        template <GPRWidth Width>
+        void emit_compare_and_branch_zero_immediate(GPRRegister<Width> source,
                                                     AArch64Condition condition,
                                                     int32_t byte_displacement)
         {
@@ -1243,7 +1246,8 @@ namespace cl::jit
                                         : 0x35000000u;
             const uint32_t immediate =
                 aarch64_detail::signed_immediate(byte_displacement, 19, 2);
-            write_instruction(opcode | (immediate << 5) | source.encoding());
+            write_instruction(aarch64_detail::gpr_sf_bits<Width>() | opcode |
+                              (immediate << 5) | source.encoding());
         }
 
         void emit_b_conditional_immediate(AArch64Condition condition,
@@ -1414,8 +1418,21 @@ namespace cl::jit
         void b(AArch64Condition condition, Label target);
         void tbz(XRegister source, uint8_t bit, Label target);
         void tbnz(XRegister source, uint8_t bit, Label target);
-        void cbz(WRegister source, Label target);
-        void cbnz(WRegister source, Label target);
+        template <GPRWidth Width>
+        void cbz(GPRRegister<Width> source, Label target)
+        {
+            emitter().emit_relaxation(
+                AArch64Relaxation::compare_and_branch_zero(
+                    source, AArch64Condition::Equal, target));
+        }
+
+        template <GPRWidth Width>
+        void cbnz(GPRRegister<Width> source, Label target)
+        {
+            emitter().emit_relaxation(
+                AArch64Relaxation::compare_and_branch_zero(
+                    source, AArch64Condition::NotEqual, target));
+        }
         void bl(CodeTarget target, XRegister scratch = XRegister(16));
 
     private:

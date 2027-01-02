@@ -525,12 +525,16 @@ namespace cl::jit
         a.emitter().resolve(resume);
         a.cbz(WRegister(5), start);
         a.cbnz(WRegister(7), start);
+        a.cbz(XRegister(5), start);
+        a.cbnz(XRegister(7), start);
         auto allocation = take_allocation(a.emitter().finalize(*fixture.cache));
         const void *code = allocation.writable_code().data();
         EXPECT_EQ(0x340000d0u, instruction_at(code, 0));  // cbz w16, +24
         EXPECT_EQ(0xd63f0200u, instruction_at(code, 5));  // blr x16
         EXPECT_EQ(0x34ffff45u, instruction_at(code, 6));  // cbz w5, -24
         EXPECT_EQ(0x35ffff27u, instruction_at(code, 7));  // cbnz w7, -28
+        EXPECT_EQ(0xb4ffff05u, instruction_at(code, 8));  // cbz x5, -32
+        EXPECT_EQ(0xb5fffee7u, instruction_at(code, 9));  // cbnz x7, -36
     }
 
     TEST(AArch64Assembler, TestBitBranchesRelaxBeyondSigned14BitRange)
@@ -561,7 +565,7 @@ namespace cl::jit
         AArch64MacroAssembler a(AArch64ValuePoolMode::FarPageRelative);
         Label target = a.emitter().make_label();
         a.cbz(WRegister(7), target);
-        a.cbnz(WRegister(9), target);
+        a.cbnz(XRegister(9), target);
         std::vector<std::byte> padding(PaddingSize);
         a.emitter().emit_bytes(padding.data(), padding.size());
         a.emitter().resolve(target);
@@ -570,7 +574,7 @@ namespace cl::jit
         const void *code = allocation.writable_code().data();
         EXPECT_EQ(0x35000047u, instruction_at(code, 0));  // cbnz w7, +8
         EXPECT_EQ(0x14040003u, instruction_at(code, 1));  // b target
-        EXPECT_EQ(0x34000049u, instruction_at(code, 2));  // cbz w9, +8
+        EXPECT_EQ(0xb4000049u, instruction_at(code, 2));  // cbz x9, +8
         EXPECT_EQ(0x14040001u, instruction_at(code, 3));  // b target
     }
 
