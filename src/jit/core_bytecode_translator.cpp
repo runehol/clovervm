@@ -457,22 +457,11 @@ namespace cl::jit
                 break;
 
             case Bytecode::TernaryPow:
-                {
-                    const OperatorInlineCache *cache =
-                        instruction.operator_cache();
-                    assert(cache != nullptr);
-                    if(cache->empty())
-                    {
-                        emit_unsupported(block, instruction, state);
-                        return;
-                    }
-                    if(!lower_non_fastpathed_operator(block, instruction,
-                                                      inputs, state, outputs))
-                    {
-                        return;
-                    }
-                    break;
-                }
+                if(!lower_operator_trusted_call(block, instruction,
+                                                *instruction.operator_cache(),
+                                                state, outputs))
+                    return;
+                break;
 
             case Bytecode::GetItem:
             case Bytecode::GetItemFrom:
@@ -893,62 +882,19 @@ namespace cl::jit
         return true;
     }
 
-    bool CoreBytecodeTranslator::lower_non_fastpathed_operator(
-        Block *block, const BytecodeInstruction &instruction,
-        std::span<const ProgramValueRef> inputs, State &state,
-        std::vector<ProgramValueRef> &outputs)
-    {
-        const OperatorInlineCache *cache = instruction.operator_cache();
-        assert(cache != nullptr);
-        assert(!cache->empty());
-
-        // Immediate operators omit their literal from the decoded sources.
-        // Never interpret the binary handler union member as a unary one.
-        if(bytecode_info(instruction.encoded_opcode()).compound_role ==
-               BytecodeCompoundRole::BinaryOperator &&
-           inputs.size() != 2)
-        {
-            emit_unsupported(block, instruction, state);
-            return false;
-        }
-        return lower_operator_trusted_call(block, instruction, *cache, state,
-                                           outputs);
-    }
-
     bool CoreBytecodeTranslator::lower_operator_trusted_call(
         Block *block, const BytecodeInstruction &instruction,
         const OperatorInlineCache &cache, State &state,
         std::vector<ProgramValueRef> &outputs)
     {
-        if(cache.trusted_handler.is_null())
-        {
-            emit_unsupported(block, instruction, state);
-            return false;
-        }
-        TrustedHandlerArity arity;
-        switch(instruction.sources().size())
-        {
-            case 1:
-                arity = TrustedHandlerArity::Unary;
-                break;
-            case 2:
-                arity = TrustedHandlerArity::Binary;
-                break;
-            case 3:
-                arity = TrustedHandlerArity::Ternary;
-                break;
-            default:
-                emit_unsupported(block, instruction, state);
-                return false;
-        }
-
-        TrustedHandlerTarget handler = cache.trusted_handler.target(arity);
-        std::optional<TrustedHandlerMetadata> metadata =
-            vm_.trusted_handler_metadata(handler);
-        // Compiled frames cannot catch locally yet. Exit before the handler
-        // can commit a mutation or call back into Python.
-        if(!metadata.has_value() || metadata->arity != arity ||
-           (has_trusted_handler_effects(metadata->effects,
+        const TrustedHandlerMetadata &metadata = cache.trusted_handler_metadata;
+        // An immediate operand is absent from sources. Bail out before
+        // accessing the typed target if the call would be incomplete.
+        // Compiled frames cannot catch locally yet.
+        if(cache.trusted_handler.is_null() ||
+           instruction.sources().size() !=
+               static_cast<size_t>(metadata.arity) ||
+           (has_trusted_handler_effects(metadata.effects,
                                         TrustedHandlerEffects::MayRaise) &&
             code_object_.find_exception_handler(instruction.pc_offset())))
         {
@@ -958,8 +904,8 @@ namespace cl::jit
 
         auto arguments = guard_operator_operands(
             block, instruction, cache,
-            arity == TrustedHandlerArity::Unary ? 1 : 2, state);
-        emit_trusted_handler_call(block, cache, *metadata, arguments, outputs);
+            metadata.arity == TrustedHandlerArity::Unary ? 1 : 2, state);
+        emit_trusted_handler_call(block, cache, metadata, arguments, outputs);
         return true;
     }
 
@@ -1160,8 +1106,8 @@ namespace cl::jit
         assert(cache != nullptr);
         if(!cache->empty())
         {
-            return lower_non_fastpathed_operator(block, instruction, inputs,
-                                                 state, outputs);
+            return lower_operator_trusted_call(block, instruction, *cache,
+                                               state, outputs);
         }
 
         assert(inputs.size() == 1 || inputs.size() == 2);
@@ -1203,8 +1149,8 @@ namespace cl::jit
         assert(cache != nullptr);
         if(!cache->empty())
         {
-            return lower_non_fastpathed_operator(block, instruction, inputs,
-                                                 state, outputs);
+            return lower_operator_trusted_call(block, instruction, *cache,
+                                               state, outputs);
         }
 
         assert(inputs.size() == 1 || inputs.size() == 2);
@@ -1246,8 +1192,8 @@ namespace cl::jit
         assert(cache != nullptr);
         if(!cache->empty())
         {
-            return lower_non_fastpathed_operator(block, instruction, inputs,
-                                                 state, outputs);
+            return lower_operator_trusted_call(block, instruction, *cache,
+                                               state, outputs);
         }
 
         assert(inputs.size() == 2);

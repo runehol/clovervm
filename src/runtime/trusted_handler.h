@@ -19,10 +19,10 @@ namespace cl
 
     enum class TrustedHandlerArity : uint8_t
     {
-        None,
-        Unary,
-        Binary,
-        Ternary,
+        None = 0,
+        Unary = 1,
+        Binary = 2,
+        Ternary = 3,
     };
 
     enum class TrustedHandlerEffects : uint8_t
