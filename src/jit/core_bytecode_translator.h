@@ -146,6 +146,11 @@ namespace cl::jit
         static constexpr auto emit_add = emit_binary<AddSMIInstruction>;
         static constexpr auto emit_sub = emit_binary<SubSMIInstruction>;
         static constexpr auto emit_mul = emit_binary<MulSMIInstruction>;
+        static constexpr auto emit_rshift = emit_binary<RShiftSMIInstruction>;
+        static constexpr auto emit_lshift = emit_binary<LShiftSMIInstruction>;
+        static constexpr auto emit_floordiv =
+            emit_binary<FloorDivSMIInstruction>;
+        static constexpr auto emit_mod = emit_binary<ModSMIInstruction>;
         static constexpr auto emit_and = emit_binary<AndSMIInstruction>;
         static constexpr auto emit_or = emit_binary<OrrSMIInstruction>;
         static constexpr auto emit_xor = emit_binary<EorSMIInstruction>;

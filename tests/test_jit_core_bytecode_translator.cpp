@@ -436,7 +436,7 @@ namespace cl::jit
         EXPECT_EQ(constants[1].id(), is_not.rhs().instruction_id());
     }
 
-    TEST(JitCoreBytecodeTranslator, AugmentedSMIPathsRetainGuardsAndResumePC)
+    TEST(JitCoreBytecodeTranslator, BinarySMIPathsRetainGuardsAndResumePC)
     {
         struct Case
         {
@@ -451,6 +451,19 @@ namespace cl::jit
              InstructionKind::SubSMI},
             {Bytecode::InPlaceMul, Bytecode::InPlaceMulSmi,
              InstructionKind::MulSMI},
+            {Bytecode::RShift, Bytecode::RShiftSmi, InstructionKind::RShiftSMI},
+            {Bytecode::InPlaceRShift, Bytecode::InPlaceRShiftSmi,
+             InstructionKind::RShiftSMI},
+            {Bytecode::LShift, Bytecode::LShiftSmi, InstructionKind::LShiftSMI},
+            {Bytecode::InPlaceLShift, Bytecode::InPlaceLShiftSmi,
+             InstructionKind::LShiftSMI},
+            {Bytecode::FloorDiv, Bytecode::FloorDivSmi,
+             InstructionKind::FloorDivSMI},
+            {Bytecode::InPlaceFloorDiv, Bytecode::InPlaceFloorDivSmi,
+             InstructionKind::FloorDivSMI},
+            {Bytecode::Mod, Bytecode::ModSmi, InstructionKind::ModSMI},
+            {Bytecode::InPlaceMod, Bytecode::InPlaceModSmi,
+             InstructionKind::ModSMI},
             {Bytecode::InPlaceAnd, Bytecode::InPlaceAndSmi,
              InstructionKind::AndSMI},
             {Bytecode::InPlaceOr, Bytecode::InPlaceOrSmi,
@@ -2379,7 +2392,7 @@ assert add(A(), B()) == 2
     }
 
     TEST_F(WarmCacheTranslationTest,
-           ReflectingOperatorsWithoutSmiSpecializations)
+           ReflectingOperatorsWithImmediateInPlaceAndTernaryOperands)
     {
         ASSERT_NO_FATAL_FAILURE(execute_trusted(LR"(
 class A:

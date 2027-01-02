@@ -360,6 +360,42 @@ namespace cl::jit
                     return;
                 break;
 
+            case Bytecode::RShift:
+            case Bytecode::InPlaceRShift:
+            case Bytecode::RShiftSmi:
+            case Bytecode::InPlaceRShiftSmi:
+                if(!lower_operator<binary_smi<emit_rshift>>(block, instruction,
+                                                            2, state, outputs))
+                    return;
+                break;
+
+            case Bytecode::LShift:
+            case Bytecode::InPlaceLShift:
+            case Bytecode::LShiftSmi:
+            case Bytecode::InPlaceLShiftSmi:
+                if(!lower_operator<binary_smi<emit_lshift>>(block, instruction,
+                                                            2, state, outputs))
+                    return;
+                break;
+
+            case Bytecode::FloorDiv:
+            case Bytecode::InPlaceFloorDiv:
+            case Bytecode::FloorDivSmi:
+            case Bytecode::InPlaceFloorDivSmi:
+                if(!lower_operator<binary_smi<emit_floordiv>>(
+                       block, instruction, 2, state, outputs))
+                    return;
+                break;
+
+            case Bytecode::Mod:
+            case Bytecode::InPlaceMod:
+            case Bytecode::ModSmi:
+            case Bytecode::InPlaceModSmi:
+                if(!lower_operator<binary_smi<emit_mod>>(block, instruction, 2,
+                                                         state, outputs))
+                    return;
+                break;
+
             case Bytecode::And:
             case Bytecode::InPlaceAnd:
             case Bytecode::AndSmi:
