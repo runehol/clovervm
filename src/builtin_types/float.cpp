@@ -1945,108 +1945,120 @@ namespace cl
                                      L"with positive denominator."),
             builtin_intrinsic_method(L"conjugate", native_float_conjugate,
                                      L"Return self as an exact float."),
-            with_trusted_handler_resolver<FloatEqResolver>(
-                vm,
+            with_trusted_handler_resolver(
                 builtin_intrinsic_method(L"__eq__", FloatEqOperation::native,
-                                         L"Return self == value.")),
-            with_trusted_handler_resolver<FloatNeResolver>(
-                vm,
+                                         L"Return self == value."),
+                FloatEqResolver::resolve),
+            with_trusted_handler_resolver(
                 builtin_intrinsic_method(L"__ne__", FloatNeOperation::native,
-                                         L"Return self != value.")),
-            with_trusted_handler_resolver<FloatAddResolver>(
-                vm,
+                                         L"Return self != value."),
+                FloatNeResolver::resolve),
+            with_trusted_handler_resolver(
                 builtin_intrinsic_method(L"__add__", FloatAddOperation::native,
-                                         L"Return self + value.")),
-            with_trusted_handler_resolver<FloatRAddResolver>(
-                vm, builtin_intrinsic_method(L"__radd__",
-                                             FloatRAddOperation::native,
-                                             L"Return value + self.")),
-            with_trusted_handler_resolver<FloatSubResolver>(
-                vm,
+                                         L"Return self + value."),
+                FloatAddResolver::resolve),
+            with_trusted_handler_resolver(
+                builtin_intrinsic_method(L"__radd__",
+                                         FloatRAddOperation::native,
+                                         L"Return value + self."),
+                FloatRAddResolver::resolve),
+            with_trusted_handler_resolver(
                 builtin_intrinsic_method(L"__sub__", FloatSubOperation::native,
-                                         L"Return self - value.")),
-            with_trusted_handler_resolver<FloatRSubResolver>(
-                vm, builtin_intrinsic_method(L"__rsub__",
-                                             FloatRSubOperation::native,
-                                             L"Return value - self.")),
-            with_trusted_handler_resolver<FloatMulResolver>(
-                vm,
+                                         L"Return self - value."),
+                FloatSubResolver::resolve),
+            with_trusted_handler_resolver(
+                builtin_intrinsic_method(L"__rsub__",
+                                         FloatRSubOperation::native,
+                                         L"Return value - self."),
+                FloatRSubResolver::resolve),
+            with_trusted_handler_resolver(
                 builtin_intrinsic_method(L"__mul__", FloatMulOperation::native,
-                                         L"Return self * value.")),
-            with_trusted_handler_resolver<FloatRMulResolver>(
-                vm, builtin_intrinsic_method(L"__rmul__",
-                                             FloatRMulOperation::native,
-                                             L"Return value * self.")),
-            with_trusted_handler_resolver<FloatPowResolver>(
-                vm, with_defaults(builtin_intrinsic_method(
-                                      L"__pow__",
-                                      native_float_pow<FloatPowOperation>,
-                                      L"Return pow(self, value, mod)."),
-                                  pow_defaults.value())),
-            with_trusted_handler_resolver<FloatRPowResolver>(
-                vm, with_defaults(builtin_intrinsic_method(
-                                      L"__rpow__",
-                                      native_float_pow<FloatRPowOperation>,
-                                      L"Return pow(value, self, mod)."),
-                                  pow_defaults.value())),
-            with_trusted_handler_resolver<FloatTrueDivResolver>(
-                vm, builtin_intrinsic_method(L"__truediv__",
-                                             FloatTrueDivOperation::native,
-                                             L"Return self / value.")),
-            with_trusted_handler_resolver<FloatRTrueDivResolver>(
-                vm, builtin_intrinsic_method(L"__rtruediv__",
-                                             FloatRTrueDivOperation::native,
-                                             L"Return value / self.")),
-            with_trusted_handler_resolver<FloatFloorDivResolver>(
-                vm, builtin_intrinsic_method(L"__floordiv__",
-                                             FloatFloorDivOperation::native,
-                                             L"Return self // value.")),
-            with_trusted_handler_resolver<FloatRFloorDivResolver>(
-                vm, builtin_intrinsic_method(L"__rfloordiv__",
-                                             FloatRFloorDivOperation::native,
-                                             L"Return value // self.")),
-            with_trusted_handler_resolver<FloatModResolver>(
-                vm,
+                                         L"Return self * value."),
+                FloatMulResolver::resolve),
+            with_trusted_handler_resolver(
+                builtin_intrinsic_method(L"__rmul__",
+                                         FloatRMulOperation::native,
+                                         L"Return value * self."),
+                FloatRMulResolver::resolve),
+            with_trusted_handler_resolver(
+                with_defaults(builtin_intrinsic_method(
+                                  L"__pow__",
+                                  native_float_pow<FloatPowOperation>,
+                                  L"Return pow(self, value, mod)."),
+                              pow_defaults.value()),
+                FloatPowResolver::resolve),
+            with_trusted_handler_resolver(
+                with_defaults(builtin_intrinsic_method(
+                                  L"__rpow__",
+                                  native_float_pow<FloatRPowOperation>,
+                                  L"Return pow(value, self, mod)."),
+                              pow_defaults.value()),
+                FloatRPowResolver::resolve),
+            with_trusted_handler_resolver(
+                builtin_intrinsic_method(L"__truediv__",
+                                         FloatTrueDivOperation::native,
+                                         L"Return self / value."),
+                FloatTrueDivResolver::resolve),
+            with_trusted_handler_resolver(
+                builtin_intrinsic_method(L"__rtruediv__",
+                                         FloatRTrueDivOperation::native,
+                                         L"Return value / self."),
+                FloatRTrueDivResolver::resolve),
+            with_trusted_handler_resolver(
+                builtin_intrinsic_method(L"__floordiv__",
+                                         FloatFloorDivOperation::native,
+                                         L"Return self // value."),
+                FloatFloorDivResolver::resolve),
+            with_trusted_handler_resolver(
+                builtin_intrinsic_method(L"__rfloordiv__",
+                                         FloatRFloorDivOperation::native,
+                                         L"Return value // self."),
+                FloatRFloorDivResolver::resolve),
+            with_trusted_handler_resolver(
                 builtin_intrinsic_method(L"__mod__", FloatModOperation::native,
-                                         L"Return self % value.")),
-            with_trusted_handler_resolver<FloatRModResolver>(
-                vm, builtin_intrinsic_method(L"__rmod__",
-                                             FloatRModOperation::native,
-                                             L"Return value % self.")),
-            with_trusted_handler_resolver<FloatLtResolver>(
-                vm,
+                                         L"Return self % value."),
+                FloatModResolver::resolve),
+            with_trusted_handler_resolver(
+                builtin_intrinsic_method(L"__rmod__",
+                                         FloatRModOperation::native,
+                                         L"Return value % self."),
+                FloatRModResolver::resolve),
+            with_trusted_handler_resolver(
                 builtin_intrinsic_method(L"__lt__", FloatLtOperation::native,
-                                         L"Return self < value.")),
-            with_trusted_handler_resolver<FloatLeResolver>(
-                vm,
+                                         L"Return self < value."),
+                FloatLtResolver::resolve),
+            with_trusted_handler_resolver(
                 builtin_intrinsic_method(L"__le__", FloatLeOperation::native,
-                                         L"Return self <= value.")),
-            with_trusted_handler_resolver<FloatGtResolver>(
-                vm,
+                                         L"Return self <= value."),
+                FloatLeResolver::resolve),
+            with_trusted_handler_resolver(
                 builtin_intrinsic_method(L"__gt__", FloatGtOperation::native,
-                                         L"Return self > value.")),
-            with_trusted_handler_resolver<FloatGeResolver>(
-                vm,
+                                         L"Return self > value."),
+                FloatGtResolver::resolve),
+            with_trusted_handler_resolver(
                 builtin_intrinsic_method(L"__ge__", FloatGeOperation::native,
-                                         L"Return self >= value.")),
-            with_trusted_handler_resolver<FloatBoolResolver>(
-                vm, builtin_intrinsic_method(L"__bool__", native_float_bool,
-                                             L"Return self != 0.")),
-            with_trusted_handler_resolver<FloatHashResolver>(
-                vm, builtin_intrinsic_method(L"__hash__", native_float_hash,
-                                             L"Return hash(self).")),
-            with_trusted_handler_resolver<FloatNegResolver>(
-                vm,
+                                         L"Return self >= value."),
+                FloatGeResolver::resolve),
+            with_trusted_handler_resolver(
+                builtin_intrinsic_method(L"__bool__", native_float_bool,
+                                         L"Return self != 0."),
+                FloatBoolResolver::resolve),
+            with_trusted_handler_resolver(
+                builtin_intrinsic_method(L"__hash__", native_float_hash,
+                                         L"Return hash(self)."),
+                FloatHashResolver::resolve),
+            with_trusted_handler_resolver(
                 builtin_intrinsic_method(L"__neg__", FloatNegOperation::native,
-                                         L"Return -self.")),
-            with_trusted_handler_resolver<FloatAbsResolver>(
-                vm,
+                                         L"Return -self."),
+                FloatNegResolver::resolve),
+            with_trusted_handler_resolver(
                 builtin_intrinsic_method(L"__abs__", FloatAbsOperation::native,
-                                         L"Return abs(self).")),
-            with_trusted_handler_resolver<FloatPosResolver>(
-                vm,
+                                         L"Return abs(self)."),
+                FloatAbsResolver::resolve),
+            with_trusted_handler_resolver(
                 builtin_intrinsic_method(L"__pos__", FloatPosOperation::native,
-                                         L"Return +self.")),
+                                         L"Return +self."),
+                FloatPosResolver::resolve),
         };
         unwrap_bootstrap_expected(
             vm,
