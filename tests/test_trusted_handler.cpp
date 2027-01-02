@@ -136,10 +136,16 @@ namespace
     {
         if(order == TrustedHandlerOperandOrder::Normal &&
            arity == TrustedHandlerArity::Ternary)
-            return TrustedResolution::call_trusted(reenter_setitem);
+            return TrustedHandlerDefinition<
+                reenter_setitem,
+                TrustedHandlerEffects::CallPython |
+                    TrustedHandlerEffects::MayRaise>::resolution();
         if(order == TrustedHandlerOperandOrder::Normal &&
            arity == TrustedHandlerArity::Unary)
-            return TrustedResolution::call_trusted(reenter_enter);
+            return TrustedHandlerDefinition<
+                reenter_enter,
+                TrustedHandlerEffects::CallPython |
+                    TrustedHandlerEffects::MayRaise>::resolution();
         return TrustedResolution::no_trusted_handler_call_untrusted();
     }
 }  // namespace
@@ -263,10 +269,13 @@ namespace
                                            TrustedHandlerArity arity)
     {
         if(arity == TrustedHandlerArity::Unary)
-            return TrustedResolution::call_trusted(check_published_caller);
+            return TrustedHandlerDefinition<
+                check_published_caller,
+                TrustedHandlerEffects::MayEnterSafepoint>::resolution();
         if(arity == TrustedHandlerArity::Binary)
-            return TrustedResolution::call_trusted(
-                check_published_binary_caller);
+            return TrustedHandlerDefinition<
+                check_published_binary_caller,
+                TrustedHandlerEffects::MayEnterSafepoint>::resolution();
         return TrustedResolution::no_trusted_handler_call_untrusted();
     }
 }  // namespace
@@ -350,7 +359,10 @@ namespace
                                                TrustedHandlerArity arity)
     {
         if(arity == TrustedHandlerArity::Unary)
-            return TrustedResolution::call_trusted(relocating_truth);
+            return TrustedHandlerDefinition<
+                relocating_truth,
+                TrustedHandlerEffects::CallPython |
+                    TrustedHandlerEffects::MayRaise>::resolution();
         return TrustedResolution::no_trusted_handler_call_untrusted();
     }
 }  // namespace
