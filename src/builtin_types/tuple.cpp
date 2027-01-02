@@ -429,18 +429,23 @@ namespace cl
         }
         if(key_key == ShapeKey::from_value(Value::from_smi(0)))
         {
-            return TrustedResolution::call_trusted(
-                trusted_tuple_getitem_smi_handler);
+            return TrustedHandlerDefinition<
+                trusted_tuple_getitem_smi_handler,
+                TrustedHandlerEffects::MayRaise>::resolution();
         }
         if(key_key == ShapeKey::from_shape(vm->slice_step_none_shape()))
         {
-            return TrustedResolution::call_trusted(
-                trusted_tuple_getitem_nonstrided_slice_handler);
+            return TrustedHandlerDefinition<
+                trusted_tuple_getitem_nonstrided_slice_handler,
+                TrustedHandlerEffects::MayRaise |
+                    TrustedHandlerEffects::Allocate>::resolution();
         }
         if(key_key == ShapeKey::from_shape(vm->slice_general_shape()))
         {
-            return TrustedResolution::call_trusted(
-                trusted_tuple_getitem_general_slice_handler);
+            return TrustedHandlerDefinition<
+                trusted_tuple_getitem_general_slice_handler,
+                TrustedHandlerEffects::MayRaise |
+                    TrustedHandlerEffects::Allocate>::resolution();
         }
         return TrustedResolution::no_trusted_handler_call_untrusted();
     }

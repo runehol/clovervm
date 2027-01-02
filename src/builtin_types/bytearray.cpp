@@ -648,19 +648,46 @@ namespace cl
             return del_index(thread, array, index.get_smi());
     }
 
-    template <auto SmiHandler, auto SliceHandler, TrustedHandlerArity Arity>
+    using GetItemSMIHandler =
+        TrustedHandlerDefinition<trusted_getitem<ItemKeyKind::Smi>,
+                                 TrustedHandlerEffects::MayRaise>;
+    using GetItemSliceHandler =
+        TrustedHandlerDefinition<trusted_getitem<ItemKeyKind::Slice>,
+                                 TrustedHandlerEffects::MayRaise |
+                                     TrustedHandlerEffects::Allocate>;
+    using SetItemSMIHandler = TrustedHandlerDefinition<
+        trusted_setitem<ItemKeyKind::Smi>,
+        TrustedHandlerEffects::MayRaise |
+            TrustedHandlerEffects::MutateExistingObjects>;
+    // The unguarded RHS can enter Python on every slice assignment.
+    using SetItemSliceHandler =
+        TrustedHandlerDefinition<trusted_setitem<ItemKeyKind::Slice>,
+                                 TrustedHandlerEffects::MayRaise |
+                                     TrustedHandlerEffects::CallPython>;
+    using DelItemSMIHandler = TrustedHandlerDefinition<
+        trusted_delitem<ItemKeyKind::Smi>,
+        TrustedHandlerEffects::MayRaise |
+            TrustedHandlerEffects::MutateExistingObjects>;
+    using DelItemSliceHandler = TrustedHandlerDefinition<
+        trusted_delitem<ItemKeyKind::Slice>,
+        TrustedHandlerEffects::MayRaise |
+            TrustedHandlerEffects::MutateExistingObjects>;
+
+    template <typename SmiHandler, typename SliceHandler>
     static TrustedResolution
     resolve_item(VirtualMachine *vm, ShapeKey left, ShapeKey right,
                  TrustedHandlerOperandOrder order, TrustedHandlerArity arity)
     {
-        if(order != TrustedHandlerOperandOrder::Normal || arity != Arity ||
+        static_assert(SmiHandler::arity == SliceHandler::arity);
+        if(order != TrustedHandlerOperandOrder::Normal ||
+           arity != SmiHandler::arity ||
            vm->shape_for_key(left)->get_class() != vm->bytearray_class())
             return TrustedResolution::no_trusted_handler_call_untrusted();
         if(right == ShapeKey::from_value(Value::from_smi(0)))
-            return TrustedResolution::call_trusted(SmiHandler);
+            return SmiHandler::resolution();
         if(right == ShapeKey::from_shape(vm->slice_step_none_shape()) ||
            right == ShapeKey::from_shape(vm->slice_general_shape()))
-            return TrustedResolution::call_trusted(SliceHandler);
+            return SliceHandler::resolution();
         return TrustedResolution::no_trusted_handler_call_untrusted();
     }
 
@@ -1206,6 +1233,11 @@ namespace cl
                    : Value::False();
     }
 
+    template <typename Operator>
+    using CompareHandler =
+        TrustedHandlerDefinition<trusted_compare<Operator>,
+                                 TrustedHandlerEffects::None>;
+
     template <typename NormalOperator, typename ReflectedOperator>
     static TrustedResolution
     resolve_compare(VirtualMachine *vm, ShapeKey left, ShapeKey right,
@@ -1226,9 +1258,8 @@ namespace cl
         // Handlers receive opcode operand order. Reflected ordering therefore
         // selects the opposite operation rather than swapping the operands.
         if(order == TrustedHandlerOperandOrder::Reflected)
-            return TrustedResolution::call_trusted(
-                trusted_compare<ReflectedOperator>);
-        return TrustedResolution::call_trusted(trusted_compare<NormalOperator>);
+            return CompareHandler<ReflectedOperator>::resolution();
+        return CompareHandler<NormalOperator>::resolution();
     }
 
     static Value native_repr(ThreadState *thread, Value self)
@@ -1354,43 +1385,18 @@ namespace cl
         split_defaults.extract()->initialize_item_unchecked(
             thread, 1, Value::from_smi(-1));
         static constexpr const wchar_t *split_names[] = {L"sep", L"maxsplit"};
-        vm->register_trusted_handler(trusted_compare<ByteArrayEqOperator>,
-                                     TrustedHandlerEffects::None);
-        vm->register_trusted_handler(trusted_compare<ByteArrayNeOperator>,
-                                     TrustedHandlerEffects::None);
-        vm->register_trusted_handler(trusted_compare<ByteArrayLtOperator>,
-                                     TrustedHandlerEffects::None);
-        vm->register_trusted_handler(trusted_compare<ByteArrayLeOperator>,
-                                     TrustedHandlerEffects::None);
-        vm->register_trusted_handler(trusted_compare<ByteArrayGtOperator>,
-                                     TrustedHandlerEffects::None);
-        vm->register_trusted_handler(trusted_compare<ByteArrayGeOperator>,
-                                     TrustedHandlerEffects::None);
-        vm->register_trusted_handler(trusted_getitem<ItemKeyKind::Smi>,
-                                     TrustedHandlerEffects::MayRaise);
-        vm->register_trusted_handler(trusted_getitem<ItemKeyKind::Slice>,
-                                     TrustedHandlerEffects::MayRaise |
-                                         TrustedHandlerEffects::Allocate);
-        vm->register_trusted_handler(
-            trusted_setitem<ItemKeyKind::Smi>,
-            TrustedHandlerEffects::MayRaise |
-                TrustedHandlerEffects::MutateExistingObjects);
-        // The RHS is not guarded by the IC. Every replay may enter Python.
-        vm->register_trusted_handler(
-            trusted_setitem<ItemKeyKind::Slice>,
-            TrustedHandlerEffects::MayRaise |
-                TrustedHandlerEffects::MutateExistingObjects |
-                TrustedHandlerEffects::Allocate |
-                TrustedHandlerEffects::MayEnterSafepoint |
-                TrustedHandlerEffects::CallPython);
-        vm->register_trusted_handler(
-            trusted_delitem<ItemKeyKind::Smi>,
-            TrustedHandlerEffects::MayRaise |
-                TrustedHandlerEffects::MutateExistingObjects);
-        vm->register_trusted_handler(
-            trusted_delitem<ItemKeyKind::Slice>,
-            TrustedHandlerEffects::MayRaise |
-                TrustedHandlerEffects::MutateExistingObjects);
+        CompareHandler<ByteArrayEqOperator>::register_with(*vm);
+        CompareHandler<ByteArrayNeOperator>::register_with(*vm);
+        CompareHandler<ByteArrayLtOperator>::register_with(*vm);
+        CompareHandler<ByteArrayLeOperator>::register_with(*vm);
+        CompareHandler<ByteArrayGtOperator>::register_with(*vm);
+        CompareHandler<ByteArrayGeOperator>::register_with(*vm);
+        GetItemSMIHandler::register_with(*vm);
+        GetItemSliceHandler::register_with(*vm);
+        SetItemSMIHandler::register_with(*vm);
+        SetItemSliceHandler::register_with(*vm);
+        DelItemSMIHandler::register_with(*vm);
+        DelItemSliceHandler::register_with(*vm);
         StackRoot<TValue<Tuple>> strip_defaults(
             thread, thread->make_object_value<Tuple>(1));
         strip_defaults.extract()->initialize_item_unchecked(thread, 0,
@@ -1464,19 +1470,13 @@ namespace cl
             builtin_intrinsic_method(L"__iter__", native_iter),
             with_trusted_handler_resolver(
                 builtin_intrinsic_method(L"__getitem__", native_getitem),
-                resolve_item<trusted_getitem<ItemKeyKind::Smi>,
-                             trusted_getitem<ItemKeyKind::Slice>,
-                             TrustedHandlerArity::Binary>),
+                resolve_item<GetItemSMIHandler, GetItemSliceHandler>),
             with_trusted_handler_resolver(
                 builtin_intrinsic_method(L"__setitem__", native_setitem),
-                resolve_item<trusted_setitem<ItemKeyKind::Smi>,
-                             trusted_setitem<ItemKeyKind::Slice>,
-                             TrustedHandlerArity::Ternary>),
+                resolve_item<SetItemSMIHandler, SetItemSliceHandler>),
             with_trusted_handler_resolver(
                 builtin_intrinsic_method(L"__delitem__", native_delitem),
-                resolve_item<trusted_delitem<ItemKeyKind::Smi>,
-                             trusted_delitem<ItemKeyKind::Slice>,
-                             TrustedHandlerArity::Binary>),
+                resolve_item<DelItemSMIHandler, DelItemSliceHandler>),
             with_trusted_handler_resolver(
                 builtin_intrinsic_method(L"__eq__",
                                          native_compare<ByteArrayEqOperator>),
