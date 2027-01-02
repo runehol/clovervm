@@ -79,19 +79,20 @@ namespace cl::jit
         EXPECT_EQ(20u, values[5]);
     }
 
-    TEST(JitBytecodeState, OperatorSnapshotPreservesPreCallAccumulator)
+    TEST(JitBytecodeState, ContinuationSnapshotCapturesExplicitValues)
     {
         StateFixture fixture;
         BytecodeStateTracker<TestRef> tracker(*fixture.code_object);
         auto state = make_entry_state(tracker);
         const auto &order = tracker.order();
-        constexpr TestRef result = 101, resume_index = 102, empty = 103;
-        auto retry =
-            tracker.operator_snapshot_values(state, result, resume_index);
+        constexpr TestRef result = 101, continuation = 102, saved = 103,
+                          empty = 104;
+        auto retry = tracker.continuation_snapshot_values(state, result,
+                                                          continuation, saved);
         ASSERT_EQ(order.snapshot_size(), retry.size());
         EXPECT_EQ(result, retry[BytecodeStateOrder::AccumulatorPosition]);
-        EXPECT_EQ(resume_index, retry[order.continuation_position()]);
-        EXPECT_EQ(80u, retry[order.saved_operand_position()]);
+        EXPECT_EQ(continuation, retry[order.continuation_position()]);
+        EXPECT_EQ(saved, retry[order.saved_operand_position()]);
 
         auto ordinary = tracker.snapshot_values(state, empty);
         ASSERT_EQ(order.snapshot_size(), ordinary.size());

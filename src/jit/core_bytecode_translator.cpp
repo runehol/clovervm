@@ -1396,10 +1396,12 @@ namespace cl::jit
         };
         std::vector<ProgramValueRef> captured =
             continuation
-                ? state_tracker_.operator_snapshot_values(
+                ? state_tracker_.continuation_snapshot_values(
                       state, continuation->result,
                       emit_constant(
-                          block, Value::from_smi(continuation->resume_index)))
+                          block, Value::from_smi(continuation->resume_index)),
+                      state_tracker_.value_at(
+                          state, BytecodeValueLocation::accumulator()))
                 : state_tracker_.snapshot_values(state, not_present());
         uint32_t count = state_tracker_.n_temporaries();
         size_t first_temporary =

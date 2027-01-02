@@ -282,11 +282,11 @@ namespace cl::jit
         }
 
         std::vector<Ref>
-        operator_snapshot_values(const BytecodeState<Ref> &state, Ref result,
-                                 Ref resume_index) const
+        continuation_snapshot_values(const BytecodeState<Ref> &state,
+                                     Ref result, Ref continuation,
+                                     Ref saved_operand) const
         {
-            Ref saved = value_at(state, BytecodeValueLocation::accumulator());
-            auto captured = capture(state, resume_index, saved);
+            auto captured = capture(state, continuation, saved_operand);
             captured[BytecodeStateOrder::AccumulatorPosition] = result;
             return captured;
         }
