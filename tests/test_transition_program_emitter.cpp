@@ -335,6 +335,53 @@ namespace cl::jit
         }
     }
 
+    TEST(TransitionProgramEmitter,
+         RestoresOperatorContinuationAcrossOverlappingSpills)
+    {
+        EmitterFixture fixture;
+        ExecutionStorage execution;
+        BytecodeStateTracker<ProgramValueRef> tracker(*fixture.code_object);
+        auto &builder = fixture.builder;
+        auto operand = builder.make_instruction<ParameterInstruction>();
+        auto result = builder.make_instruction<ParameterInstruction>();
+        auto index = builder.make_instruction<ParameterInstruction>();
+        auto empty = builder.make_instruction<NotPresentInstruction>();
+        std::vector<ProgramValueRef> ordinary(tracker.order().size(),
+                                              ProgramValueRef(empty));
+        ordinary[BytecodeStateOrder::AccumulatorPosition] =
+            ProgramValueRef(operand);
+        auto state = tracker.make_state_from_block_parameters(ordinary);
+        auto captured = tracker.operator_snapshot_values(
+            state, ProgramValueRef(result), ProgramValueRef(index));
+        auto exit = builder.make_instruction<ExitToInterpreterInstruction>(
+            captured, BytecodePCOffset{0});
+        const SideExitRegion *region = builder.make_side_exit_region(
+            std::array{operand.id(), result.id(), index.id()},
+            std::array{empty.id(), exit.id()});
+
+        // Each spill occupies the other value's destination. Either serial
+        // store order would destroy an input.
+        SideExitBinding binding{
+            region->id(),
+            {TransitionLocation::stack(FrameHeaderContinuationOffset),
+             TransitionLocation::register_file(0),
+             TransitionLocation::stack(FrameHeaderSavedOperandOffset)}};
+        const auto program = emit_side_exit_transition_program(
+            *fixture.session.storage(), tracker.order(), binding);
+        Value *fp = execution.frame_pointer;
+        Value saved = Value::from_oop(fixture.code_object);
+        fp[FrameHeaderContinuationOffset] = saved;
+        fp[FrameHeaderSavedOperandOffset] = Value::from_smi(7);
+        ThreadState *thread = fixture.context.thread();
+        thread->transition_execution_context().register_file()[0] =
+            word_for(Value::NotImplemented());
+
+        EXPECT_EQ(Value::NotImplemented(),
+                  cl_execute_transition_program(thread, program.data(), fp));
+        EXPECT_EQ(Value::from_smi(7), fp[FrameHeaderContinuationOffset]);
+        EXPECT_EQ(saved, fp[FrameHeaderSavedOperandOffset]);
+    }
+
     TEST(TransitionProgramEmitter, RecoversOverlappingSpillsInPlace)
     {
         EmitterFixture fixture;
