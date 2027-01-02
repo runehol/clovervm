@@ -477,6 +477,7 @@ namespace cl::jit
                 }
 
             case Bytecode::CallPositional:
+            case Bytecode::CallMethodPositional:
                 if(!lower_call_positional(block, instruction, inputs, state,
                                           outputs))
                     return;
@@ -683,8 +684,27 @@ namespace cl::jit
                     block, checked, snapshot, cell));
 
         std::vector<TaggedValueRef> arguments;
-        arguments.reserve(inputs.size() - 1);
-        for(ProgramValueRef argument: inputs.subspan(1))
+        arguments.reserve(cache->n_args);
+        auto remaining = inputs.subspan(1);
+        if(instruction.semantic_opcode() == Bytecode::CallMethodPositional)
+        {
+            ProgramValueRef receiver = remaining.front();
+            remaining = remaining.subspan(1);
+            // The cached arity counts self when the receiver is present.
+            if(cache->n_args == remaining.size() + 1)
+            {
+                arguments.emplace_back(
+                    emit_inline_tag_guard(block, receiver, snapshot,
+                                          TaggedValueClass::pointer(), state));
+            }
+            else
+            {
+                assert(cache->n_args == remaining.size());
+                emit_inline_tag_guard(block, receiver, snapshot,
+                                      TaggedValueClass::not_present(), state);
+            }
+        }
+        for(ProgramValueRef argument: remaining)
             arguments.push_back(tagged(argument));
 
         CodeObject *target = cache->function->code_object.extract();

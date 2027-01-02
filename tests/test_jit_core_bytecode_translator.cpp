@@ -1968,7 +1968,8 @@ constant(a)
             Block *entry = graph->normal_entry_block();
             auto cells =
                 instructions_of_kind(entry, InstructionKind::ValidityCellGuard);
-            ASSERT_EQ(1u, cells.size());
+            // A constructor call may guard a second validity cell.
+            ASSERT_FALSE(cells.empty());
             auto cell = cells.front().as<ValidityCellGuardInstruction>();
             auto before = session.storage()
                               ->instruction(cell.snapshot().instruction_id())
@@ -1976,12 +1977,12 @@ constant(a)
             EXPECT_EQ(Bytecode::LoadMethod,
                       decode_instruction(*code, before.resume_pc_offset())
                           .semantic_opcode());
-            auto resumes = instructions_of_kind(
-                entry, InstructionKind::ResumeInInterpreter);
-            ASSERT_EQ(1u, resumes.size());
-            auto resume = resumes.front().as<ResumeInInterpreterInstruction>();
+            auto guards =
+                instructions_of_kind(entry, InstructionKind::ValueGuard);
+            ASSERT_EQ(1u, guards.size());
+            auto guard = guards.front().as<ValueGuardInstruction>();
             auto after = session.storage()
-                             ->instruction(resume.snapshot().instruction_id())
+                             ->instruction(guard.snapshot().instruction_id())
                              .as<SnapshotInstruction>();
             BytecodeInstruction call =
                 decode_instruction(*code, after.resume_pc_offset());
