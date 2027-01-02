@@ -497,6 +497,14 @@ namespace cl::jit
                         break;
                     }
 
+                    CL_JIT_MACHINE_SSA_INSTRUCTION_FAMILY_CASE(InlineTruthiness,
+                                                               conversion)
+                    {
+                        overrides.push_back(gpr_temporary_constraints(
+                            conversion, std::move(input_overrides)));
+                        break;
+                    }
+
                     CL_JIT_MACHINE_SSA_INSTRUCTION_FAMILY_CASE(IsComparison,
                                                                comparison)
                     {

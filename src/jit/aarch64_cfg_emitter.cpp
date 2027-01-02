@@ -785,6 +785,22 @@ namespace cl::jit
                     break;
                 }
 
+                CL_JIT_MACHINE_INSTRUCTION_FAMILY_CASE(InlineTruthiness,
+                                                       conversion)
+                {
+                    XRegister source = gpr(assignments.input(
+                        conversion, conversion.source_operand_index));
+                    assembler.tst(source, value_truthy_mask);
+                    AArch64Condition condition =
+                        conversion.subkind() ==
+                                InlineTruthinessSubkind::InlineTruthy
+                            ? AArch64Condition::NotEqual
+                            : AArch64Condition::Equal;
+                    emit_tagged_boolean_from_flags(assembler, assignments,
+                                                   condition, instruction);
+                    break;
+                }
+
                 CL_JIT_MACHINE_INSTRUCTION_FAMILY_CASE(IsComparison, comparison)
                 {
                     AArch64Condition true_condition =
