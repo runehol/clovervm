@@ -14,7 +14,7 @@ Both explicit conversions and conditional jumps implement this contract.
 `ToBool`/`ToBoolNot` use embedded finishing opcodes, and Python `not` uses
 `ToBoolNot`. `JumpIfTrue`/`JumpIfFalse` combine cached truth conversion and
 branching, preserving the tested value on both normal edges. Native int/float
-__bool__ methods, registered trusted handlers, and direct integer-length
+__bool__ methods, resolved trusted handlers, and direct integer-length
 validation are implemented. Length-result index coercion and correcting
 sys.maxsize remain separate follow-ups.
 

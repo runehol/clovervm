@@ -31,14 +31,14 @@ on a 64-bit target:
 ```text
 AttributeReadInlineCache        56 bytes
 FunctionCallInlineCache         40 bytes
-OperatorInlineCache             88 bytes
+OperatorInlineCache             72 bytes
 KeywordCallInlineCache          80 bytes
 ```
 
 The large entries are mostly real payload:
 
-- `OperatorInlineCache` stores three operand shape keys, two lookup validity
-  cells, a trusted handler, and Python-call replay state.
+- `OperatorInlineCache` stores two operand shape keys, two lookup validity
+  cells, a trusted handler with its metadata, and Python-call replay state.
 - `KeywordCallInlineCache` embeds a `std::vector<int8_t>` for keyword remapping.
 - `AttributeReadInlineCache` embeds a full `AttributeReadPlan`, including
   binding context for descriptor and bound-function cases.
