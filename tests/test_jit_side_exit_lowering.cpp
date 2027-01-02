@@ -671,15 +671,16 @@ namespace cl::jit
             builder.emplace_parameter<ParameterInstruction>(entry);
         ParameterInstruction rhs =
             builder.emplace_parameter<ParameterInstruction>(entry);
-        std::array<BinaryArithmeticSMIWithSnapshotSubkind, 3> core_subkinds = {
+        std::array core_subkinds = {
             BinaryArithmeticSMIWithSnapshotSubkind::AddSMI,
             BinaryArithmeticSMIWithSnapshotSubkind::SubSMI,
-            BinaryArithmeticSMIWithSnapshotSubkind::MulSMI};
-        std::array<BinaryArithmeticSMIWithSideExitSubkind, 3>
-            machine_ssa_subkinds = {
-                BinaryArithmeticSMIWithSideExitSubkind::AddSMIWithSideExit,
-                BinaryArithmeticSMIWithSideExitSubkind::SubSMIWithSideExit,
-                BinaryArithmeticSMIWithSideExitSubkind::MulSMIWithSideExit};
+            BinaryArithmeticSMIWithSnapshotSubkind::MulSMI,
+            BinaryArithmeticSMIWithSnapshotSubkind::RShiftSMI};
+        std::array machine_ssa_subkinds = {
+            BinaryArithmeticSMIWithSideExitSubkind::AddSMIWithSideExit,
+            BinaryArithmeticSMIWithSideExitSubkind::SubSMIWithSideExit,
+            BinaryArithmeticSMIWithSideExitSubkind::MulSMIWithSideExit,
+            BinaryArithmeticSMIWithSideExitSubkind::RShiftSMIWithSideExit};
         std::array<ProgramValueRef, 1> captured = {ProgramValueRef(lhs)};
         Instruction result = lhs;
         for(size_t index = 0; index < core_subkinds.size(); ++index)
@@ -700,7 +701,8 @@ namespace cl::jit
         auto lowered = lower_to_machine_ssa(session, *graph);
 
         ASSERT_TRUE(lowered);
-        ASSERT_EQ(4u, entry->instructions().size());
+        static_assert(core_subkinds.size() == machine_ssa_subkinds.size());
+        ASSERT_EQ(core_subkinds.size() + 1, entry->instructions().size());
         for(size_t index = 0; index < machine_ssa_subkinds.size(); ++index)
         {
             EXPECT_EQ(machine_ssa_subkinds[index],

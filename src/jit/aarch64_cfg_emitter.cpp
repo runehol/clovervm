@@ -1026,6 +1026,26 @@ namespace cl::jit
                     break;
                 }
 
+                CL_JIT_MACHINE_INSTRUCTION_CASE(RShiftSMIWithSideExit, shift)
+                {
+                    XRegister lhs =
+                        gpr(assignments.input(shift, shift.lhs_operand_index));
+                    XRegister rhs =
+                        gpr(assignments.input(shift, shift.rhs_operand_index));
+                    XRegister result = gpr(assignments.result(shift.id()));
+                    assembler.asr(Scratch0, rhs, value_tag_bits);
+                    // ASRV masks the count. Exit for negative counts and counts
+                    // >= 64.
+                    assembler.cmp(Scratch0, 63);
+                    assembler.b(AArch64Condition::UnsignedHigher,
+                                side_exit_target(shift));
+                    assembler.emit_variable_shift(VariableShiftOp::Asrv, result,
+                                                  lhs, Scratch0);
+                    assembler.emit_logical_imm(LogicalOp::And, result, result,
+                                               ~value_tag_mask);
+                    break;
+                }
+
                 CL_JIT_MACHINE_INSTRUCTION_FAMILY_CASE(ShapeGuardWithSideExit,
                                                        guard_instruction)
                 {
