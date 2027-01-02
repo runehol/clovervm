@@ -1046,6 +1046,25 @@ namespace cl::jit
                     break;
                 }
 
+                CL_JIT_MACHINE_INSTRUCTION_CASE(LShiftSMIWithSideExit, shift)
+                {
+                    XRegister lhs =
+                        gpr(assignments.input(shift, shift.lhs_operand_index));
+                    XRegister rhs =
+                        gpr(assignments.input(shift, shift.rhs_operand_index));
+                    assembler.asr(Scratch0, rhs, value_tag_bits);
+                    // The tagged value already occupies the full register.
+                    // An unsigned comparison also rejects negative counts.
+                    assembler.emit_count_leading_sign_bits(Scratch1, lhs);
+                    assembler.cmp(Scratch0, Scratch1);
+                    assembler.b(AArch64Condition::UnsignedHigher,
+                                side_exit_target(shift));
+                    assembler.emit_variable_shift(
+                        VariableShiftOp::Lslv,
+                        gpr(assignments.result(shift.id())), lhs, Scratch0);
+                    break;
+                }
+
                 CL_JIT_MACHINE_INSTRUCTION_FAMILY_CASE(ShapeGuardWithSideExit,
                                                        guard_instruction)
                 {

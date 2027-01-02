@@ -675,12 +675,14 @@ namespace cl::jit
             BinaryArithmeticSMIWithSnapshotSubkind::AddSMI,
             BinaryArithmeticSMIWithSnapshotSubkind::SubSMI,
             BinaryArithmeticSMIWithSnapshotSubkind::MulSMI,
-            BinaryArithmeticSMIWithSnapshotSubkind::RShiftSMI};
+            BinaryArithmeticSMIWithSnapshotSubkind::RShiftSMI,
+            BinaryArithmeticSMIWithSnapshotSubkind::LShiftSMI};
         std::array machine_ssa_subkinds = {
             BinaryArithmeticSMIWithSideExitSubkind::AddSMIWithSideExit,
             BinaryArithmeticSMIWithSideExitSubkind::SubSMIWithSideExit,
             BinaryArithmeticSMIWithSideExitSubkind::MulSMIWithSideExit,
-            BinaryArithmeticSMIWithSideExitSubkind::RShiftSMIWithSideExit};
+            BinaryArithmeticSMIWithSideExitSubkind::RShiftSMIWithSideExit,
+            BinaryArithmeticSMIWithSideExitSubkind::LShiftSMIWithSideExit};
         std::array<ProgramValueRef, 1> captured = {ProgramValueRef(lhs)};
         Instruction result = lhs;
         for(size_t index = 0; index < core_subkinds.size(); ++index)
