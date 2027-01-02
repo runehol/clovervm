@@ -313,6 +313,28 @@ CL_JIT_INSTRUCTION(LoadTaggedValue, CL_JIT_IR_LEVELS(MachineSSAMachine),
 #undef CL_JIT_LoadTaggedValue_ATTRIBUTES
 #undef CL_JIT_LoadTaggedValue_OPERANDS
 
+#define CL_JIT_StoreSlot_OPERANDS(fixed, variadic, snapshot_values)            \
+    fixed(base, ProgramValue, TaggedValue)                                     \
+    fixed(value, ProgramValue, TaggedValue)
+#define CL_JIT_StoreSlot_ATTRIBUTES(attribute) attribute(slot_index, SlotIndex)
+#define CL_JIT_StoreSlot_SUBKINDS(each, ...)                                  \
+    each(StoreInlineSlot, __VA_ARGS__)                                         \
+    each(StoreOverflowSlot, __VA_ARGS__)
+CL_JIT_INSTRUCTION_FAMILY(
+    StoreSlot, CL_JIT_IR_LEVELS(Core), CL_JIT_RESULT(None, None, NoDef),
+    CL_JIT_EFFECT_BOUNDS(MutateExistingObjects, MutateExistingObjects),
+    CL_JIT_StoreSlot_OPERANDS, CL_JIT_StoreSlot_ATTRIBUTES,
+    CL_JIT_StoreSlot_SUBKINDS)
+#undef CL_JIT_StoreSlot_ATTRIBUTES
+
+#define CL_JIT_StoreTaggedValue_ATTRIBUTES(attribute) attribute(byte_offset, ByteOffset)
+CL_JIT_INSTRUCTION(StoreTaggedValue, CL_JIT_IR_LEVELS(MachineSSAMachine),
+                   CL_JIT_RESULT(None, None, NoDef),
+                   CL_JIT_EFFECT_BOUNDS(MutateExistingObjects, MutateExistingObjects),
+                   CL_JIT_StoreSlot_OPERANDS, CL_JIT_StoreTaggedValue_ATTRIBUTES)
+#undef CL_JIT_StoreTaggedValue_ATTRIBUTES
+#undef CL_JIT_StoreSlot_OPERANDS
+
 #define CL_JIT_UnboxF64_OPERANDS(fixed, variadic, snapshot_values)            \
     fixed(source, ProgramValue, TaggedValue)
 #define CL_JIT_UnboxF64_ATTRIBUTES(attribute)

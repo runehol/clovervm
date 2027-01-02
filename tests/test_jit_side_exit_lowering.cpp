@@ -78,6 +78,43 @@ namespace cl::jit
                   third.byte_offset());
     }
 
+    TEST(JitMachineSSALowering, SlotStoresUsePhysicalIndicesAndStorageBases)
+    {
+        CompilationSession session{test::compiler_thread()};
+        auto builder = GraphBuilder::core(session);
+        Block *entry = builder.emplace_block();
+        TaggedValueRef owner(
+            builder.emplace_parameter<ParameterInstruction>(entry));
+        TaggedValueRef value(
+            builder.emplace_parameter<ParameterInstruction>(entry));
+        builder.emplace_instruction<StoreInlineSlotInstruction>(entry, owner,
+                                                                value, 2u);
+        auto storage =
+            builder.emplace_instruction<LoadOverflowStorageInstruction>(entry,
+                                                                        owner);
+        builder.emplace_instruction<StoreOverflowSlotInstruction>(
+            entry, TaggedValueRef(storage), value, 1u << 29);
+        builder.emplace_instruction<BareReturnInstruction>(entry, value);
+        auto *graph = builder.finalize();
+        ASSERT_TRUE(lower_to_machine_ssa(session, *graph));
+        ASSERT_EQ(4u, entry->instructions().size());
+        auto first = entry->instruction_at(0).as<StoreTaggedValueInstruction>();
+        auto second =
+            entry->instruction_at(2).as<StoreTaggedValueInstruction>();
+        EXPECT_EQ(owner.instruction_id(), first.base().instruction_id());
+        EXPECT_EQ(sizeof(InlineSlotObject) + 2 * sizeof(Value),
+                  first.byte_offset());
+        EXPECT_EQ(entry->instruction_at(1).id(),
+                  second.base().instruction_id());
+        EXPECT_EQ(OverflowSlots::slots_offset() + (1ULL << 32),
+                  second.byte_offset());
+        for(auto store: {first, second})
+        {
+            EXPECT_EQ(value.instruction_id(), store.value().instruction_id());
+            EXPECT_EQ(EffectProfile::MutateExistingObjects, store.effects());
+        }
+    }
+
     TEST(JitMachineSSALowering, NativeCallGetsItsOwnMapAndRewritesResultUses)
     {
         CompilationSession session{test::compiler_thread()};

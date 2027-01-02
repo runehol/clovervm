@@ -516,6 +516,20 @@ namespace cl::jit
                                             bytes & 4095);
     }
 
+    static void prepare_slot_address(AArch64MacroAssembler &assembler,
+                                     XRegister &base, int64_t &offset)
+    {
+        if(!aarch64_detail::try_encode_load_store_address(base, offset,
+                                                          sizeof(Value)))
+        {
+            assembler.mov(Scratch0, static_cast<uint64_t>(offset));
+            assembler.emit_arithmetic_reg(ArithmeticOp::Add, Scratch0, base,
+                                          Scratch0);
+            base = Scratch0;
+            offset = 0;
+        }
+    }
+
     static ReferenceMapBindings generate_assembly(
         const ControlFlowGraph &graph, const EffectiveAssignments &assignments,
         const SideExitBindings &bindings, AArch64MacroAssembler &assembler,
@@ -622,16 +636,20 @@ namespace cl::jit
                         gpr(assignments.input(load, load.base_operand_index));
                     XRegister result = gpr(assignments.result(load.id()));
                     int64_t offset = load.byte_offset();
-                    if(!aarch64_detail::try_encode_load_store_address(
-                           base, offset, sizeof(Value)))
-                    {
-                        assembler.mov(Scratch0, static_cast<uint64_t>(offset));
-                        assembler.emit_arithmetic_reg(ArithmeticOp::Add,
-                                                      Scratch0, base, Scratch0);
-                        base = Scratch0;
-                        offset = 0;
-                    }
+                    prepare_slot_address(assembler, base, offset);
                     assembler.ldr(result, base, offset);
+                    break;
+                }
+
+                CL_JIT_MACHINE_INSTRUCTION_CASE(StoreTaggedValue, store)
+                {
+                    XRegister base =
+                        gpr(assignments.input(store, store.base_operand_index));
+                    XRegister value = gpr(
+                        assignments.input(store, store.value_operand_index));
+                    int64_t offset = store.byte_offset();
+                    prepare_slot_address(assembler, base, offset);
+                    assembler.str(value, base, offset);
                     break;
                 }
 
