@@ -34,6 +34,26 @@ namespace
                                  TrustedHandlerSemantics::Add>;
 }  // namespace
 
+static_assert(sizeof(TrustedHandlerMetadata) == 4);
+static_assert(sizeof(TrustedResolution) == 16);
+static_assert(sizeof(OperatorInlineCache) == 72);
+
+TEST(TrustedHandler, CacheCarriesResolutionMetadataUntilCleared)
+{
+    auto cache = OperatorInlineCache::trusted_handler_call(
+        ShapeKey::from_value(Value::from_smi(1)),
+        ShapeKey::from_value(Value::from_smi(2)), TestHandler::resolution(),
+        nullptr, nullptr);
+    EXPECT_EQ(test_binary_handler, cache.trusted_handler.binary);
+    EXPECT_EQ(TrustedHandlerArity::Binary,
+              cache.trusted_handler_metadata.arity);
+    EXPECT_EQ(TestHandler::effects, cache.trusted_handler_metadata.effects);
+    EXPECT_EQ(TestHandler::semantics, cache.trusted_handler_metadata.semantics);
+    cache.clear();
+    EXPECT_TRUE(cache.trusted_handler.is_null());
+    EXPECT_EQ(TrustedHandlerMetadata{}, cache.trusted_handler_metadata);
+}
+
 TEST(TrustedHandler, DefinitionRegistersMetadata)
 {
     VirtualMachine vm;

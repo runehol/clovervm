@@ -50,6 +50,17 @@ namespace cl
         return (effect_bits & required_bits) == required_bits;
     }
 
+    constexpr TrustedHandlerEffects
+    normalize_trusted_handler_effects(TrustedHandlerEffects effects)
+    {
+        if(has_trusted_handler_effects(effects,
+                                       TrustedHandlerEffects::CallPython))
+            return effects | TrustedHandlerEffects::Allocate |
+                   TrustedHandlerEffects::MutateExistingObjects |
+                   TrustedHandlerEffects::MayEnterSafepoint;
+        return effects;
+    }
+
     enum class TrustedHandlerSemantics : uint16_t
     {
         Generic,
@@ -126,7 +137,7 @@ namespace cl
         return reinterpret_cast<TrustedHandlerTarget>(target);
     }
 
-    enum class TrustedResolutionKind
+    enum class TrustedResolutionKind : uint8_t
     {
         NoTrustedHandlerCallUntrusted,
         TrustedHandler,
@@ -138,6 +149,7 @@ namespace cl
         TrustedResolutionKind kind =
             TrustedResolutionKind::NoTrustedHandlerCallUntrusted;
         TrustedHandlerArity arity = TrustedHandlerArity::None;
+        TrustedHandlerMetadata metadata{};
 
         union
         {
@@ -212,14 +224,18 @@ namespace cl
         static constexpr auto target = Target;
         static constexpr TrustedHandlerArity arity =
             trusted_handler_arity(Target);
-        static constexpr TrustedHandlerEffects effects = Effects;
+        static constexpr TrustedHandlerEffects effects =
+            normalize_trusted_handler_effects(Effects);
         static constexpr TrustedHandlerSemantics semantics = Semantics;
 
         static void register_with(VirtualMachine &vm);
 
         static TrustedResolution resolution()
         {
-            return TrustedResolution::call_registered(Target);
+            TrustedResolution result =
+                TrustedResolution::call_registered(Target);
+            result.metadata = {arity, effects, semantics};
+            return result;
         }
     };
 
