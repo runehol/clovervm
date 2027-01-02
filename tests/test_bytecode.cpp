@@ -1329,6 +1329,24 @@ TEST(BytecodeBuilder, wide_special_method_cache_precedes_error_constants)
               context.thread()->run_clovervm_code_object(code));
 }
 
+TEST(BytecodeInstruction, operator_sources_follow_method_argument_order)
+{
+    test::VmTestContext context;
+    CodeObject *code = context.compile_file(L"obj[key] = value\nkey in obj\n");
+
+    BytecodeInstruction store = find_instruction(*code, Bytecode::SetItem);
+    ASSERT_EQ(3u, store.sources().size());
+    EXPECT_EQ(store.operands()[0].value, store.sources()[0].frame_offset);
+    EXPECT_EQ(BytecodeValueLocationKind::Accumulator, store.sources()[1].kind);
+    EXPECT_EQ(store.operands()[1].value, store.sources()[2].frame_offset);
+
+    BytecodeInstruction contains = find_instruction(*code, Bytecode::Contains);
+    ASSERT_EQ(2u, contains.sources().size());
+    EXPECT_EQ(BytecodeValueLocationKind::Accumulator,
+              contains.sources()[0].kind);
+    EXPECT_EQ(contains.operands()[0].value, contains.sources()[1].frame_offset);
+}
+
 TEST(BytecodeInstruction, compact_register_forms_are_normalized)
 {
     test::VmTestContext context;
