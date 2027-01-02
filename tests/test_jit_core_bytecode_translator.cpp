@@ -2272,7 +2272,8 @@ contains(a, 1)
         }
     }
 
-    TEST_F(WarmCacheTranslationTest, ResumesBeforeMultiStepPythonOperators)
+    TEST_F(WarmCacheTranslationTest,
+           OperatorRetryCapturesResultAndOriginalAccumulator)
     {
         ASSERT_NO_FATAL_FAILURE(execute(LR"(
 class A:
@@ -2282,20 +2283,80 @@ class B:
 def add(x, y): return x + y
 add(A(), B())
 )"));
+        ControlFlowGraph *graph = translate(L"add");
+        Block *entry = graph->normal_entry_block();
+        auto calls =
+            instructions_of_kind(entry, InstructionKind::IndirectManagedCall);
+        auto checks =
+            instructions_of_kind(entry, InstructionKind::CheckNotImplemented);
+        ASSERT_EQ(1u, calls.size());
+        ASSERT_EQ(1u, checks.size());
+        auto call = calls.front().as<IndirectManagedCallInstruction>();
+        auto check = checks.front().as<CheckNotImplementedInstruction>();
+        EXPECT_EQ(call.id(), check.call_result().instruction_id());
+        auto retry = session.storage()
+                         ->instruction(check.snapshot().instruction_id())
+                         .as<SnapshotInstruction>();
+        auto captured = retry.captured_values();
+        const auto &order = *graph->bytecode_state_order();
+        EXPECT_EQ(
+            call.id(),
+            captured[BytecodeStateOrder::AccumulatorPosition].instruction_id());
+        EXPECT_EQ(call.arguments()[1].instruction_id(),
+                  captured[order.saved_operand_position()].instruction_id());
+        auto index =
+            session.storage()
+                ->instruction(
+                    captured[order.continuation_position()].instruction_id())
+                .as<ConstInstruction>();
+        CodeObject *code = code_for(L"add");
+        EXPECT_EQ(Value::from_smi(
+                      code->inline_caches.operator_caches[0].resume_index),
+                  index.constant());
+        EXPECT_EQ(call.interpreter_return_pc_offset(),
+                  retry.resume_pc_offset());
+        EXPECT_EQ(Bytecode::CheckOperatorNotImplemented,
+                  decode_instruction(*code, retry.resume_pc_offset())
+                      .semantic_opcode());
+        auto guards =
+            instructions_of_kind(entry, InstructionKind::ValidityCellGuard);
+        ASSERT_EQ(2u, guards.size());
+        for(Instruction guard: guards)
+        {
+            auto before =
+                session.storage()
+                    ->instruction(guard.as<ValidityCellGuardInstruction>()
+                                      .snapshot()
+                                      .instruction_id())
+                    .as<SnapshotInstruction>();
+            EXPECT_EQ(Bytecode::Add,
+                      decode_instruction(*code, before.resume_pc_offset())
+                          .semantic_opcode());
+        }
+    }
+
+    TEST_F(WarmCacheTranslationTest,
+           ReflectedCallGuardsBeforeReorderingArguments)
+    {
+        ASSERT_NO_FATAL_FAILURE(execute(LR"(
+class A:
+    def __add__(self, other): return 1
+class B(A):
+    def __radd__(self, other): return 2
+def add(x, y): return x + y
+assert add(A(), B()) == 2
+)"));
         Block *entry = translate(L"add")->normal_entry_block();
-        EXPECT_TRUE(
-            instructions_of_kind(entry, InstructionKind::IndirectManagedCall)
-                .empty());
-        auto exits =
-            instructions_of_kind(entry, InstructionKind::ResumeInInterpreter);
-        ASSERT_EQ(1u, exits.size());
-        auto resume = exits.front().as<ResumeInInterpreterInstruction>();
-        auto snapshot = session.storage()
-                            ->instruction(resume.snapshot().instruction_id())
-                            .as<SnapshotInstruction>();
-        EXPECT_EQ(Bytecode::Add, decode_instruction(*code_for(L"add"),
-                                                    snapshot.resume_pc_offset())
-                                     .semantic_opcode());
+        auto guards =
+            instructions_of_kind(entry, InstructionKind::ValidityCellGuard);
+        auto calls =
+            instructions_of_kind(entry, InstructionKind::IndirectManagedCall);
+        ASSERT_EQ(2u, guards.size());
+        ASSERT_EQ(1u, calls.size());
+        auto call = calls.front().as<IndirectManagedCallInstruction>();
+        EXPECT_EQ(guards[1].id(), call.dispatch_key().instruction_id());
+        EXPECT_EQ(guards[1].id(), call.arguments()[0].instruction_id());
+        EXPECT_EQ(guards[0].id(), call.arguments()[1].instruction_id());
     }
 
     TEST_F(WarmCacheTranslationTest,

@@ -21,6 +21,7 @@
 #include <optional>
 #include <ranges>
 #include <span>
+#include <utility>
 #include <vector>
 
 namespace cl::jit
@@ -861,7 +862,9 @@ namespace cl::jit
             emit_unsupported(block, instruction, state);
             return false;
         }
-        if(cache.empty() || (reflectable && cache.trusted_handler.is_null()))
+        if(cache.empty() ||
+           (instruction.semantic_opcode() == Bytecode::TernaryPow &&
+            cache.trusted_handler.is_null()))
         {
             emit_unsupported(block, instruction, state);
             return false;
@@ -878,7 +881,8 @@ namespace cl::jit
         const OperatorInlineCache &cache, size_t guarded_argument_count,
         State &state, std::vector<ProgramValueRef> &outputs)
     {
-        assert(!cache.reflected_untrusted_call);
+        const bool reflectable = is_reflectable_operator(instruction);
+        assert(!cache.reflected_untrusted_call || reflectable);
         if(!cache.function)
         {
             emit_unsupported(block, instruction, state);
@@ -895,6 +899,10 @@ namespace cl::jit
 
         auto arguments = guard_operator_operands(block, instruction, cache,
                                                  guarded_argument_count, state);
+        // The IC guards operands in bytecode order. Only the call uses
+        // reflected receiver order.
+        if(cache.reflected_untrusted_call)
+            std::swap(arguments[0], arguments[1]);
         TaggedValueRef receiver = arguments.front();
         // Membership always passes (container, needle), including calls
         // to the VM's iteration and sequence fallback functions.
@@ -903,8 +911,23 @@ namespace cl::jit
             arguments.erase(arguments.begin());
         assert(arguments.size() == cache.n_args);
         adapt_positional_arguments(block, target, arguments);
-        outputs.push_back(emit_managed_call(block, target, receiver, arguments,
-                                            instruction.next_pc_offset()));
+        BytecodePCOffset return_pc = reflectable
+                                         ? *instruction.continuation_pc_offset()
+                                         : instruction.next_pc_offset();
+        ProgramValueRef result =
+            emit_managed_call(block, target, receiver, arguments, return_pc);
+        if(reflectable)
+        {
+            // The call has already run. Retry at the continuation with its
+            // result and the original accumulator, never at the operator.
+            SnapshotRef retry =
+                emit_snapshot(block, return_pc, state,
+                              OperatorContinuation{result, cache.resume_index});
+            result = ProgramValueRef(
+                builder_.emplace_instruction<CheckNotImplementedInstruction>(
+                    block, tagged(result), retry));
+        }
+        outputs.push_back(result);
         return true;
     }
 
