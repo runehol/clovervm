@@ -1312,11 +1312,6 @@ namespace cl::jit
         }
         else
         {
-            if(cache.truth_result_kind != TruthResultKind::Bool)
-            {
-                emit_unsupported(block, instruction, state);
-                return std::nullopt;
-            }
             auto result =
                 lower_cached_operator(block, instruction, cache, 1, state);
             if(!result)
@@ -1337,11 +1332,26 @@ namespace cl::jit
                                   state, BytecodeValueLocation::accumulator())
                             : snapshot_not_present(block),
                 });
-            value = ProgramValueRef(emit_inline_tag_guard(
-                block, *result, resume, TaggedValueClass::boolean(), state));
-            // ToBool can forward the validated Boolean directly.
-            if(instruction.semantic_opcode() == Bytecode::ToBool)
-                return tagged(value);
+            switch(cache.truth_result_kind)
+            {
+                case TruthResultKind::Bool:
+                    value = ProgramValueRef(emit_inline_tag_guard(
+                        block, *result, resume, TaggedValueClass::boolean(),
+                        state));
+                    if(instruction.semantic_opcode() == Bytecode::ToBool)
+                        return tagged(value);
+                    break;
+                case TruthResultKind::Length:
+                    {
+                        auto length = emit_inline_tag_guard(
+                            block, *result, resume,
+                            TaggedValueClass::smi_or_boolean(), state);
+                        value = ProgramValueRef(builder_.emplace_instruction<
+                                                NonNegativeGuardInstruction>(
+                            block, TaggedValueRef(length), resume));
+                        break;
+                    }
+            }
         }
         if(branch)
             return tagged(value);

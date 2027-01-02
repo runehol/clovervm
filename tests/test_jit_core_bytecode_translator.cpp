@@ -2134,29 +2134,27 @@ namespace cl::jit
         }
     }
 
-    TEST_F(WarmCacheTranslationTest,
-           InvalidTruthinessLookupAndLengthExitBeforeCalling)
+    TEST_F(WarmCacheTranslationTest, InvalidTruthinessLookupsExitBeforeCalling)
     {
         ASSERT_NO_FATAL_FAILURE(execute(LR"(
 class A:
     def __bool__(self): return True
+class B:
+    def __len__(self): return 1
 def negate(x): return not x
 def empty(x): return not x
 negate(A())
-empty([])
+empty(B())
 A.__bool__ = lambda self: False
+B.__len__ = lambda self: 0
 )"));
-        const auto &stale =
-            code_for(L"negate")->inline_caches.operator_caches[0];
-        ASSERT_FALSE(stale.empty());
-        ASSERT_FALSE(stale.operand_lookup_validity_cells[0]->is_valid());
-        ASSERT_EQ(TruthResultKind::Length,
-                  code_for(L"empty")
-                      ->inline_caches.operator_caches[0]
-                      .truth_result_kind);
         for(const wchar_t *name: {L"negate", L"empty"})
         {
             SCOPED_TRACE(name);
+            const auto &stale =
+                code_for(name)->inline_caches.operator_caches[0];
+            ASSERT_FALSE(stale.empty());
+            ASSERT_FALSE(stale.operand_lookup_validity_cells[0]->is_valid());
             Block *entry = translate(name)->normal_entry_block();
             for(auto kind: {InstructionKind::NativeCall,
                             InstructionKind::DirectManagedCall,
