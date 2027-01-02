@@ -4096,6 +4096,92 @@ def replace_equal():
         EXPECT_EQ(Value::NotImplemented(), fixture.call(L"direct"));
     }
 
+    TEST(AArch64Execution, TrustedOrderingReentersPythonAndUnwindsOnce)
+    {
+        PythonJitExecutionFixture fixture;
+        fixture.execute_module(LR"(
+import gc
+calls = []
+error = ValueError("comparison")
+class Replace:
+    def __eq__(self, other):
+        calls.append(1)
+        left[0] = 1
+        gc.collect()
+        return False
+class Fail:
+    def __eq__(self, other): return False
+    def __lt__(self, other):
+        calls.append(2)
+        gc.collect()
+        raise error
+
+def lists(a, b): return a < b
+def tuples(a, b): return a < b
+def local(a, b):
+    try: return a < b
+    except ValueError as caught: return caught is error
+
+lists([1], [2])
+tuples((1,), (2,))
+local([1], [2])
+left = [Replace()]
+def run():
+    if not lists(left, [2]): return False
+    try: tuples((Fail(),), (2,))
+    except ValueError as caught:
+        if caught is not error: return False
+    else: return False
+    return local([Fail()], [2]) and calls == [1, 2, 2]
+)");
+        ThreadState *thread = fixture.thread();
+        ASSERT_FALSE(thread->has_pending_exception());
+        ASSERT_TRUE(fixture.jit_compile(L"lists"));
+        ASSERT_TRUE(fixture.jit_compile(L"tuples"));
+        ASSERT_TRUE(fixture.jit_compile(L"local"));
+
+        auto maps = [&](const wchar_t *name) {
+            return fixture.code_object(name)
+                ->get_jit_code()
+                ->reference_maps()
+                .entries();
+        };
+        // The first PC is the entry poll. Observe the suspended operator
+        // itself so an interpreter fallback cannot satisfy the test.
+        ASSERT_EQ(2u, maps(L"lists").size());
+        ASSERT_EQ(2u, maps(L"tuples").size());
+        EXPECT_TRUE(maps(L"local").empty());
+        struct Observation
+        {
+            ThreadState *thread;
+            MachineAddress list_pc;
+            MachineAddress tuple_pc;
+            bool saw_list = false;
+            bool saw_tuple = false;
+        } state{thread, maps(L"lists").back().pc, maps(L"tuples").back().pc};
+        VirtualMachine &vm = *thread->get_machine();
+        vm.set_safepoint_trace_observer_for_testing(
+            [](void *opaque, const gc::CloverHeapAdapter &) {
+                auto &seen = *static_cast<Observation *>(opaque);
+                const NativeStackWalk *walk = seen.thread->published_walk();
+                ASSERT_NE(nullptr, walk);
+                walk->visit_frames(
+                    [&](Value *, const char *pc, const Value *, const Value *) {
+                        MachineAddress address =
+                            cl::detail::MachineAddressAccess::from_pointer(pc);
+                        seen.saw_list |= address == seen.list_pc;
+                        seen.saw_tuple |= address == seen.tuple_pc;
+                    });
+            },
+            &state);
+        Value result = fixture.call(L"run");
+        vm.set_safepoint_trace_observer_for_testing(nullptr, nullptr);
+        EXPECT_TRUE(state.saw_list);
+        EXPECT_TRUE(state.saw_tuple);
+        EXPECT_EQ(Value::True(), result);
+        EXPECT_FALSE(thread->has_pending_exception());
+    }
+
     TEST(AArch64Execution, CompilesAllPythonSMIComparisons)
     {
         PythonJitExecutionFixture fixture;
