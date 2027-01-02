@@ -79,6 +79,14 @@ captured values in `BytecodeStateOrder` and the bytecode resume PC. It is
 MachineSSA IR, terminates the side-exit region, and is distinct from executable
 main-block `ResumeInInterpreter` instructions.
 
+A bytecode snapshot starts with the ordinary block state and appends two
+values for the interpreter continuation and saved operand. These positions
+do not participate in block parameters or temporary liveness. Ordinary
+snapshots use the snapshot-only `NotPresent` value for both. For an operator
+retry, capture the original accumulator as the saved operand, the cached
+resume index as a tagged integer, and the call result as the accumulator.
+The resume PC points at the paired continuation opcode.
+
 The executable MachineSSA owner carries:
 
 - a `side_exit_region` attribute naming the region;
@@ -331,7 +339,8 @@ region instructions in order:
 - the final `ExitToInterpreter` maps its ordered captured values through
   `BytecodeStateOrder` to canonical interpreter destinations;
 - interpreter-state publication is lowered as a parallel assignment into
-  ordered `Transfer` instructions;
+  ordered `Transfer` instructions, including the continuation and saved
+  operand slots because either destination can overlap a source spill;
 - emission ends with transition-program `ResumeInterpreter`.
 
 The builder interns bindings by region ID and ordered physical inputs.
