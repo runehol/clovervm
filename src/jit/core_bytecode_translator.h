@@ -15,6 +15,7 @@
 namespace cl
 {
     enum class BarrierStrategy;
+    class AttributeReadPlan;
     class VirtualMachine;
 }  // namespace cl
 
@@ -59,6 +60,13 @@ namespace cl::jit
         void emit_unsupported(Block *block,
                               const BytecodeInstruction &instruction,
                               const State &pre_instruction_state);
+        bool lower_attribute_read(Block *block,
+                                  const BytecodeInstruction &instruction,
+                                  ProgramValueRef receiver, State &state,
+                                  std::vector<ProgramValueRef> &outputs);
+        ProgramValueRef emit_attribute_value(Block *block,
+                                             TaggedValueRef receiver,
+                                             const AttributeReadPlan &plan);
         bool lower_call_positional(Block *block,
                                    const BytecodeInstruction &instruction,
                                    std::span<const ProgramValueRef> inputs,

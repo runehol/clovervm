@@ -243,41 +243,10 @@ namespace cl::jit
                     break;
                 }
             case Bytecode::LoadAttr:
-                {
-                    const AttributeReadInlineCache *cache =
-                        instruction.attribute_read_cache();
-                    assert(cache != nullptr);
-                    const AttributeReadPlan &plan = cache->plan;
-                    if(cache->receiver_shape == nullptr ||
-                       cache->lookup_validity_cell == nullptr ||
-                       !cache->lookup_validity_cell->is_valid() ||
-                       (plan.kind != AttributeReadPlanKind::ReceiverSlot &&
-                        plan.kind != AttributeReadPlanKind::ConstantValue))
-                    {
-                        emit_unsupported(block, instruction, state);
-                        return;
-                    }
-
-                    TaggedValueRef checked = guard_attribute_receiver(
-                        block, instruction, state, inputs.front(),
-                        cache->receiver_shape, cache->lookup_validity_cell);
-
-                    if(plan.kind == AttributeReadPlanKind::ConstantValue)
-                    {
-                        outputs.push_back(
-                            emit_constant(block, plan.constant_or_getter));
-                        break;
-                    }
-
-                    TaggedValueRef owner(checked);
-                    if(plan.storage_owner != nullptr)
-                        owner = tagged(emit_constant(
-                            block, Value::from_oop(const_cast<Object *>(
-                                       plan.storage_owner))));
-                    outputs.push_back(
-                        emit_slot_load(block, owner, plan.storage_location));
-                    break;
-                }
+                if(!lower_attribute_read(block, instruction, inputs.front(),
+                                         state, outputs))
+                    return;
+                break;
             case Bytecode::StoreAttr:
                 {
                     const AttributeMutationInlineCache *cache =
@@ -521,6 +490,46 @@ namespace cl::jit
         }
 
         state_tracker_.write(state, instruction.destinations(), outputs);
+    }
+
+    bool CoreBytecodeTranslator::lower_attribute_read(
+        Block *block, const BytecodeInstruction &instruction,
+        ProgramValueRef receiver, State &state,
+        std::vector<ProgramValueRef> &outputs)
+    {
+        const AttributeReadInlineCache *cache =
+            instruction.attribute_read_cache();
+        assert(cache != nullptr);
+        const AttributeReadPlan &plan = cache->plan;
+        if(cache->receiver_shape == nullptr ||
+           cache->lookup_validity_cell == nullptr ||
+           !cache->lookup_validity_cell->is_valid() ||
+           (plan.kind != AttributeReadPlanKind::ReceiverSlot &&
+            plan.kind != AttributeReadPlanKind::ConstantValue))
+        {
+            emit_unsupported(block, instruction, state);
+            return false;
+        }
+
+        TaggedValueRef checked = guard_attribute_receiver(
+            block, instruction, state, receiver, cache->receiver_shape,
+            cache->lookup_validity_cell);
+
+        outputs.push_back(emit_attribute_value(block, checked, plan));
+        return true;
+    }
+
+    ProgramValueRef CoreBytecodeTranslator::emit_attribute_value(
+        Block *block, TaggedValueRef receiver, const AttributeReadPlan &plan)
+    {
+        if(plan.kind == AttributeReadPlanKind::ConstantValue)
+            return emit_constant(block, plan.constant_or_getter);
+        TaggedValueRef owner = receiver;
+        if(plan.storage_owner != nullptr)
+            owner = tagged(emit_constant(
+                block,
+                Value::from_oop(const_cast<Object *>(plan.storage_owner))));
+        return emit_slot_load(block, owner, plan.storage_location);
     }
 
     TaggedValueRef CoreBytecodeTranslator::guard_attribute_receiver(
