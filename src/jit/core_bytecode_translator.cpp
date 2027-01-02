@@ -456,9 +456,6 @@ namespace cl::jit
                 }
                 break;
 
-            case Bytecode::Neg:
-            case Bytecode::Pos:
-            case Bytecode::Invert:
             case Bytecode::TernaryPow:
                 {
                     const OperatorInlineCache *cache =
@@ -477,6 +474,20 @@ namespace cl::jit
                     break;
                 }
 
+            case Bytecode::GetItem:
+            case Bytecode::GetItemFrom:
+            case Bytecode::SetItem:
+            case Bytecode::DelItem:
+            case Bytecode::Contains:
+                // Receiver and key determine the hit, never the stored value.
+                if(!lower_direct_operator(block, instruction, 2, state,
+                                          outputs))
+                    return;
+                break;
+
+            case Bytecode::Neg:
+            case Bytecode::Pos:
+            case Bytecode::Invert:
             case Bytecode::CallSpecialMethod0:
             case Bytecode::CallSpecialMethod1:
             case Bytecode::CallSpecialMethod2:
@@ -852,6 +863,7 @@ namespace cl::jit
         const OperatorInlineCache &cache, size_t guarded_argument_count,
         State &state, std::vector<ProgramValueRef> &outputs)
     {
+        assert(!cache.reflected_untrusted_call);
         if(!cache.function)
         {
             emit_unsupported(block, instruction, state);
@@ -869,7 +881,10 @@ namespace cl::jit
         auto arguments = guard_operator_operands(block, instruction, cache,
                                                  guarded_argument_count, state);
         TaggedValueRef receiver = arguments.front();
-        if(!cache.has_self)
+        // Membership always passes (container, needle), including calls
+        // to the VM's iteration and sequence fallback functions.
+        if(!cache.has_self &&
+           instruction.semantic_opcode() != Bytecode::Contains)
             arguments.erase(arguments.begin());
         assert(arguments.size() == cache.n_args);
         adapt_positional_arguments(block, target, arguments);

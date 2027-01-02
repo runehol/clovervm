@@ -305,9 +305,25 @@ drops the dispatch key dependency and lowers `ValidityCellGuard` to
 It preserves the next bytecode PC and adds a reference map for the
 suspended caller. The call itself takes no snapshot.
 
+### Single-step operator calls
+
+`CallSpecialMethod0` through `CallSpecialMethod3`, unary arithmetic,
+membership, and item operations use the receiver as the Core dispatch key.
+A receiver shape check and the lookup validity cell protect the cached
+method. Managed special methods and unary operators need only that receiver
+guard. Membership and item operations also guard the needle or key.
+The decoder presents sources in method argument order, so the value in
+`obj[key] = value` is argument three and never participates in lookup.
+
+A managed call passes the receiver when bound, then the explicit arguments
+and any defaults. Membership always passes the container and needle.
+Trusted handlers guard at most two arguments and require registered effect
+metadata. Guard failure resumes before the operation.
+
 ### Multi-step operator calls
 
-For a Python call in a multi-step operator protocol, the continuation
+Core currently exits before invoking Python in multi-step protocols.
+The planned continuation
 is the paired bytecode, such as `CheckOperatorNotImplemented`.
 Such a call is followed by an explicit `CheckNotImplemented` Core instruction.
 The check consumes the call result and forwards the same tagged value on the

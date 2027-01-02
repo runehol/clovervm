@@ -1067,7 +1067,11 @@ namespace cl::jit
             OperatorInlineCache::trusted_handler_call(
                 float_shape_key, ShapeKey{},
                 TrustedResolution::call_trusted(test_translated_unary_handler),
-                nullptr, nullptr);
+                fixture.context.vm()
+                    .float_class()
+                    ->get_or_create_mro_shape_and_contents_validity_cell(
+                        fixture.context.thread()),
+                nullptr);
 
         CoreBytecodeTranslator translator(fixture.context.vm(), *code_object,
                                           fixture.graph_builder);
@@ -1124,7 +1128,11 @@ namespace cl::jit
             OperatorInlineCache::trusted_handler_call(
                 float_shape_key, ShapeKey{},
                 TrustedResolution::call_trusted(test_translated_unary_handler),
-                nullptr, nullptr);
+                fixture.context.vm()
+                    .float_class()
+                    ->get_or_create_mro_shape_and_contents_validity_cell(
+                        fixture.context.thread()),
+                nullptr);
 
         CoreBytecodeTranslator translator(fixture.context.vm(), *code_object,
                                           fixture.graph_builder);
@@ -1270,7 +1278,11 @@ namespace cl::jit
             OperatorInlineCache::trusted_handler_call(
                 ShapeKey::from_value(Value::from_smi(2)), ShapeKey{},
                 TrustedResolution::call_trusted(test_translated_unary_handler),
-                nullptr, nullptr);
+                fixture.context.vm()
+                    .int_class()
+                    ->get_or_create_mro_shape_and_contents_validity_cell(
+                        fixture.context.thread()),
+                nullptr);
 
         CoreBytecodeTranslator translator(fixture.context.vm(), *code,
                                           fixture.graph_builder);
@@ -1316,7 +1328,11 @@ namespace cl::jit
             OperatorInlineCache::trusted_handler_call(
                 ShapeKey::from_value(Value::from_smi(2)), ShapeKey{},
                 TrustedResolution::call_trusted(test_translated_unary_handler),
-                nullptr, nullptr);
+                fixture.context.vm()
+                    .int_class()
+                    ->get_or_create_mro_shape_and_contents_validity_cell(
+                        fixture.context.thread()),
+                nullptr);
         code_object->inline_caches.operator_caches[1] =
             OperatorInlineCache::trusted_handler_call(
                 ShapeKey::from_value(Value::from_smi(3)),
@@ -2187,6 +2203,79 @@ ternary(bytearray(1), 0, 42)
                 std::wstring_view(name) == L"binary" ? 2u : 3u,
                 calls.front().as<NativeCallInstruction>().arguments().size());
         }
+    }
+
+    TEST_F(WarmCacheTranslationTest,
+           SingleStepOperatorsCallCachedPythonFunctions)
+    {
+        ASSERT_NO_FATAL_FAILURE(execute(LR"(
+class A:
+    def __neg__(self): return 1
+    def __pos__(self): return 2
+    def __invert__(self): return 3
+    def __getitem__(self, key): return key
+    def __setitem__(self, key, value): pass
+    def __delitem__(self, key): pass
+    def __contains__(self, key): return True
+def neg(o): return -o
+def pos(o): return +o
+def invert(o): return ~o
+def get(o, k): return o[k]
+def store(o, k, v): o[k] = v
+def delete(o, k): del o[k]
+def contains(o, k): return k in o
+a = A()
+neg(a)
+pos(a)
+invert(a)
+get(a, 1)
+store(a, 1, 2)
+delete(a, 1)
+contains(a, 1)
+)"));
+        for(const wchar_t *name: {L"neg", L"pos", L"invert", L"get", L"store",
+                                  L"delete", L"contains"})
+        {
+            SCOPED_TRACE(name);
+            Block *entry = translate(name)->normal_entry_block();
+            auto calls = instructions_of_kind(
+                entry, InstructionKind::IndirectManagedCall);
+            ASSERT_EQ(1u, calls.size());
+            auto call = calls.front().as<IndirectManagedCallInstruction>();
+            ASSERT_EQ(code_for(name)->inline_caches.operator_caches[0].n_args,
+                      call.arguments().size());
+            EXPECT_EQ(call.dispatch_key().instruction_id(),
+                      call.arguments()[0].instruction_id());
+            if(call.arguments().size() == 3)
+                EXPECT_EQ(entry->parameter_at(2).id(),
+                          call.arguments()[2].instruction_id());
+        }
+    }
+
+    TEST_F(WarmCacheTranslationTest, ResumesBeforeMultiStepPythonOperators)
+    {
+        ASSERT_NO_FATAL_FAILURE(execute(LR"(
+class A:
+    def __add__(self, other): return NotImplemented
+class B:
+    def __radd__(self, other): return 42
+def add(x, y): return x + y
+add(A(), B())
+)"));
+        Block *entry = translate(L"add")->normal_entry_block();
+        EXPECT_TRUE(
+            instructions_of_kind(entry, InstructionKind::IndirectManagedCall)
+                .empty());
+        auto exits =
+            instructions_of_kind(entry, InstructionKind::ResumeInInterpreter);
+        ASSERT_EQ(1u, exits.size());
+        auto resume = exits.front().as<ResumeInInterpreterInstruction>();
+        auto snapshot = session.storage()
+                            ->instruction(resume.snapshot().instruction_id())
+                            .as<SnapshotInstruction>();
+        EXPECT_EQ(Bytecode::Add, decode_instruction(*code_for(L"add"),
+                                                    snapshot.resume_pc_offset())
+                                     .semantic_opcode());
     }
 
     TEST_F(WarmCacheTranslationTest, FoldsDefaultsFromConstructorThunk)
