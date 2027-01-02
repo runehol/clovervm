@@ -1,5 +1,6 @@
 #include "jit/aarch64_stubs.h"
 #include "builtin_types/float.h"
+#include "gc/write_barrier.h"
 #include "jit/aarch64_assembler.h"
 #include "jit/aarch64_jit_registers.h"
 #include "jit/aarch64_transition.h"
@@ -21,12 +22,12 @@ namespace cl::jit
 
         // LR, X1-X15, D0-D7 and D16-D29. box_float can request collection
         // but cannot poll, collect or reenter while these saves are untraced.
-        constexpr int BoxSaveBytes = (16 + 8 + 14) * 8;
-        static_assert(BoxSaveBytes % 16 == 0);
+        constexpr int CallerSaveBytes = (16 + 8 + 14) * 8;
+        static_assert(CallerSaveBytes % 16 == 0);
 
         void transfer_callers(AArch64MacroAssembler &a, LoadStoreOp op)
         {
-            // X0 carries the result. Save LR in its place.
+            // Save LR in the X0 slot. The caller handles X0 separately.
             a.emit_load_store_pair(op, XRegister(30), XRegister(1), xsp, 0);
             for(int i = 2; i < 16; i += 2)
                 a.emit_load_store_pair(op, XRegister(i), XRegister(i + 1), xsp,
@@ -97,13 +98,33 @@ namespace cl::jit
             a.emitter().emit_bytes(words, sizeof(words));
 
             a.emitter().resolve(slow);
-            a.emit_arithmetic_imm12(ArithmeticOp::Sub, xsp, xsp, BoxSaveBytes);
+            a.emit_arithmetic_imm12(ArithmeticOp::Sub, xsp, xsp,
+                                    CallerSaveBytes);
             transfer_callers(a, LoadStoreOp::Store);
             a.mov(result, ts);
             a.bl(cl::detail::MachineAddressAccess::from_pointer(
                 reinterpret_cast<const void *>(&box_float)));
             transfer_callers(a, LoadStoreOp::Load);
-            a.emit_arithmetic_imm12(ArithmeticOp::Add, xsp, xsp, BoxSaveBytes);
+            a.emit_arithmetic_imm12(ArithmeticOp::Add, xsp, xsp,
+                                    CallerSaveBytes);
+            a.emit_ret();
+        }
+
+        // X17 carries an unremembered old owner. Recording it cannot
+        // safepoint or re-enter. Unlike boxing, X0 is live across this call.
+        void emit_remember(AArch64MacroAssembler &a)
+        {
+            constexpr int save_bytes = CallerSaveBytes + 16;
+            a.emit_arithmetic_imm12(ArithmeticOp::Sub, xsp, xsp, save_bytes);
+            transfer_callers(a, LoadStoreOp::Store);
+            a.str(XRegister(0), xsp, CallerSaveBytes);
+            a.mov(XRegister(0), AArch64ThreadStateRegister);
+            a.mov(XRegister(1), XRegister(17));
+            a.bl(cl::detail::MachineAddressAccess::from_pointer(
+                reinterpret_cast<const void *>(&barrier_detail::remember)));
+            a.ldr(XRegister(0), xsp, CallerSaveBytes);
+            transfer_callers(a, LoadStoreOp::Load);
+            a.emit_arithmetic_imm12(ArithmeticOp::Add, xsp, xsp, save_bytes);
             a.emit_ret();
         }
 
@@ -174,7 +195,12 @@ namespace cl::jit
         AArch64MacroAssembler poll_assembler(AArch64ValuePoolMode::NearLiteral);
         emit_poll(poll_assembler);
         const MachineAddress poll = CL_TRY(publish(poll_assembler));
-        entries_ = AArch64StubEntries{box_f64, poll};
+
+        AArch64MacroAssembler remember_assembler(
+            AArch64ValuePoolMode::NearLiteral);
+        emit_remember(remember_assembler);
+        const MachineAddress remember = CL_TRY(publish(remember_assembler));
+        entries_ = AArch64StubEntries{box_f64, poll, remember};
         return Result<void, JitCodeError>::ok();
     }
 }  // namespace cl::jit

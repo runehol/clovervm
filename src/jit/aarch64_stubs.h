@@ -18,6 +18,7 @@ namespace cl::jit
     {
         MachineAddress box_f64;
         MachineAddress poll;
+        MachineAddress remember;
     };
 
     // A VM owns one immutable set of entries. The private cache keeps their

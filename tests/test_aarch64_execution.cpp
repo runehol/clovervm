@@ -100,7 +100,7 @@ namespace cl::jit
         AArch64RuntimeTargets no_runtime_targets()
         {
             const MachineAddress unused = MachineAddress::null();
-            return {unused, {unused, unused}, unused};
+            return {unused, {unused, unused, unused}, unused};
         }
 
         AArch64RuntimeTargets side_exit_targets(MachineAddress thunk)
@@ -470,7 +470,7 @@ def delete_equality():
         EXPECT_NE(*stubs, *separate);
     }
 
-    TEST(AArch64Execution, PollStubPreservesAllocatorRegisters)
+    static void check_stub_registers(HeapObject *owner)
     {
         test::VmTestContext context;
         ThreadState *thread = context.thread();
@@ -499,7 +499,13 @@ def delete_equality():
                                            (AArch64TransitionSIMDBase + i) * 8);
         };
         transfer(LoadStoreOp::Load);
-        a.bl((*stubs)->entries().poll);
+        if(owner)
+        {
+            a.mov(XRegister(17), reinterpret_cast<uintptr_t>(owner));
+            a.bl((*stubs)->entries().remember);
+        }
+        else
+            a.bl((*stubs)->entries().poll);
         transfer(LoadStoreOp::Store);
         a.pop_frame_record();
         a.emit_ret();
@@ -514,12 +520,28 @@ def delete_equality():
         std::array<uint64_t, MaxRegisterEntryParameters> args{
             reinterpret_cast<uintptr_t>(registers.data())};
         context.vm().clear_safepoint_request();
-        context.vm().safepoint_requests().request_poll_for_testing();
+        if(!owner)
+            context.vm().safepoint_requests().request_poll_for_testing();
         cl_test_enter_jit(Value::not_present(), args.data(), nullptr,
                           code.value().code.execute_address().bits(), nullptr,
                           thread);
         EXPECT_FALSE(thread->safepoint_requested());
         EXPECT_EQ(expected, registers);
+        if(owner)
+            EXPECT_EQ(HeapGenerationState::OldRemembered,
+                      owner->generation_state());
+    }
+
+    TEST(AArch64Execution, PollStubPreservesAllocatorRegisters)
+    {
+        check_stub_registers(nullptr);
+    }
+
+    TEST(AArch64Execution, RememberStubPreservesAllocatorRegisters)
+    {
+        HeapObject owner;
+        owner.set_generation_state(HeapGenerationState::Old);
+        check_stub_registers(&owner);
     }
 
     static void check_collecting_poll(ThreadState *thread)
