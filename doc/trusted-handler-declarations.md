@@ -7,6 +7,7 @@
 | Implementation | Implemented for unary, binary and ternary trusted handlers |
 | Scope | Declaration, resolution and caching of trusted native handlers |
 | Owning layers | Builtins declare handler contracts. Operator inline caches store the selected contract. The JIT consumes it under the same guards. |
+| Validated against | `4f324724` (2027-01-02) |
 | Supersedes | N/A |
 | Related documents | [JIT Compiler and IR](jit-compiler-and-ir.md), [AArch64 JIT Calling Convention](aarch64-jit-calling-convention.md), and [Function Specialization](function-specialization.md) |
 
