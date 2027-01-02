@@ -33,6 +33,7 @@
 #include "object_model/cell.h"
 #include "object_model/function.h"
 #include "object_model/native_function.h"
+#include "object_model/overflow_slots.h"
 #include "object_model/validity_cell.h"
 #include "runtime/exception_object.h"
 #include "runtime/machine_address_internal.h"
@@ -56,6 +57,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -100,7 +102,7 @@ namespace cl::jit
         AArch64RuntimeTargets no_runtime_targets()
         {
             const MachineAddress unused = MachineAddress::null();
-            return {unused, {unused, unused}, unused};
+            return {unused, {unused, unused, unused}, unused};
         }
 
         AArch64RuntimeTargets side_exit_targets(MachineAddress thunk)
@@ -110,7 +112,7 @@ namespace cl::jit
             return targets;
         }
 
-        AArch64RuntimeTargets boxing_targets(test::VmTestContext &context)
+        AArch64RuntimeTargets stub_targets(test::VmTestContext &context)
         {
             const AArch64Stubs *stubs =
                 context.vm().aarch64_stubs(*context.thread()).value();
@@ -470,7 +472,7 @@ def delete_equality():
         EXPECT_NE(*stubs, *separate);
     }
 
-    TEST(AArch64Execution, PollStubPreservesAllocatorRegisters)
+    static void check_stub_registers(HeapObject *owner)
     {
         test::VmTestContext context;
         ThreadState *thread = context.thread();
@@ -499,7 +501,13 @@ def delete_equality():
                                            (AArch64TransitionSIMDBase + i) * 8);
         };
         transfer(LoadStoreOp::Load);
-        a.bl((*stubs)->entries().poll);
+        if(owner)
+        {
+            a.mov(XRegister(17), reinterpret_cast<uintptr_t>(owner));
+            a.bl((*stubs)->entries().remember);
+        }
+        else
+            a.bl((*stubs)->entries().poll);
         transfer(LoadStoreOp::Store);
         a.pop_frame_record();
         a.emit_ret();
@@ -514,12 +522,28 @@ def delete_equality():
         std::array<uint64_t, MaxRegisterEntryParameters> args{
             reinterpret_cast<uintptr_t>(registers.data())};
         context.vm().clear_safepoint_request();
-        context.vm().safepoint_requests().request_poll_for_testing();
+        if(!owner)
+            context.vm().safepoint_requests().request_poll_for_testing();
         cl_test_enter_jit(Value::not_present(), args.data(), nullptr,
                           code.value().code.execute_address().bits(), nullptr,
                           thread);
         EXPECT_FALSE(thread->safepoint_requested());
         EXPECT_EQ(expected, registers);
+        if(owner)
+            EXPECT_EQ(HeapGenerationState::OldRemembered,
+                      owner->generation_state());
+    }
+
+    TEST(AArch64Execution, PollStubPreservesAllocatorRegisters)
+    {
+        check_stub_registers(nullptr);
+    }
+
+    TEST(AArch64Execution, RememberStubPreservesAllocatorRegisters)
+    {
+        HeapObject owner;
+        owner.set_generation_state(HeapGenerationState::Old);
+        check_stub_registers(&owner);
     }
 
     static void check_collecting_poll(ThreadState *thread)
@@ -815,13 +839,13 @@ def delete_equality():
         EXPECT_EQ(input_bits, execute_published_jit(code, {input_bits}));
     }
 
-    TEST(AArch64Execution, MaterializesUninitializedAsNotPresent)
+    TEST(AArch64Execution, MaterializesNotPresent)
     {
         CompilationSession session{test::compiler_thread()};
         auto builder = GraphBuilder::machine(session, {});
         Block *entry = builder.emplace_block();
-        UninitializedInstruction value =
-            builder.emplace_instruction<UninitializedInstruction>(entry);
+        NotPresentInstruction value =
+            builder.emplace_instruction<NotPresentInstruction>(entry);
         builder.emplace_instruction<BareReturnInstruction>(
             entry, TaggedValueRef(value));
         ControlFlowGraph *graph = builder.finalize();
@@ -837,6 +861,75 @@ def delete_equality():
         // sentinel rather than expose whatever previously occupied x0.
         EXPECT_EQ(static_cast<uint64_t>(Value::not_present().as.integer),
                   execute_published_jit(code, {0x12345678, 0xabcdef00}));
+    }
+
+    TEST(AArch64Execution, WriteBarriersRememberOnlyEligibleOwners)
+    {
+        auto check = []<typename Barrier>() {
+            test::VmTestContext context;
+            ThreadState *thread = context.thread();
+            ThreadState::ActivationScope active(thread);
+            CompilationSession session{*thread};
+            auto builder = GraphBuilder::machine(session, {});
+            Block *entry = builder.emplace_block();
+            auto base = builder.emplace_parameter<ParameterInstruction>(entry);
+            auto child = builder.emplace_parameter<ParameterInstruction>(entry);
+            constexpr bool owner_only =
+                std::is_same_v<Barrier, WriteBarrierOwnerOnlyInstruction>;
+            auto barrier = [&] {
+                if constexpr(owner_only)
+                    return builder.emplace_instruction<Barrier>(
+                        entry, TaggedValueRef(base));
+                else
+                    return builder.emplace_instruction<Barrier>(
+                        entry, TaggedValueRef(base), TaggedValueRef(child));
+            }();
+            builder.emplace_instruction<BareReturnInstruction>(
+                entry, TaggedValueRef(barrier));
+            auto *graph = builder.finalize();
+            HandAssignedLocations occurrences;
+            occurrences.assign_result(base.id(), PhysicalLocation::reg(x0));
+            occurrences.assign_result(child.id(), PhysicalLocation::reg(x1));
+            occurrences.assign_result(barrier.id(), PhysicalLocation::reg(x0));
+            const auto locations = std::move(occurrences).finish(*graph);
+            CodeCache cache;
+            auto code = emit_aarch64_from_cfg(*graph, locations, cache,
+                                              stub_targets(context));
+            ASSERT_TRUE(code);
+            StackRoot<> owner(thread, box_float(thread, 2.5));
+            auto run = [&](Value value, HeapGenerationState expected) {
+                const uintptr_t address =
+                    static_cast<uintptr_t>(owner.raw_value().as.integer);
+                EXPECT_EQ(
+                    address,
+                    execute_published_jit(
+                        *code,
+                        {address, static_cast<uint64_t>(value.as.integer)},
+                        thread));
+                EXPECT_EQ(
+                    expected,
+                    owner.raw_value().get_ptr<Float>()->generation_state());
+            };
+
+            Value immortal = Value::from_oop(
+                context.vm().make_immortal_object_raw<Float>(3.5));
+            run(owner.raw_value(), HeapGenerationState::Young);
+            ASSERT_TRUE(context.collect_at_safepoint());
+            ASSERT_EQ(HeapGenerationState::Old,
+                      owner.raw_value().get_ptr<Float>()->generation_state());
+            constexpr auto after_immediate =
+                owner_only ? HeapGenerationState::OldRemembered
+                           : HeapGenerationState::Old;
+            run(Value::None(), after_immediate);
+            run(immortal, after_immediate);
+            run(owner.raw_value(), after_immediate);
+            Value young = box_float(thread, 1.5);
+            run(young, HeapGenerationState::OldRemembered);
+            run(young, HeapGenerationState::OldRemembered);
+        };
+        check.operator()<WriteBarrierChildFirstInstruction>();
+        check.operator()<WriteBarrierOwnerFirstInstruction>();
+        check.operator()<WriteBarrierOwnerOnlyInstruction>();
     }
 
     TEST(AArch64Execution, LoadsTaggedValuesAcrossScaledOffsetLimit)
@@ -1230,8 +1323,8 @@ def delete_equality():
             const auto &assignments = output.assignments;
 
             CodeCache cache;
-            auto emission = emit_aarch64_from_cfg(
-                *output.graph, assignments, cache, boxing_targets(context));
+            auto emission = emit_aarch64_from_cfg(*output.graph, assignments,
+                                                  cache, stub_targets(context));
             ASSERT_TRUE(emission);
             PublishedCode code = std::move(emission).value();
 
@@ -2673,6 +2766,509 @@ def augmented_xor_immediate(a):
         ASSERT_FALSE(result);
         EXPECT_EQ(RegisterAllocationError::UnsupportedRecoveryFrame,
                   std::get<RegisterAllocationError>(result.error()));
+    }
+
+    TEST(AArch64Execution, AttributeStoresRememberBothOwnersAfterEachMinor)
+    {
+        PythonJitExecutionFixture fixture;
+        fixture.execute_module(LR"(
+class A: pass
+a = A()
+a.first = None
+for i in range(32):
+    setattr(a, "pad" + str(i), i)
+a.last = None
+def receiver(): return a
+def collect(): pass
+def write(obj, x, y):
+    obj.first = x
+    obj.last = y
+def first(): return a.first
+def last(): return a.last
+write(a, None, None)
+)");
+        ThreadState *thread = fixture.thread();
+        ASSERT_FALSE(thread->has_pending_exception());
+        auto &vm = *thread->get_machine();
+        vm.set_allocation_budget_for_testing(0);
+        ASSERT_TRUE(fixture.jit_compile(L"write"));
+        StackRoot<> receiver(thread, fixture.call(L"receiver"));
+        vm.request_collection(CollectionKind::Full);
+        ASSERT_EQ(Value::None(), fixture.call(L"collect"));
+        auto *object = receiver.raw_value().get_ptr<Object>();
+        auto *storage = object->overflow_storage.get();
+        ASSERT_NE(nullptr, storage);
+        for(double n: {1.5, 3.5})
+        {
+            ASSERT_EQ(HeapGenerationState::Old, object->generation_state());
+            ASSERT_EQ(HeapGenerationState::Old, storage->generation_state());
+            for(double v: {0.5, n})
+            {
+                Value x = box_float(thread, v);
+                Value y = box_float(thread, -v);
+                ASSERT_EQ(Value::None(),
+                          fixture.call(L"write", receiver.raw_value(), x, y));
+                EXPECT_EQ(HeapGenerationState::OldRemembered,
+                          object->generation_state());
+                EXPECT_EQ(HeapGenerationState::OldRemembered,
+                          storage->generation_state());
+            }
+            // The only remaining references to the floats are in the two slots.
+            vm.request_collection(CollectionKind::Minor);
+            ASSERT_EQ(Value::None(), fixture.call(L"collect"));
+            ASSERT_FALSE(vm.safepoint_requests().pending());
+            ASSERT_EQ(object, receiver.raw_value().get_ptr<Object>());
+            ASSERT_EQ(storage, object->overflow_storage.get());
+            EXPECT_EQ(n, fixture.call(L"first").get_ptr<Float>()->value());
+            EXPECT_EQ(-n, fixture.call(L"last").get_ptr<Float>()->value());
+        }
+    }
+
+    TEST(AArch64Execution, AttributeStoreResumesBeforeShapeAndDescriptorChanges)
+    {
+        PythonJitExecutionFixture fixture;
+        fixture.execute_module(LR"(
+class A: pass
+class B: pass
+a = A()
+a.x = 0
+b = B()
+b.other = 17
+b.x = 0
+def write(obj, v): obj.x = v
+def setter(obj, v): obj.saved = v + 1
+def check_shape():
+    write(b, 41)
+    return b.other + b.x
+def check_descriptor():
+    A.x = property(lambda self: self.saved, setter)
+    write(a, 72)
+    return a.saved
+write(a, 1)
+)");
+        ASSERT_FALSE(fixture.thread()->has_pending_exception());
+        ASSERT_TRUE(fixture.jit_compile(L"write"));
+        EXPECT_EQ(Value::from_smi(58), fixture.call(L"check_shape"));
+        EXPECT_EQ(Value::from_smi(73), fixture.call(L"check_descriptor"));
+    }
+
+    TEST(AArch64Execution, AttributeStorePreservesAccumulator)
+    {
+        PythonJitExecutionFixture fixture;
+        fixture.execute_module(LR"(
+class A: pass
+a = A()
+a.x = 0
+def receiver(): return a
+def read(): return a.x
+)");
+        ThreadState *thread = fixture.thread();
+        ASSERT_FALSE(thread->has_pending_exception());
+        StackRoot<> receiver(thread, fixture.call(L"receiver"));
+        // Python assignment statements do not expose the accumulator.
+        auto *vm = thread->get_machine();
+        auto *scope = thread->make_internal_raw<Scope>(thread, nullptr);
+        CodeObjectBuilder builder(vm, nullptr, vm->global_builtins_module(),
+                                  scope, interned_string(thread, L"store"));
+        builder.configure_positional_function(2);
+        uint32_t name =
+            builder.allocate_constant(interned_string(thread, L"x").raw_value())
+                .value();
+        builder.emit_ldar(0, parameter_register(1)).value();
+        builder.emit_store_attr(0, parameter_register(0), name).value();
+        builder.emit_return(0).value();
+        StackHeapRoot<CodeObject> code(thread, builder.finalize().value());
+        StackRoot<TValue<Function>> store(
+            thread, thread->make_object_value<Function>(
+                        TValue<CodeObject>::from_oop(code.get()),
+                        Optional<TValue<String>>::none()));
+        ASSERT_EQ(Value::True(),
+                  thread->call_clovervm_function(
+                      store.value(), receiver.raw_value(), Value::True()));
+        auto compilation = compile_jit_code(*thread, *code.get());
+        ASSERT_TRUE(compilation);
+        code->publish_jit_code(std::move(compilation).value());
+        EXPECT_EQ(Value::from_smi(42), thread->call_clovervm_function(
+                                           store.value(), receiver.raw_value(),
+                                           Value::from_smi(42)));
+        EXPECT_EQ(Value::from_smi(42), fixture.call(L"read"));
+    }
+
+    TEST(AArch64Execution, LoadMethodRecoversBoundAndUnboundCalls)
+    {
+        PythonJitExecutionFixture fixture;
+        fixture.execute_module(LR"(
+def plus_one(x): return x + 1
+def plus_two(x): return x + 2
+class A:
+    def method(self, x): return self.base + x
+    static = staticmethod(plus_one)
+a = A()
+b = A()
+a.base = 10
+b.base = 20
+a.own = plus_one
+b.own = plus_two
+def bound(obj): return obj.method(3)
+def static_call(obj): return obj.static(3)
+def own(obj): return obj.own(3)
+def constant(obj): return obj.__class__()
+bound(a)
+static_call(a)
+own(a)
+constant(a)
+def check():
+    assert bound(b) == 23
+    assert static_call(b) == 4
+    assert own(b) == 5
+    assert constant(b).__class__ is A
+    a.own = plus_two
+    assert own(a) == 5
+    a.method = plus_one
+    assert bound(a) == 4
+    A.static = staticmethod(plus_two)
+    assert static_call(b) == 5
+    A.method = lambda self, x: x + 40
+    return bound(b)
+)");
+        ASSERT_FALSE(fixture.thread()->has_pending_exception());
+        for(const wchar_t *name:
+            {L"bound", L"static_call", L"own", L"constant"})
+        {
+            ManagedCallObserver observer;
+            ASSERT_TRUE(
+                fixture.jit_compile(name, JitCompilerOptions{&observer}));
+            EXPECT_EQ(1u, observer.indirect_calls);
+        }
+        EXPECT_EQ(Value::from_smi(43), fixture.call(L"check"));
+    }
+
+    TEST(AArch64Execution, LoadMethodKeepsBindingAcrossArgumentEvaluation)
+    {
+        PythonJitExecutionFixture fixture;
+        fixture.execute_module(LR"(
+class A:
+    def method(self, x): return x + 1
+a = A()
+def replace(obj):
+    obj.method = lambda x: x + 2
+    return 40
+def invoke(obj): return obj.method(replace(obj))
+def check():
+    assert invoke(a) == 41
+    return invoke(a)
+invoke(A())
+)");
+        ASSERT_FALSE(fixture.thread()->has_pending_exception());
+        ManagedCallObserver observer;
+        ASSERT_TRUE(
+            fixture.jit_compile(L"invoke", JitCompilerOptions{&observer}));
+        EXPECT_EQ(2u, observer.indirect_calls);
+        EXPECT_EQ(Value::from_smi(42), fixture.call(L"check"));
+    }
+
+    TEST(AArch64Execution, MethodCallMismatchDoesNotRepeatArgumentEvaluation)
+    {
+        PythonJitExecutionFixture fixture;
+        fixture.execute_module(LR"(
+calls = []
+def argument():
+    calls.append(1)
+    return 40
+def original(x): return x + 1
+def replacement(x): return x + 2
+class A: pass
+a = A()
+a.method = original
+def invoke(obj): return obj.method(argument())
+def check():
+    a.method = replacement
+    result = invoke(a)
+    assert len(calls) == 2
+    return result
+invoke(a)
+)");
+        ASSERT_FALSE(fixture.thread()->has_pending_exception());
+        ASSERT_TRUE(fixture.jit_compile(L"original"));
+        ManagedCallObserver observer;
+        ASSERT_TRUE(
+            fixture.jit_compile(L"invoke", JitCompilerOptions{&observer}));
+        ASSERT_EQ(1u, observer.indirect_calls);
+        ASSERT_EQ(1u, observer.direct_calls);
+        EXPECT_EQ(Value::from_smi(42), fixture.call(L"check"));
+        EXPECT_FALSE(fixture.thread()->has_pending_exception());
+    }
+
+    TEST(AArch64Execution, SpecialMethodLengthInvalidatesCompiledTarget)
+    {
+        PythonJitExecutionFixture fixture;
+        fixture.execute_module(LR"(
+length = len
+def size(self, result=7): return result
+class A:
+    __len__ = size
+a = A()
+def measure(): return length(a)
+def replace():
+    A.__len__ = lambda self: 13
+measure()
+)");
+        ASSERT_FALSE(fixture.thread()->has_pending_exception());
+        ASSERT_TRUE(fixture.jit_compile(L"size"));
+        ManagedCallObserver observer;
+        ASSERT_TRUE(
+            fixture.jit_compile(L"length", JitCompilerOptions{&observer}));
+        ASSERT_EQ(1u, observer.direct_calls);
+        EXPECT_EQ(Value::from_smi(7), fixture.call(L"measure"));
+        ASSERT_EQ(Value::None(), fixture.call(L"replace"));
+        EXPECT_EQ(Value::from_smi(13), fixture.call(L"measure"));
+    }
+
+    TEST(AArch64Execution, ListItemHandlersCarryEffectsAndPropagateExceptions)
+    {
+        PythonJitExecutionFixture fixture;
+        fixture.execute_module(LR"(
+def get(xs, i): return xs[i]
+def put(xs, i, v): xs[i] = v
+def remove(xs, i): del xs[i]
+def read_slice(xs, s): return xs[s]
+def read_step(xs, s): return xs[s]
+def write_slice(xs, s, v): xs[s] = v
+def write_step(xs, s, v): xs[s] = v
+
+def check():
+    xs = [0, 1, 2, 3]
+    put(xs, -1, 4)
+    assert get(xs, 3) == 4
+    remove(xs, -2)
+    assert xs == [0, 1, 4]
+    assert read_slice(xs, slice(1, None)) == [1, 4]
+    assert read_step(xs, slice(None, None, -1)) == [4, 1, 0]
+    write_slice(xs, slice(1, 2), [2, 3])
+    assert xs == [0, 2, 3, 4]
+    write_step(xs, slice(None, None, -1), xs)
+    assert xs == [4, 3, 2, 0]
+    return True
+
+def errors():
+    xs = [1, 2]
+    try: get(xs, 2)
+    except IndexError: pass
+    else: return False
+    try: put(xs, -3, 0)
+    except IndexError: pass
+    else: return False
+    try: remove(xs, 2)
+    except IndexError: pass
+    else: return False
+    try: read_slice(xs, slice("bad", None))
+    except TypeError: pass
+    else: return False
+    try: read_step(xs, slice(None, None, 0))
+    except ValueError: pass
+    else: return False
+    try: write_slice(xs, slice(0, 1), 7)
+    except TypeError: pass
+    else: return False
+    try: write_step(xs, slice(None, None, 2), [3, 4])
+    except ValueError: pass
+    else: return False
+    return xs == [1, 2]
+check()
+)");
+        ASSERT_FALSE(fixture.thread()->has_pending_exception());
+        struct Observer : JitCompilationObserver
+        {
+            std::vector<TrustedHandlerEffects> calls;
+            void on_machine_ssa_ir(const ControlFlowGraph &graph) override
+            {
+                for(const Block *block: graph.blocks())
+                    for(Instruction instruction: block->instructions())
+                        if(instruction.kind() ==
+                           InstructionKind::NoSafepointCall)
+                            calls.push_back(
+                                instruction.as<NoSafepointCallInstruction>()
+                                    .target()
+                                    .effects);
+            }
+        };
+        auto compile = [&](const wchar_t *name, TrustedHandlerEffects effects) {
+            SCOPED_TRACE(name);
+            Observer observer;
+            ASSERT_TRUE(
+                fixture.jit_compile(name, JitCompilerOptions{&observer}));
+            ASSERT_EQ(1u, observer.calls.size());
+            EXPECT_EQ(effects, observer.calls.front());
+        };
+        using E = TrustedHandlerEffects;
+        compile(L"get", E::MayRaise);
+        compile(L"put", E::MayRaise | E::MutateExistingObjects);
+        compile(L"remove", E::MayRaise | E::MutateExistingObjects);
+        for(const wchar_t *name: {L"read_slice", L"read_step"})
+            compile(name, E::MayRaise | E::Allocate);
+        for(const wchar_t *name: {L"write_slice", L"write_step"})
+            compile(name, E::MayRaise | E::MutateExistingObjects | E::Allocate);
+
+        EXPECT_EQ(Value::True(), fixture.call(L"check"));
+        EXPECT_EQ(Value::True(), fixture.call(L"errors"));
+        EXPECT_FALSE(fixture.thread()->has_pending_exception());
+    }
+
+    TEST(AArch64Execution, ItemAndMembershipCallsPreserveArgumentOrder)
+    {
+        PythonJitExecutionFixture fixture;
+        fixture.execute_module(LR"(
+queries = []
+class A:
+    def __setitem__(self, key, value):
+        self.key = key
+        self.value = value
+    def __contains__(self, key):
+        queries.append(key)
+        return self.key == key
+    def __getitem__(self, key):
+        if self.key != key: raise KeyError(key)
+        return self.value
+    def __delitem__(self, key):
+        assert self.key == key
+        self.value = None
+a = A()
+def store(o, k, v): o[k] = v
+def lookup(o, k): return o[k]
+def increment(o, k): o[k] += 1
+def contains(o, k): return k in o
+def remove(o, k): del o[k]
+def collect(): pass
+def check():
+    store(a, 19, 5)
+    increment(a, 19)
+    assert lookup(a, 19) == 6
+    value = []
+    store(a, 19, value)
+    before = len(queries)
+    assert contains(a, 19) and not contains(a, 20)
+    assert queries[before:] == [19, 20]
+    assert lookup(a, 19) is value
+    remove(a, 19)
+    assert lookup(a, 19) is None
+    try: lookup(a, 20)
+    except KeyError: return True
+    return False
+check()
+)");
+        ThreadState *thread = fixture.thread();
+        ASSERT_FALSE(thread->has_pending_exception());
+        for(const wchar_t *name: {L"store", L"lookup", L"remove"})
+        {
+            SCOPED_TRACE(name);
+            ManagedCallObserver observer;
+            ASSERT_TRUE(
+                fixture.jit_compile(name, JitCompilerOptions{&observer}));
+            ASSERT_EQ(1u, observer.indirect_calls);
+        }
+        ManagedCallObserver update;
+        ASSERT_TRUE(
+            fixture.jit_compile(L"increment", JitCompilerOptions{&update}));
+        ASSERT_EQ(2u, update.indirect_calls);
+        // Contains returns the method result. The following ToBool still
+        // resumes in the interpreter and must not repeat the query.
+        ASSERT_TRUE(fixture.jit_compile(L"contains"));
+        thread->get_machine()->request_collection(CollectionKind::Full);
+        ASSERT_EQ(Value::None(), fixture.call(L"collect"));
+        EXPECT_EQ(Value::True(), fixture.call(L"check"));
+        ASSERT_FALSE(thread->has_pending_exception());
+    }
+
+    TEST(AArch64Execution, BoundMethodPropagatesThroughDirectAndIndirectCalls)
+    {
+        PythonJitExecutionFixture fixture;
+        fixture.execute_module(LR"(
+error = ValueError("method")
+calls = []
+def fail(self, x):
+    calls.append(self)
+    raise x
+class A:
+    method = fail
+a = A()
+def indirect_call(obj, x): return obj.method(x)
+def direct_call(obj, x): return obj.method(x)
+def check(invoke):
+    before = len(calls)
+    try:
+        invoke(a, error)
+    except ValueError as caught:
+        return caught is error and len(calls) == before + 1 and calls[-1] is a
+    return False
+check(indirect_call)
+check(direct_call)
+)");
+        ASSERT_FALSE(fixture.thread()->has_pending_exception());
+        ManagedCallObserver indirect;
+        ASSERT_TRUE(fixture.jit_compile(L"indirect_call",
+                                        JitCompilerOptions{&indirect}));
+        ASSERT_EQ(1u, indirect.indirect_calls);
+        EXPECT_EQ(Value::True(),
+                  fixture.call(L"check",
+                               fixture.function(L"indirect_call").raw_value()));
+        ASSERT_FALSE(fixture.thread()->has_pending_exception());
+
+        ASSERT_TRUE(fixture.jit_compile(L"fail"));
+        ManagedCallObserver direct;
+        ASSERT_TRUE(
+            fixture.jit_compile(L"direct_call", JitCompilerOptions{&direct}));
+        ASSERT_EQ(1u, direct.direct_calls);
+        EXPECT_EQ(Value::True(),
+                  fixture.call(L"check",
+                               fixture.function(L"direct_call").raw_value()));
+        EXPECT_FALSE(fixture.thread()->has_pending_exception());
+    }
+
+    TEST(AArch64Execution, AttributeReadReloadsSlotsAndExitsOnLookupChanges)
+    {
+        PythonJitExecutionFixture fixture;
+        fixture.execute_module(LR"(
+class A:
+    shared = 17
+class B:
+    x = 81
+a = A()
+a.x = 42
+for i in range(32):
+    setattr(a, "pad" + str(i), i)
+a.last = 37
+def overflow(obj): return obj.last
+def own(obj): return obj.x
+def inherited(obj): return obj.shared
+def constant(obj): return obj.__class__
+def check():
+    assert overflow(a) == 37
+    a.last = 71
+    assert overflow(a) == 71
+    assert own(a) == 42
+    a.x = 73
+    assert own(a) == 73
+    assert inherited(a) == 17
+    assert constant(a) is A
+    assert constant(B()) is B
+    A.shared = 22
+    assert inherited(a) == 22
+    A.x = property(lambda self: 93)
+    assert own(a) == 93
+    return own(B())
+overflow(a)
+own(a)
+inherited(a)
+constant(a)
+)");
+        ASSERT_FALSE(fixture.thread()->has_pending_exception());
+        const auto &cache = fixture.code_object(L"overflow")
+                                ->inline_caches.attribute_read_caches.at(0);
+        ASSERT_EQ(StorageKind::Overflow, cache.plan.storage_location.kind);
+        for(const wchar_t *name:
+            {L"own", L"inherited", L"constant", L"overflow"})
+            ASSERT_TRUE(fixture.jit_compile(name));
+        EXPECT_EQ(Value::from_smi(81), fixture.call(L"check"));
     }
 
     TEST(AArch64Execution, GlobalReadReloadsOverflowAfterCollectionAndRebinding)
@@ -5313,7 +5909,7 @@ def missing():
             auto lr =
                 builder.emplace_parameter<ParameterPointerInstruction>(entry);
             ProgramValueRef empty(
-                builder.emplace_instruction<UninitializedInstruction>(entry));
+                builder.emplace_instruction<NotPresentInstruction>(entry));
             auto state = tracker.make_entry_state(
                 std::array{ProgramValueRef(actual), ProgramValueRef(expected),
                            ProgramValueRef(fallback)},
@@ -5431,6 +6027,71 @@ caller(subtract, 2, 6)
         EXPECT_EQ(Value::from_smi(803), invoke(L"alternate"));
         EXPECT_EQ(Value::from_smi(5), invoke(L"subtract"));
         EXPECT_FALSE(fixture.thread()->has_pending_exception());
+    }
+
+    TEST(AArch64Execution, PositionalCallGuardsDefaultsForSharedCode)
+    {
+        PythonJitExecutionFixture fixture;
+        fixture.execute_module(LR"(
+def make(value):
+    def inner(x=value): return x
+    return inner
+first = make(41)
+second = make(42)
+def invoke(fn): return fn()
+invoke(first)
+)");
+        ASSERT_FALSE(fixture.thread()->has_pending_exception());
+        ASSERT_EQ(fixture.code_object(L"first"),
+                  fixture.code_object(L"second"));
+        ASSERT_TRUE(fixture.jit_compile(L"first"));
+        ManagedCallObserver observer;
+        ASSERT_TRUE(
+            fixture.jit_compile(L"invoke", JitCompilerOptions{&observer}));
+        ASSERT_EQ(1u, observer.direct_calls);
+        EXPECT_EQ(
+            Value::from_smi(41),
+            fixture.call(L"invoke", fixture.function(L"first").raw_value()));
+        EXPECT_EQ(
+            Value::from_smi(42),
+            fixture.call(L"invoke", fixture.function(L"second").raw_value()));
+        EXPECT_FALSE(fixture.thread()->has_pending_exception());
+    }
+
+    TEST(AArch64Execution, MethodCallPreservesMutableDefaultAcrossMovingGC)
+    {
+        PythonJitExecutionFixture fixture;
+        fixture.execute_module(LR"(
+class A:
+    def record(self, x, items=[]):
+        items.append(x)
+        return items
+a = A()
+def invoke(obj, x): return obj.record(x)
+def collect(): pass
+def before(): return invoke(a, 2)
+def after():
+    result = invoke(a, 3)
+    assert result == [1, 2, 3]
+    return result
+original = invoke(a, 1)
+def read(): return original
+)");
+        ThreadState *thread = fixture.thread();
+        ASSERT_FALSE(thread->has_pending_exception());
+        ManagedCallObserver observer;
+        ASSERT_TRUE(
+            fixture.jit_compile(L"invoke", JitCompilerOptions{&observer}));
+        ASSERT_EQ(1u, observer.indirect_calls);
+        StackRoot<> original(thread, fixture.call(L"read"));
+        ASSERT_TRUE(original.raw_value().is_collectible_ptr());
+        EXPECT_EQ(original.raw_value(), fixture.call(L"before"));
+        const int64_t before = original.raw_value().as.integer;
+        thread->get_machine()->request_collection(CollectionKind::Full);
+        ASSERT_EQ(Value::None(), fixture.call(L"collect"));
+        ASSERT_NE(before, original.raw_value().as.integer);
+        EXPECT_EQ(original.raw_value(), fixture.call(L"after"));
+        EXPECT_FALSE(thread->has_pending_exception());
     }
 
     TEST(AArch64Execution, PositionalCallInvalidatesConstructorWithSameClass)
@@ -8031,7 +8692,7 @@ subtract(5.0, 2.0)
         EXPECT_EQ(0u, output.assignments.frame_layout().spill_slots());
         CodeCache cache;
         Result<PublishedCode, JitCodeError> emission = emit_aarch64_from_cfg(
-            *output.graph, assignments, cache, boxing_targets(context));
+            *output.graph, assignments, cache, stub_targets(context));
         ASSERT_TRUE(emission);
         Value boxed_result;
         boxed_result.as.integer = static_cast<int64_t>(
@@ -8088,7 +8749,7 @@ subtract(5.0, 2.0)
 
         CodeCache cache;
         auto emission = emit_aarch64_from_cfg(*output.graph, assignments, cache,
-                                              boxing_targets(context));
+                                              stub_targets(context));
         ASSERT_TRUE(emission);
         PublishedCode code = std::move(emission).value();
 
@@ -8250,7 +8911,7 @@ subtract(5.0, 2.0)
 
         CodeCache cache(2 * CodeCache::DefaultSlabSize);
         auto emission = emit_aarch64_from_cfg(*output.graph, assignments, cache,
-                                              boxing_targets(context));
+                                              stub_targets(context));
         ASSERT_TRUE(emission);
         PublishedCode code = std::move(emission).value();
 

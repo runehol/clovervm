@@ -118,7 +118,7 @@ namespace cl::jit
                                        value, frame_pointer, scratch);
                         break;
                     }
-                case TransitionInstructionKind::Uninitialized:
+                case TransitionInstructionKind::NotPresent:
                     scratch[static_cast<size_t>(instruction - program)] =
                         Value::not_present().as.integer;
                     break;

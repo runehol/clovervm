@@ -58,6 +58,11 @@ namespace cl
             static_assert(offsetof(HeapHeader, property_slot_count_) == 4);
         }
 
+        static constexpr size_t generation_offset()
+        {
+            return offsetof(HeapHeader, generation_);
+        }
+
         bool is_forwarded() const { return (state_ & value_ptr_mask) != 0; }
 
         // On a forwarded header this describes the old source allocation,

@@ -164,7 +164,7 @@ namespace cl::jit
         BytecodeState<Ref> make_entry_state(std::span<const Ref> parameters,
                                             std::span<const Ref> frame_header,
                                             Ref incoming_accumulator,
-                                            Ref uninitialized_local,
+                                            Ref local_not_present,
                                             Ref unavailable) const
         {
             if(parameters.size() != order_.n_parameters())
@@ -197,7 +197,7 @@ namespace cl::jit
             for(uint32_t index = 0; index < order_.n_locals(); ++index)
             {
                 values[order_.position_for_frame_offset(
-                    local_register(index))] = uninitialized_local;
+                    local_register(index))] = local_not_present;
             }
             return BytecodeState<Ref>(std::move(values));
         }

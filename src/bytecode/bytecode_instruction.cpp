@@ -356,10 +356,17 @@ namespace cl
                 effects.destination_accumulator();
                 break;
 
+            // Expose operator arguments in call order, receiver first.
             case Bytecode::SetItem:
                 effects.source_register(0);
-                effects.source_register(1);
                 effects.source_accumulator();
+                effects.source_register(1);
+                effects.destination_accumulator();
+                break;
+
+            case Bytecode::Contains:
+                effects.source_accumulator();
+                effects.source_register(0);
                 effects.destination_accumulator();
                 break;
 
@@ -397,7 +404,6 @@ namespace cl
             case Bytecode::TestGreaterEqual:
             case Bytecode::TestIs:
             case Bytecode::TestIsNot:
-            case Bytecode::Contains:
                 effects.source_register(0);
                 effects.source_accumulator();
                 effects.destination_accumulator();

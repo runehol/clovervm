@@ -253,6 +253,32 @@ CL_JIT_INSTRUCTION(BoxF64, CL_JIT_IR_LEVELS(CoreMachineSSAMachineTransition),
 #undef CL_JIT_BoxF64_ATTRIBUTES
 #undef CL_JIT_BoxF64_OPERANDS
 
+// Forward the physical owner to the protected store. A safepoint can
+// invalidate the guarantee even though the owner's identity is unchanged.
+#define CL_JIT_WriteBarrier_OPERANDS(fixed, variadic, snapshot_values)         \
+    fixed(owner, ProgramValue, TaggedValue)                                    \
+    fixed(child, ProgramValue, TaggedValue)
+#define CL_JIT_WriteBarrier_ATTRIBUTES(attribute)
+#define CL_JIT_WriteBarrier_SUBKINDS(each, ...)                               \
+    each(WriteBarrierChildFirst, __VA_ARGS__)                                 \
+    each(WriteBarrierOwnerFirst, __VA_ARGS__)
+CL_JIT_INSTRUCTION_FAMILY(
+    WriteBarrier, CL_JIT_IR_LEVELS(CoreMachineSSAMachine),
+    CL_JIT_RESULT(ProgramValue, TaggedValue, ForwardingDef),
+    CL_JIT_EFFECT_BOUNDS(None, GCState), CL_JIT_WriteBarrier_OPERANDS,
+    CL_JIT_WriteBarrier_ATTRIBUTES, CL_JIT_WriteBarrier_SUBKINDS)
+#undef CL_JIT_WriteBarrier_OPERANDS
+
+#define CL_JIT_WriteBarrierOwnerOnly_OPERANDS(fixed, variadic, snapshot_values) \
+    fixed(owner, ProgramValue, TaggedValue)
+CL_JIT_INSTRUCTION(WriteBarrierOwnerOnly, CL_JIT_IR_LEVELS(CoreMachineSSAMachine),
+                   CL_JIT_RESULT(ProgramValue, TaggedValue, ForwardingDef),
+                   CL_JIT_EFFECT_BOUNDS(None, GCState),
+                   CL_JIT_WriteBarrierOwnerOnly_OPERANDS,
+                   CL_JIT_WriteBarrier_ATTRIBUTES)
+#undef CL_JIT_WriteBarrierOwnerOnly_OPERANDS
+#undef CL_JIT_WriteBarrier_ATTRIBUTES
+
 // Slot reads depend on mutable storage. Do not move or common them across
 // writes or storage replacement without tracking memory dependencies.
 #define CL_JIT_LoadSlot_OPERANDS(fixed, variadic, snapshot_values)            \
@@ -286,6 +312,28 @@ CL_JIT_INSTRUCTION(LoadTaggedValue, CL_JIT_IR_LEVELS(MachineSSAMachine),
                    CL_JIT_LoadTaggedValue_ATTRIBUTES)
 #undef CL_JIT_LoadTaggedValue_ATTRIBUTES
 #undef CL_JIT_LoadTaggedValue_OPERANDS
+
+#define CL_JIT_StoreSlot_OPERANDS(fixed, variadic, snapshot_values)            \
+    fixed(base, ProgramValue, TaggedValue)                                     \
+    fixed(value, ProgramValue, TaggedValue)
+#define CL_JIT_StoreSlot_ATTRIBUTES(attribute) attribute(slot_index, SlotIndex)
+#define CL_JIT_StoreSlot_SUBKINDS(each, ...)                                  \
+    each(StoreInlineSlot, __VA_ARGS__)                                         \
+    each(StoreOverflowSlot, __VA_ARGS__)
+CL_JIT_INSTRUCTION_FAMILY(
+    StoreSlot, CL_JIT_IR_LEVELS(Core), CL_JIT_RESULT(None, None, NoDef),
+    CL_JIT_EFFECT_BOUNDS(MutateExistingObjects, MutateExistingObjects),
+    CL_JIT_StoreSlot_OPERANDS, CL_JIT_StoreSlot_ATTRIBUTES,
+    CL_JIT_StoreSlot_SUBKINDS)
+#undef CL_JIT_StoreSlot_ATTRIBUTES
+
+#define CL_JIT_StoreTaggedValue_ATTRIBUTES(attribute) attribute(byte_offset, ByteOffset)
+CL_JIT_INSTRUCTION(StoreTaggedValue, CL_JIT_IR_LEVELS(MachineSSAMachine),
+                   CL_JIT_RESULT(None, None, NoDef),
+                   CL_JIT_EFFECT_BOUNDS(MutateExistingObjects, MutateExistingObjects),
+                   CL_JIT_StoreSlot_OPERANDS, CL_JIT_StoreTaggedValue_ATTRIBUTES)
+#undef CL_JIT_StoreTaggedValue_ATTRIBUTES
+#undef CL_JIT_StoreSlot_OPERANDS
 
 #define CL_JIT_UnboxF64_OPERANDS(fixed, variadic, snapshot_values)            \
     fixed(source, ProgramValue, TaggedValue)
@@ -442,16 +490,16 @@ CL_JIT_INSTRUCTION(ConstF64, CL_JIT_IR_LEVELS(CoreMachineSSAMachine),
 #undef CL_JIT_ConstF64_ATTRIBUTES
 #undef CL_JIT_ConstF64_OPERANDS
 
-#define CL_JIT_Uninitialized_OPERANDS(fixed, variadic, snapshot_values)
-#define CL_JIT_Uninitialized_ATTRIBUTES(attribute)
-CL_JIT_INSTRUCTION(Uninitialized,
+#define CL_JIT_NotPresent_OPERANDS(fixed, variadic, snapshot_values)
+#define CL_JIT_NotPresent_ATTRIBUTES(attribute)
+CL_JIT_INSTRUCTION(NotPresent,
                    CL_JIT_IR_LEVELS(CoreMachineSSAMachineTransition),
                    CL_JIT_RESULT(ProgramValue, TaggedValue, Def),
                    CL_JIT_EFFECT_BOUNDS(None, None),
-                   CL_JIT_Uninitialized_OPERANDS,
-                   CL_JIT_Uninitialized_ATTRIBUTES)
-#undef CL_JIT_Uninitialized_ATTRIBUTES
-#undef CL_JIT_Uninitialized_OPERANDS
+                   CL_JIT_NotPresent_OPERANDS,
+                   CL_JIT_NotPresent_ATTRIBUTES)
+#undef CL_JIT_NotPresent_ATTRIBUTES
+#undef CL_JIT_NotPresent_OPERANDS
 
 #define CL_JIT_Poll_OPERANDS(fixed, variadic, program_values)
 #define CL_JIT_Poll_ATTRIBUTES(attribute)
@@ -507,7 +555,7 @@ CL_JIT_INSTRUCTION(NoSafepointCall, CL_JIT_IR_LEVELS(MachineSSAMachine),
 #undef CL_JIT_NativeCall_ATTRIBUTES
 #undef CL_JIT_NativeCall_OPERANDS
 
-// Core keeps the guarded callable live even for a direct target or a
+// Core keeps the guarded dispatch key live even for a direct target or a
 // constructor thunk. Only the dispatch function and arguments reach the ABI.
 #define CL_JIT_DirectManagedCallWithRefMap_OPERANDS(fixed, variadic, values)   \
     variadic(arguments, ProgramValue, TaggedValue)
@@ -515,10 +563,10 @@ CL_JIT_INSTRUCTION(NoSafepointCall, CL_JIT_IR_LEVELS(MachineSSAMachine),
     fixed(function, ProgramValue, TaggedValue)                                 \
         CL_JIT_DirectManagedCallWithRefMap_OPERANDS(fixed, variadic, values)
 #define CL_JIT_DirectManagedCall_OPERANDS(fixed, variadic, values)             \
-    fixed(callable, ProgramValue, TaggedValue)                                 \
+    fixed(dispatch_key, ProgramValue, TaggedValue)                             \
         CL_JIT_DirectManagedCallWithRefMap_OPERANDS(fixed, variadic, values)
 #define CL_JIT_IndirectManagedCall_OPERANDS(fixed, variadic, values)           \
-    fixed(callable, ProgramValue, TaggedValue)                                 \
+    fixed(dispatch_key, ProgramValue, TaggedValue)                             \
         CL_JIT_IndirectManagedCallWithRefMap_OPERANDS(fixed, variadic, values)
 #define CL_JIT_DirectManagedCall_ATTRIBUTES(attribute)                         \
     attribute(compiled_target, JitCodeObject)                                  \

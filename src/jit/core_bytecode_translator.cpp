@@ -1,8 +1,12 @@
 #include "jit/core_bytecode_translator.h"
 
 #include "builtin_types/module_object.h"
+#include "builtin_types/tuple.h"
+#include "gc/write_barrier.h"
 #include "import_system/module_global_cache.h"
+#include "object_model/attribute_cache.h"
 #include "object_model/function.h"
+#include "object_model/static_method.h"
 #include "object_model/validity_cell.h"
 #include "runtime/call_adaptation.h"
 #include "runtime/call_target.h"
@@ -101,15 +105,15 @@ namespace cl::jit
                 ? emplace_state_parameter(
                       block, BytecodeStateOrder::AccumulatorPosition)
                 : ProgramValueRef(
-                      builder_.emplace_instruction<UninitializedInstruction>(
+                      builder_.emplace_instruction<NotPresentInstruction>(
                           block));
-        ProgramValueRef uninitialized_local(
-            builder_.emplace_instruction<UninitializedInstruction>(block));
-        ProgramValueRef uninitialized_temporary(
-            builder_.emplace_instruction<UninitializedInstruction>(block));
+        ProgramValueRef local_not_present(
+            builder_.emplace_instruction<NotPresentInstruction>(block));
+        ProgramValueRef temporary_not_present(
+            builder_.emplace_instruction<NotPresentInstruction>(block));
         return state_tracker_.make_entry_state(
-            parameters, frame_header, incoming_accumulator, uninitialized_local,
-            uninitialized_temporary);
+            parameters, frame_header, incoming_accumulator, local_not_present,
+            temporary_not_present);
     }
 
     CoreBytecodeTranslator::State
@@ -155,7 +159,7 @@ namespace cl::jit
 
         liveness_.prepare_block(bytecode_block);
         instruction_index_ = 0;
-        snapshot_uninitialized_.reset();
+        snapshot_not_present_.reset();
         for(const BytecodeInstruction &instruction:
             bytecode_block.instructions())
         {
@@ -207,8 +211,7 @@ namespace cl::jit
         {
             case Bytecode::Enter:
                 // make_entry_state already defines every ordinary logical slot
-                // with Uninitialized, which materializes as not_present. There
-                // is no physical clearing work for optimized-away slots.
+                // with NotPresent. Optimized-away slots need no clearing.
                 assert(instruction.pc_offset() == 0);
                 return;
 
@@ -236,24 +239,39 @@ namespace cl::jit
 
                     // The cell protects the slot location. Rebinding can
                     // change its value while the cell remains valid.
-                    StorageLocation location = cache->slot.storage_location;
-                    const uint32_t index =
-                        static_cast<uint32_t>(location.physical_idx);
-                    if(location.kind == StorageKind::Inline)
+                    outputs.push_back(emit_slot_load(
+                        block, checked, cache->slot.storage_location));
+                    break;
+                }
+            case Bytecode::LoadAttr:
+            case Bytecode::LoadMethod:
+                if(!lower_attribute_read(block, instruction, inputs.front(),
+                                         state, outputs))
+                    return;
+                break;
+            case Bytecode::StoreAttr:
+                {
+                    const AttributeMutationInlineCache *cache =
+                        instruction.attribute_mutation_cache();
+                    assert(cache != nullptr);
+                    const AttributeMutationPlan &plan = cache->plan;
+                    if(cache->receiver_shape == nullptr ||
+                       cache->lookup_validity_cell == nullptr ||
+                       !cache->lookup_validity_cell->is_valid() ||
+                       plan.kind != AttributeMutationPlanKind::StoreExisting ||
+                       plan.storage_owner != nullptr ||
+                       cache->receiver_shape->has_flag(
+                           ShapeFlag::IsClassObject))
                     {
-                        outputs.emplace_back(
-                            builder_
-                                .emplace_instruction<LoadInlineSlotInstruction>(
-                                    block, checked, index));
+                        emit_unsupported(block, instruction, state);
+                        return;
                     }
-                    else
-                    {
-                        auto storage = builder_.emplace_instruction<
-                            LoadOverflowStorageInstruction>(block, checked);
-                        outputs.emplace_back(builder_.emplace_instruction<
-                                             LoadOverflowSlotInstruction>(
-                            block, TaggedValueRef(storage), index));
-                    }
+                    TaggedValueRef checked = guard_attribute_receiver(
+                        block, instruction, state, inputs[0],
+                        cache->receiver_shape, cache->lookup_validity_cell);
+                    emit_slot_store(block, checked, tagged(inputs[1]),
+                                    plan.storage_location(),
+                                    BarrierStrategy::ChildFirst);
                     break;
                 }
             case Bytecode::LdaConstant:
@@ -438,9 +456,6 @@ namespace cl::jit
                 }
                 break;
 
-            case Bytecode::Neg:
-            case Bytecode::Pos:
-            case Bytecode::Invert:
             case Bytecode::TernaryPow:
                 {
                     const OperatorInlineCache *cache =
@@ -459,7 +474,32 @@ namespace cl::jit
                     break;
                 }
 
+            case Bytecode::GetItem:
+            case Bytecode::GetItemFrom:
+            case Bytecode::SetItem:
+            case Bytecode::DelItem:
+            case Bytecode::Contains:
+                // Receiver and key determine the hit, never the stored value.
+                if(!lower_direct_operator(block, instruction, 2, state,
+                                          outputs))
+                    return;
+                break;
+
+            case Bytecode::Neg:
+            case Bytecode::Pos:
+            case Bytecode::Invert:
+            case Bytecode::CallSpecialMethod0:
+            case Bytecode::CallSpecialMethod1:
+            case Bytecode::CallSpecialMethod2:
+            case Bytecode::CallSpecialMethod3:
+                // Managed special methods resolve solely on the receiver.
+                if(!lower_direct_operator(block, instruction, 1, state,
+                                          outputs))
+                    return;
+                break;
+
             case Bytecode::CallPositional:
+            case Bytecode::CallMethodPositional:
                 if(!lower_call_positional(block, instruction, inputs, state,
                                           outputs))
                     return;
@@ -476,6 +516,178 @@ namespace cl::jit
         state_tracker_.write(state, instruction.destinations(), outputs);
     }
 
+    bool CoreBytecodeTranslator::lower_attribute_read(
+        Block *block, const BytecodeInstruction &instruction,
+        ProgramValueRef receiver, State &state,
+        std::vector<ProgramValueRef> &outputs)
+    {
+        const AttributeReadInlineCache *cache =
+            instruction.attribute_read_cache();
+        assert(cache != nullptr);
+        const AttributeReadPlan &plan = cache->plan;
+        const bool method =
+            instruction.semantic_opcode() == Bytecode::LoadMethod;
+        if(cache->receiver_shape == nullptr ||
+           cache->lookup_validity_cell == nullptr ||
+           !cache->lookup_validity_cell->is_valid() ||
+           (plan.kind != AttributeReadPlanKind::ReceiverSlot &&
+            plan.kind != AttributeReadPlanKind::ConstantValue &&
+            !(method && plan.splits_method_binding())))
+        {
+            emit_unsupported(block, instruction, state);
+            return false;
+        }
+
+        TaggedValueRef checked = guard_attribute_receiver(
+            block, instruction, state, receiver, cache->receiver_shape,
+            cache->lookup_validity_cell);
+
+        ProgramValueRef selected = emit_attribute_value(block, checked, plan);
+        if(method)
+            emit_method_pair(block, plan, checked, selected, state, outputs);
+        else
+            outputs.push_back(selected);
+        return true;
+    }
+
+    ProgramValueRef CoreBytecodeTranslator::emit_attribute_value(
+        Block *block, TaggedValueRef receiver, const AttributeReadPlan &plan)
+    {
+        if(plan.kind == AttributeReadPlanKind::ConstantValue)
+            return emit_constant(block, plan.constant_or_getter);
+        TaggedValueRef owner = receiver;
+        if(plan.storage_owner != nullptr)
+            owner = tagged(emit_constant(
+                block,
+                Value::from_oop(const_cast<Object *>(plan.storage_owner))));
+        return emit_slot_load(block, owner, plan.storage_location);
+    }
+
+    void CoreBytecodeTranslator::emit_method_pair(
+        Block *block, const AttributeReadPlan &plan, TaggedValueRef receiver,
+        ProgramValueRef selected, const State &state,
+        std::vector<ProgramValueRef> &outputs)
+    {
+        if(plan.kind == AttributeReadPlanKind::StaticMethodGet)
+            outputs.emplace_back(
+                builder_.emplace_instruction<LoadInlineSlotInstruction>(
+                    block, tagged(selected), StaticMethod::kWrappedSlot));
+        else
+            outputs.push_back(selected);
+
+        if(plan.kind == AttributeReadPlanKind::BindFunctionReceiver)
+            outputs.emplace_back(receiver);
+        else
+            outputs.emplace_back(
+                builder_.emplace_instruction<NotPresentInstruction>(block));
+
+        // Split binding writes only the pair. Ordinary reads also set the
+        // accumulator.
+        outputs.push_back(plan.splits_method_binding()
+                              ? state_tracker_.value_at(
+                                    state, BytecodeValueLocation::accumulator())
+                              : selected);
+    }
+
+    TaggedValueRef CoreBytecodeTranslator::guard_attribute_receiver(
+        Block *block, const BytecodeInstruction &instruction, State &state,
+        ProgramValueRef receiver, Shape *shape, ValidityCell *validity)
+    {
+        SnapshotRef snapshot =
+            emit_snapshot(block, instruction.pc_offset(), state);
+        auto guarded =
+            builder_.emplace_instruction<PointerAndShapeGuardInstruction>(
+                block, tagged(receiver), snapshot, shape);
+        auto checked =
+            builder_.emplace_instruction<ValidityCellGuardInstruction>(
+                block, TaggedValueRef(guarded), snapshot, validity);
+        state_tracker_.replace_value(state, receiver, ProgramValueRef(checked));
+        return TaggedValueRef(checked);
+    }
+
+    void CoreBytecodeTranslator::emit_slot_store(Block *block,
+                                                 TaggedValueRef owner,
+                                                 TaggedValueRef value,
+                                                 StorageLocation location,
+                                                 BarrierStrategy strategy)
+    {
+        StoreSlotSubkind kind = StoreSlotSubkind::StoreInlineSlot;
+        if(location.kind == StorageKind::Overflow)
+        {
+            owner = TaggedValueRef(
+                builder_.emplace_instruction<LoadOverflowStorageInstruction>(
+                    block, owner));
+            kind = StoreSlotSubkind::StoreOverflowSlot;
+        }
+
+        owner = emit_write_barrier(block, owner, value, strategy);
+        builder_.emplace_instruction<StoreSlotInstruction>(
+            block, kind, owner, value,
+            static_cast<uint32_t>(location.physical_idx));
+    }
+
+    TaggedValueRef CoreBytecodeTranslator::emit_write_barrier(
+        Block *block, TaggedValueRef owner, TaggedValueRef child,
+        BarrierStrategy strategy)
+    {
+        switch(strategy)
+        {
+            case BarrierStrategy::ChildFirst:
+                return TaggedValueRef(
+                    builder_
+                        .emplace_instruction<WriteBarrierChildFirstInstruction>(
+                            block, owner, child));
+            case BarrierStrategy::OwnerFirst:
+                return TaggedValueRef(
+                    builder_
+                        .emplace_instruction<WriteBarrierOwnerFirstInstruction>(
+                            block, owner, child));
+            case BarrierStrategy::OwnerOnly:
+                return TaggedValueRef(
+                    builder_
+                        .emplace_instruction<WriteBarrierOwnerOnlyInstruction>(
+                            block, owner));
+        }
+        __builtin_unreachable();
+    }
+
+    ProgramValueRef
+    CoreBytecodeTranslator::emit_slot_load(Block *block, TaggedValueRef owner,
+                                           StorageLocation location)
+    {
+        const uint32_t index = static_cast<uint32_t>(location.physical_idx);
+        if(location.kind == StorageKind::Inline)
+            return ProgramValueRef(
+                builder_.emplace_instruction<LoadInlineSlotInstruction>(
+                    block, owner, index));
+        auto storage =
+            builder_.emplace_instruction<LoadOverflowStorageInstruction>(block,
+                                                                         owner);
+        return ProgramValueRef(
+            builder_.emplace_instruction<LoadOverflowSlotInstruction>(
+                block, TaggedValueRef(storage), index));
+    }
+
+    bool CoreBytecodeTranslator::supports_managed_call(
+        const BytecodeInstruction &instruction,
+        const ManagedCallTarget &target) const
+    {
+        // Exception search skips suspended compiled frames.
+        if(code_object_.find_exception_handler(instruction.pc_offset()) ||
+           vm_.requires_interpreted_caller(target.function))
+            return false;
+
+        switch(target.adaptation)
+        {
+            case FunctionCallAdaptation::FixedArity:
+            case FunctionCallAdaptation::Defaultable:
+                return true;
+            case FunctionCallAdaptation::Full:
+                return false;
+        }
+        __builtin_unreachable();
+    }
+
     bool CoreBytecodeTranslator::lower_call_positional(
         Block *block, const BytecodeInstruction &instruction,
         std::span<const ProgramValueRef> inputs, State &state,
@@ -484,15 +696,19 @@ namespace cl::jit
         const FunctionCallInlineCache *cache =
             instruction.function_call_cache();
         assert(cache != nullptr);
-        // Exception search skips suspended compiled frames. Let the
-        // interpreter execute protected calls and handle any exception.
         if(cache->guard.kind != CallTargetGuardKind::ExactCallable ||
-           cache->receiver_binding != ReceiverBinding::None ||
-           adaptation_kind(cache->adaptation_entry) !=
-               FunctionCallAdaptation::FixedArity ||
-           code_object_.find_exception_handler(instruction.pc_offset()) ||
-           vm_.requires_interpreted_caller(
-               TValue<Function>::from_oop(cache->function)))
+           cache->receiver_binding != ReceiverBinding::None)
+        {
+            emit_unsupported(block, instruction, state);
+            return false;
+        }
+
+        ManagedCallTarget target{TValue<Function>::from_oop(cache->function),
+                                 adaptation_kind(cache->adaptation_entry),
+                                 cache->guard.identity == cache->function
+                                     ? FunctionSource::DispatchKey
+                                     : FunctionSource::CachedFunction};
+        if(!supports_managed_call(instruction, target))
         {
             emit_unsupported(block, instruction, state);
             return false;
@@ -500,45 +716,180 @@ namespace cl::jit
 
         SnapshotRef snapshot =
             emit_snapshot(block, instruction.pc_offset(), state);
-        Object *identity = static_cast<Object *>(cache->guard.identity);
+        TaggedValueRef checked =
+            guard_callable(block, cache->guard, inputs.front(), snapshot);
+        std::vector<TaggedValueRef> arguments = collect_positional_arguments(
+            block, instruction, *cache, inputs, snapshot, state);
+        adapt_positional_arguments(block, target, arguments);
+        outputs.push_back(emit_managed_call(block, target, checked, arguments,
+                                            instruction.next_pc_offset()));
+        return true;
+    }
+
+    void CoreBytecodeTranslator::adapt_positional_arguments(
+        Block *block, const ManagedCallTarget &target,
+        std::vector<TaggedValueRef> &arguments)
+    {
+        switch(target.adaptation)
+        {
+            case FunctionCallAdaptation::FixedArity:
+                return;
+            case FunctionCallAdaptation::Defaultable:
+                append_default_arguments(block, target.function, arguments);
+                return;
+            case FunctionCallAdaptation::Full:
+                __builtin_unreachable();
+        }
+    }
+
+    TaggedValueRef CoreBytecodeTranslator::guard_callable(
+        Block *block, const CallTargetGuard &guard, ProgramValueRef callable,
+        SnapshotRef snapshot)
+    {
+        Object *identity = static_cast<Object *>(guard.identity);
         ProgramValueRef expected =
             emit_constant(block, Value::from_oop(identity));
         TaggedValueRef checked(
             builder_.emplace_instruction<ValueGuardInstruction>(
-                block, tagged(inputs.front()), tagged(expected), snapshot));
-        ValidityCell *cell = cache->guard.validity_cell;
+                block, tagged(callable), tagged(expected), snapshot));
+        ValidityCell *cell = guard.validity_cell;
         if(cell && cell->dependency_mutability() ==
                        ValidityCellDependencyMutability::Mutable)
             checked = TaggedValueRef(
                 builder_.emplace_instruction<ValidityCellGuardInstruction>(
                     block, checked, snapshot, cell));
+        return checked;
+    }
 
+    std::vector<TaggedValueRef>
+    CoreBytecodeTranslator::collect_positional_arguments(
+        Block *block, const BytecodeInstruction &instruction,
+        const FunctionCallInlineCache &cache,
+        std::span<const ProgramValueRef> inputs, SnapshotRef snapshot,
+        State &state)
+    {
         std::vector<TaggedValueRef> arguments;
-        arguments.reserve(inputs.size() - 1);
-        for(ProgramValueRef argument: inputs.subspan(1))
-            arguments.push_back(tagged(argument));
-
-        CodeObject *target = cache->function->code_object.extract();
-        if(target->has_jit_code() && target->n_freevars == 0)
+        arguments.reserve(cache.function->call_signature.function.n_parameters);
+        auto remaining = inputs.subspan(1);
+        if(instruction.semantic_opcode() == Bytecode::CallMethodPositional)
         {
-            outputs.emplace_back(
+            ProgramValueRef receiver = remaining.front();
+            remaining = remaining.subspan(1);
+            // The cached arity counts self when the receiver is present.
+            if(cache.n_args == remaining.size() + 1)
+            {
+                arguments.emplace_back(
+                    emit_inline_tag_guard(block, receiver, snapshot,
+                                          TaggedValueClass::pointer(), state));
+            }
+            else
+            {
+                assert(cache.n_args == remaining.size());
+                emit_inline_tag_guard(block, receiver, snapshot,
+                                      TaggedValueClass::not_present(), state);
+            }
+        }
+        for(ProgramValueRef argument: remaining)
+            arguments.push_back(tagged(argument));
+        return arguments;
+    }
+
+    void CoreBytecodeTranslator::append_default_arguments(
+        Block *block, TValue<Function> function,
+        std::vector<TaggedValueRef> &arguments)
+    {
+        // The guarded target's defaults tuple is fixed for its lifetime.
+        // Replacing it would require invalidating this specialization.
+        const FunctionSignature &signature =
+            function.extract()->call_signature.function;
+        TValue<Tuple> defaults =
+            function.extract()->default_parameters.value().value();
+        for(size_t slot = arguments.size(); slot < signature.n_parameters;
+            ++slot)
+        {
+            assert(function.extract()->has_default_for_parameter(slot));
+            Value value = defaults.extract()->item_unchecked(
+                slot - signature.first_default_slot);
+            arguments.push_back(tagged(emit_constant(block, value)));
+        }
+    }
+
+    ProgramValueRef CoreBytecodeTranslator::emit_managed_call(
+        Block *block, const ManagedCallTarget &target,
+        TaggedValueRef dispatch_key, std::span<const TaggedValueRef> arguments,
+        BytecodePCOffset return_pc)
+    {
+        CodeObject *code = target.function.extract()->code_object.extract();
+        if(code->has_jit_code() && code->n_freevars == 0)
+        {
+            return ProgramValueRef(
                 builder_.emplace_instruction<DirectManagedCallInstruction>(
-                    block, checked, arguments, target->get_jit_code(),
-                    instruction.next_pc_offset()));
+                    block, dispatch_key, arguments, code->get_jit_code(),
+                    return_pc));
         }
         else
         {
-            // A constructor guards the class but calls its cached thunk.
             TaggedValueRef function =
-                identity == cache->function
-                    ? checked
-                    : tagged(emit_constant(block,
-                                           Value::from_oop(cache->function)));
-            outputs.emplace_back(
+                target.source == FunctionSource::DispatchKey
+                    ? dispatch_key
+                    : tagged(emit_constant(block, target.function.raw_value()));
+            return ProgramValueRef(
                 builder_.emplace_instruction<IndirectManagedCallInstruction>(
-                    block, checked, function, arguments,
-                    instruction.next_pc_offset()));
+                    block, dispatch_key, function, arguments, return_pc));
         }
+    }
+
+    bool CoreBytecodeTranslator::lower_direct_operator(
+        Block *block, const BytecodeInstruction &instruction,
+        size_t managed_guard_count, State &state,
+        std::vector<ProgramValueRef> &outputs)
+    {
+        const OperatorInlineCache &cache = *instruction.operator_cache();
+        ValidityCell *lookup = cache.operand_lookup_validity_cells[0];
+        if(cache.empty() || !lookup || !lookup->is_valid())
+        {
+            emit_unsupported(block, instruction, state);
+            return false;
+        }
+        if(!cache.trusted_handler.is_null())
+            return lower_operator_trusted_call(block, instruction, cache, state,
+                                               outputs);
+        return lower_operator_managed_call(block, instruction, cache,
+                                           managed_guard_count, state, outputs);
+    }
+
+    bool CoreBytecodeTranslator::lower_operator_managed_call(
+        Block *block, const BytecodeInstruction &instruction,
+        const OperatorInlineCache &cache, size_t guarded_argument_count,
+        State &state, std::vector<ProgramValueRef> &outputs)
+    {
+        assert(!cache.reflected_untrusted_call);
+        if(!cache.function)
+        {
+            emit_unsupported(block, instruction, state);
+            return false;
+        }
+        ManagedCallTarget target{TValue<Function>::from_oop(cache.function),
+                                 cache.adaptation,
+                                 FunctionSource::CachedFunction};
+        if(!supports_managed_call(instruction, target))
+        {
+            emit_unsupported(block, instruction, state);
+            return false;
+        }
+
+        auto arguments = guard_operator_operands(block, instruction, cache,
+                                                 guarded_argument_count, state);
+        TaggedValueRef receiver = arguments.front();
+        // Membership always passes (container, needle), including calls
+        // to the VM's iteration and sequence fallback functions.
+        if(!cache.has_self &&
+           instruction.semantic_opcode() != Bytecode::Contains)
+            arguments.erase(arguments.begin());
+        assert(arguments.size() == cache.n_args);
+        adapt_positional_arguments(block, target, arguments);
+        outputs.push_back(emit_managed_call(block, target, receiver, arguments,
+                                            instruction.next_pc_offset()));
         return true;
     }
 
@@ -551,46 +902,47 @@ namespace cl::jit
         assert(cache != nullptr);
         assert(!cache->empty());
 
-        TrustedHandlerArity arity;
-        size_t argument_count;
-        size_t guarded_argument_count;
-        switch(bytecode_info(instruction.encoded_opcode()).compound_role)
-        {
-            case BytecodeCompoundRole::BinaryOperator:
-                arity = TrustedHandlerArity::Binary;
-                argument_count = 2;
-                guarded_argument_count = 2;
-                break;
-            case BytecodeCompoundRole::TernaryOperator:
-                arity = TrustedHandlerArity::Ternary;
-                argument_count = 3;
-                guarded_argument_count = 2;
-                break;
-            case BytecodeCompoundRole::None:
-                arity = TrustedHandlerArity::Unary;
-                argument_count = 1;
-                guarded_argument_count = 1;
-                break;
-            case BytecodeCompoundRole::Truthiness:
-            case BytecodeCompoundRole::TruthinessContinuation:
-            case BytecodeCompoundRole::ConditionalTruthiness:
-            case BytecodeCompoundRole::ConditionalTruthinessContinuation:
-            case BytecodeCompoundRole::BinaryOperatorContinuation:
-            case BytecodeCompoundRole::TernaryOperatorContinuation:
-            case BytecodeCompoundRole::MethodLoad:
-            case BytecodeCompoundRole::MethodLoadContinuation:
-                emit_unsupported(block, instruction, state);
-                return false;
-        }
-
-        if(instruction.sources().size() != argument_count ||
-           cache->trusted_handler.is_null())
+        // Immediate operators omit their literal from the decoded sources.
+        // Never interpret the binary handler union member as a unary one.
+        if(bytecode_info(instruction.encoded_opcode()).compound_role ==
+               BytecodeCompoundRole::BinaryOperator &&
+           inputs.size() != 2)
         {
             emit_unsupported(block, instruction, state);
             return false;
         }
+        return lower_operator_trusted_call(block, instruction, *cache, state,
+                                           outputs);
+    }
 
-        TrustedHandlerTarget handler = cache->trusted_handler.target(arity);
+    bool CoreBytecodeTranslator::lower_operator_trusted_call(
+        Block *block, const BytecodeInstruction &instruction,
+        const OperatorInlineCache &cache, State &state,
+        std::vector<ProgramValueRef> &outputs)
+    {
+        if(cache.trusted_handler.is_null())
+        {
+            emit_unsupported(block, instruction, state);
+            return false;
+        }
+        TrustedHandlerArity arity;
+        switch(instruction.sources().size())
+        {
+            case 1:
+                arity = TrustedHandlerArity::Unary;
+                break;
+            case 2:
+                arity = TrustedHandlerArity::Binary;
+                break;
+            case 3:
+                arity = TrustedHandlerArity::Ternary;
+                break;
+            default:
+                emit_unsupported(block, instruction, state);
+                return false;
+        }
+
+        TrustedHandlerTarget handler = cache.trusted_handler.target(arity);
         std::optional<TrustedHandlerMetadata> metadata =
             vm_.trusted_handler_metadata(handler);
         // Compiled frames cannot catch locally yet. Exit before the handler
@@ -604,14 +956,25 @@ namespace cl::jit
             return false;
         }
 
-        assert(instruction.sources().size() == inputs.size());
+        auto arguments = guard_operator_operands(
+            block, instruction, cache,
+            arity == TrustedHandlerArity::Unary ? 1 : 2, state);
+        emit_trusted_handler_call(block, cache, *metadata, arguments, outputs);
+        return true;
+    }
+
+    std::vector<TaggedValueRef> CoreBytecodeTranslator::guard_operator_operands(
+        Block *block, const BytecodeInstruction &instruction,
+        const OperatorInlineCache &cache, size_t guarded_argument_count,
+        State &state)
+    {
         SnapshotRef snapshot =
             emit_snapshot(block, instruction.pc_offset(), state);
         for(size_t index = 0; index < guarded_argument_count; ++index)
         {
             BytecodeValueLocation source = instruction.sources()[index];
             ProgramValueRef value = state_tracker_.value_at(state, source);
-            ShapeKey shape_key = cache->operand_shape_keys[index];
+            ShapeKey shape_key = cache.operand_shape_keys[index];
             if(shape_key.is_inline())
             {
                 emit_inline_tag_guard(block, value, snapshot,
@@ -634,8 +997,7 @@ namespace cl::jit
 
         for(size_t index = 0; index < guarded_argument_count; ++index)
         {
-            ValidityCell *validity =
-                cache->operand_lookup_validity_cells[index];
+            ValidityCell *validity = cache.operand_lookup_validity_cells[index];
             if(validity == nullptr ||
                validity->dependency_mutability() ==
                    ValidityCellDependencyMutability::Immutable)
@@ -651,13 +1013,12 @@ namespace cl::jit
         }
 
         std::vector<TaggedValueRef> arguments;
-        arguments.reserve(inputs.size());
+        arguments.reserve(instruction.sources().size());
         for(BytecodeValueLocation source: instruction.sources())
         {
             arguments.push_back(tagged(state_tracker_.value_at(state, source)));
         }
-        emit_trusted_handler_call(block, *cache, *metadata, arguments, outputs);
-        return true;
+        return arguments;
     }
 
     void CoreBytecodeTranslator::emit_trusted_handler_call(
@@ -1014,12 +1375,11 @@ namespace cl::jit
                 continue;
 
             // A block argument use would prevent side-exit sinking. Keep this
-            // definition separate from the translation state's Uninitialized.
-            if(!snapshot_uninitialized_)
-                snapshot_uninitialized_.emplace(
-                    builder_.emplace_instruction<UninitializedInstruction>(
-                        block));
-            captured[first_temporary + i] = *snapshot_uninitialized_;
+            // definition separate from the translation state's NotPresent.
+            if(!snapshot_not_present_)
+                snapshot_not_present_.emplace(
+                    builder_.emplace_instruction<NotPresentInstruction>(block));
+            captured[first_temporary + i] = *snapshot_not_present_;
         }
 
         return SnapshotRef(builder_.emplace_instruction<SnapshotInstruction>(

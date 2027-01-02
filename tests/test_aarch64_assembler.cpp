@@ -499,6 +499,27 @@ namespace cl::jit
         EXPECT_EQ(0x35ffff27u, instruction_at(code, 7));  // cbnz w7, -28
     }
 
+    TEST(AArch64Assembler, TestBitBranchesRelaxBeyondSigned14BitRange)
+    {
+        constexpr size_t padding_size = 32 * 1024;
+        CacheAndPlatform fixture(16, 2 * padding_size);
+        AArch64MacroAssembler a(AArch64ValuePoolMode::NearLiteral);
+        Label near = a.emitter().make_label();
+        Label far = a.emitter().make_label();
+        a.emitter().resolve(near);
+        a.tbz(XRegister(3), 4, far);
+        a.tbnz(XRegister(5), 63, near);
+        std::vector<std::byte> padding(padding_size);
+        a.emitter().emit_bytes(padding.data(), padding.size());
+        a.emitter().resolve(far);
+        a.emit_ret();
+        auto allocation = take_allocation(a.emitter().finalize(*fixture.cache));
+        const void *code = allocation.writable_code().data();
+        EXPECT_EQ(0x37200043u, instruction_at(code, 0));  // tbnz w3, #4, +8
+        EXPECT_EQ(0x14002002u, instruction_at(code, 1));  // b far
+        EXPECT_EQ(0xb7ffffc5u, instruction_at(code, 2));  // tbnz x5, #63, -8
+    }
+
     TEST(AArch64Assembler, RelaxesDistantCompareAndBranchZero)
     {
         constexpr size_t PaddingSize = 1024 * 1024;

@@ -41,7 +41,7 @@ namespace cl::jit
         AArch64RuntimeTargets side_exit_targets(MachineAddress thunk)
         {
             const MachineAddress unused = MachineAddress::null();
-            return {thunk, {unused, unused}, unused};
+            return {thunk, {unused, unused, unused}, unused};
         }
 
         constexpr PhysicalRegister x(uint8_t number)

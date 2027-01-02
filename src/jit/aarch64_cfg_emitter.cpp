@@ -516,6 +516,57 @@ namespace cl::jit
                                             bytes & 4095);
     }
 
+    static void emit_write_barrier(AArch64MacroAssembler &a,
+                                   Instruction barrier,
+                                   const EffectiveAssignments &assignments,
+                                   MachineAddress remember)
+    {
+        static_assert(value_collectible_ptr_tag == (1u << 4));
+        static_assert(
+            static_cast<uint8_t>(HeapGenerationState::Young) == 1 &&
+            static_cast<uint8_t>(HeapGenerationState::Old) == 2 &&
+            static_cast<uint8_t>(HeapGenerationState::OldRemembered) == 3);
+        constexpr WRegister generation(Scratch0.encoding());
+        const Label done = a.emitter().make_label();
+        static_assert(WriteBarrierInstruction::owner_operand_index ==
+                      WriteBarrierOwnerOnlyInstruction::owner_operand_index);
+        const XRegister owner = gpr(assignments.input(
+            barrier, WriteBarrierInstruction::owner_operand_index));
+        auto check_owner = [&] {
+            a.ldrb(generation, owner, HeapHeader::generation_offset());
+            a.tbnz(Scratch0, 0, done);  // Young or already remembered.
+        };
+        auto check_child = [&] {
+            const XRegister child = gpr(assignments.input(
+                barrier, WriteBarrierInstruction::child_operand_index));
+            a.tbz(child, 4, done);  // Only collectible pointers can be young.
+            a.ldrb(generation, child, HeapHeader::generation_offset());
+            a.tbnz(Scratch0, 1, done);
+        };
+        if(barrier.kind() == InstructionKind::WriteBarrierChildFirst)
+            check_child();
+        check_owner();
+        if(barrier.kind() == InstructionKind::WriteBarrierOwnerFirst)
+            check_child();
+        a.mov(Scratch1, owner);
+        a.bl(remember, Scratch0);
+        a.emitter().resolve(done);
+    }
+
+    static void prepare_slot_address(AArch64MacroAssembler &assembler,
+                                     XRegister &base, int64_t &offset)
+    {
+        if(!aarch64_detail::try_encode_load_store_address(base, offset,
+                                                          sizeof(Value)))
+        {
+            assembler.mov(Scratch0, static_cast<uint64_t>(offset));
+            assembler.emit_arithmetic_reg(ArithmeticOp::Add, Scratch0, base,
+                                          Scratch0);
+            base = Scratch0;
+            offset = 0;
+        }
+    }
+
     static ReferenceMapBindings generate_assembly(
         const ControlFlowGraph &graph, const EffectiveAssignments &assignments,
         const SideExitBindings &bindings, AArch64MacroAssembler &assembler,
@@ -565,7 +616,7 @@ namespace cl::jit
                                            const Block *next_block) {
             switch(CL_JIT_MACHINE_INSTRUCTION_MATCH(instruction))
             {
-                CL_JIT_MACHINE_INSTRUCTION_KIND_CASE(Uninitialized)
+                CL_JIT_MACHINE_INSTRUCTION_KIND_CASE(NotPresent)
                 {
                     // Side exits recover unavailable values too. Define a
                     // valid sentinel rather than expose stale register bits.
@@ -622,16 +673,27 @@ namespace cl::jit
                         gpr(assignments.input(load, load.base_operand_index));
                     XRegister result = gpr(assignments.result(load.id()));
                     int64_t offset = load.byte_offset();
-                    if(!aarch64_detail::try_encode_load_store_address(
-                           base, offset, sizeof(Value)))
-                    {
-                        assembler.mov(Scratch0, static_cast<uint64_t>(offset));
-                        assembler.emit_arithmetic_reg(ArithmeticOp::Add,
-                                                      Scratch0, base, Scratch0);
-                        base = Scratch0;
-                        offset = 0;
-                    }
+                    prepare_slot_address(assembler, base, offset);
                     assembler.ldr(result, base, offset);
+                    break;
+                }
+
+                CL_JIT_MACHINE_INSTRUCTION_KIND_CASE(WriteBarrierChildFirst)
+                CL_JIT_MACHINE_INSTRUCTION_KIND_CASE(WriteBarrierOwnerFirst)
+                CL_JIT_MACHINE_INSTRUCTION_KIND_CASE(WriteBarrierOwnerOnly)
+                emit_write_barrier(assembler, instruction, assignments,
+                                   targets.stubs.remember);
+                break;
+
+                CL_JIT_MACHINE_INSTRUCTION_CASE(StoreTaggedValue, store)
+                {
+                    XRegister base =
+                        gpr(assignments.input(store, store.base_operand_index));
+                    XRegister value = gpr(
+                        assignments.input(store, store.value_operand_index));
+                    int64_t offset = store.byte_offset();
+                    prepare_slot_address(assembler, base, offset);
+                    assembler.str(value, base, offset);
                     break;
                 }
 
@@ -1280,6 +1342,9 @@ namespace cl::jit
                     case InstructionKind::DirectManagedCallWithRefMap:
                     case InstructionKind::IndirectManagedCallWithRefMap:
                     case InstructionKind::PollWithRefMap:
+                    case InstructionKind::WriteBarrierChildFirst:
+                    case InstructionKind::WriteBarrierOwnerFirst:
+                    case InstructionKind::WriteBarrierOwnerOnly:
                     case InstructionKind::BoxF64:
                     case InstructionKind::NoSafepointCall:
                     case InstructionKind::RegisterLoadStack:

@@ -107,10 +107,9 @@ namespace cl::jit
             return result;
         }
 
-        static TransitionInstruction uninitialized()
+        static TransitionInstruction not_present()
         {
-            return TransitionInstruction(
-                TransitionInstructionKind::Uninitialized);
+            return TransitionInstruction(TransitionInstructionKind::NotPresent);
         }
 
         static TransitionInstruction box_f64(TransitionLocation source)
@@ -245,7 +244,7 @@ namespace cl::jit
 
         void emplace_transfer(TransitionLocation destination,
                               TransitionLocation source);
-        TransitionLocation emplace_uninitialized();
+        TransitionLocation emplace_not_present();
         TransitionLocation emplace_box_f64(TransitionLocation source);
         void emplace_resume_interpreter(CodeObject *code_object,
                                         BytecodePCOffset resume_pc_offset);

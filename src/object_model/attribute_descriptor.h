@@ -131,6 +131,12 @@ namespace cl
         StorageLocation storage_location;
         Value constant_or_getter;  // Interpreted according to kind.
 
+        constexpr bool splits_method_binding() const
+        {
+            return kind == AttributeReadPlanKind::BindFunctionReceiver ||
+                   kind == AttributeReadPlanKind::StaticMethodGet;
+        }
+
         constexpr bool is_data_descriptor_get() const
         {
             return kind == AttributeReadPlanKind::DataDescriptorGet ||

@@ -65,6 +65,12 @@ namespace cl::jit
                                 uint8_t(value_boolean_tag));
         }
 
+        static constexpr TaggedValueClass not_present()
+        {
+            return masked_equal(uint8_t(value_tag_mask),
+                                uint8_t(value_not_present));
+        }
+
         static constexpr TaggedValueClass smi_or_boolean()
         {
             return masked_equal(uint8_t(value_not_smi_or_boolean_mask), 0);

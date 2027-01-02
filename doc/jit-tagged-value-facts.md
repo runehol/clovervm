@@ -172,6 +172,7 @@ public:
 
     static constexpr TaggedValueClass smi();
     static constexpr TaggedValueClass boolean();
+    static constexpr TaggedValueClass not_present();
     static constexpr TaggedValueClass smi_or_boolean();
     static constexpr TaggedValueClass any_inline();
     static constexpr TaggedValueClass pointer();
@@ -207,6 +208,7 @@ The named classes are:
 ```text
 SMI          MaskedEqual(value_tag_mask, 0)
 Boolean      MaskedEqual(value_tag_mask, value_boolean_tag)
+NotPresent   MaskedEqual(value_tag_mask, value_not_present)
 SMIOrBoolean MaskedEqual(value_not_smi_or_boolean_mask, 0)
 AnyInline    MaskedEqual(value_ptr_mask, 0)
 Pointer      MaskedNonZero(value_ptr_mask)
@@ -282,7 +284,8 @@ second component handled directly by `TaggedValueSet` lattice operations.
 
 Instruction results establish facts as follows:
 
-- constants establish their exact low tag;
+- constants establish their exact low tag. `NotPresent` has the exact tag of
+  `Value::not_present()`.
 - SMI arithmetic and logical operations produce the SMI set;
 - identity and ordinary comparison operations produce the Boolean set;
 - `BoxF64` produces the pointer set with the exact builtin-float shape;

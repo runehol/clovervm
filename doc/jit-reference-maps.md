@@ -30,7 +30,7 @@ uses a two-word record. [Side exits](jit-side-exit-lowering.md) reconstruct Pyth
 state. A reference map needs no variable names, interpreter destinations
 or boxing recipes. A value needed only by a later side exit still counts
 as live. The [bytecode translator](../src/jit/core_bytecode_translator.cpp)
-replaces dead temporaries in snapshots with `Uninitialized`, so recovery
+replaces dead temporaries in snapshots with `NotPresent`, so recovery
 does not keep their former values live. The [transition executor](jit-transition-program.md) runs
 without safepoints.
 
@@ -183,7 +183,7 @@ is visible before lowering assigns a reference map ID.
 Core has [two managed call families](../src/jit/instruction.def).
 Their arguments are already adapted to the target's parameter order.
 [Positional call translation](#specialization-before-core) supplies the
-guarded callable as the first operand of both Core forms. It keeps the
+guarded callable as the `dispatch_key` operand of both Core forms. It keeps the
 guards live even when the selected target needs no function register.
 
 The direct call’s `compiled_target` attribute holds a resolved
@@ -203,19 +203,19 @@ The examples pair each Core call with its lowered form.
 The native call has two possible lowered forms.
 Parentheses contain value operands and braces contain attributes.
 Each managed form has its own [instruction family](jit-instruction-representation.md).
-Lowering drops `callable` from both calls. Only the indirect form keeps
+Lowering drops `dispatch_key` from both calls. Only the indirect form keeps
 a fixed `function` operand before its variadic arguments. A class call
 can guard a class and dispatch through a separate constructor thunk.
 In both cases `arguments()[0]` denotes the first adapted argument when
 present. An indirect call with no arguments still takes the function.
 
 ```text
-DirectManagedCall(callable, args...)
+DirectManagedCall(dispatch_key, args...)
     { compiled_target, interpreter_return_pc_offset }
 DirectManagedCallWithRefMap(args...)
     { compiled_target, interpreter_return_pc_offset, reference_map_id }
 
-IndirectManagedCall(callable, function, args...)
+IndirectManagedCall(dispatch_key, function, args...)
     { interpreter_return_pc_offset }
 IndirectManagedCallWithRefMap(function, args...)
     { interpreter_return_pc_offset, reference_map_id }
@@ -925,9 +925,9 @@ identity function still emits a single `ret`.
 ### Specialization before Core
 
 The [Core translator](jit-compiler-and-ir.md#guarded-positional-calls)
-uses the inline cache at `CallPositional` when arguments already match
-the target signature. A guard failure recovers the original call operands
-at the call bytecode. Once the call starts, its continuation map describes
+uses the inline cache at `CallPositional` and `CallMethodPositional` to
+select the target and fold missing defaults. A guard failure recovers the
+original operands at the call bytecode. Once the call starts, its map describes
 the caller's live roots. Resuming the call bytecode at that point would
 repeat the invocation.
 

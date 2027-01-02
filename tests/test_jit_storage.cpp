@@ -33,7 +33,8 @@ namespace cl::jit
             TrustedHandlerEffects::MayEnterSafepoint;
         constexpr EffectProfile jit_only =
             EffectProfile::SideExit | EffectProfile::ControlFlow |
-            EffectProfile::TerminateBlock | EffectProfile::MachineState;
+            EffectProfile::TerminateBlock | EffectProfile::MachineState |
+            EffectProfile::GCState;
         EXPECT_EQ(EffectProfile::Allocate |
                       EffectProfile::MutateExistingObjects |
                       EffectProfile::MayRaise | EffectProfile::CallPython |
@@ -738,8 +739,7 @@ namespace cl::jit
         EXPECT_EQ(InstructionKind::Snapshot, SnapshotInstruction::Kind);
         EXPECT_EQ(InstructionKind::ExitToInterpreter,
                   ExitToInterpreterInstruction::Kind);
-        EXPECT_EQ(InstructionKind::Uninitialized,
-                  UninitializedInstruction::Kind);
+        EXPECT_EQ(InstructionKind::NotPresent, NotPresentInstruction::Kind);
         EXPECT_EQ(InstructionKind::ResumeInInterpreter,
                   ResumeInInterpreterInstruction::Kind);
         EXPECT_EQ(InstructionKind::ResumeInInterpreterWithSideExit,
@@ -783,9 +783,9 @@ namespace cl::jit
         EXPECT_EQ(ResultClass::Snapshot, SnapshotInstruction::Result);
         EXPECT_EQ(ValueRepresentation::None,
                   SnapshotInstruction::Representation);
-        EXPECT_EQ(ResultClass::ProgramValue, UninitializedInstruction::Result);
+        EXPECT_EQ(ResultClass::ProgramValue, NotPresentInstruction::Result);
         EXPECT_EQ(ValueRepresentation::TaggedValue,
-                  UninitializedInstruction::Representation);
+                  NotPresentInstruction::Representation);
         constexpr EffectProfile side_exit_control_flow =
             EffectProfile::SideExit | EffectProfile::ControlFlow;
         EXPECT_EQ(side_exit_control_flow,
@@ -836,11 +836,11 @@ namespace cl::jit
         EXPECT_FALSE(f64.operands_are_indirect());
         EXPECT_EQ(f64, f64.as<ConstF64Instruction>());
 
-        UninitializedInstruction uninitialized =
-            builder.make_instruction<UninitializedInstruction>();
-        EXPECT_EQ(InstructionKind::Uninitialized, uninitialized.kind());
-        EXPECT_EQ(0u, uninitialized.operand_count());
-        EXPECT_FALSE(uninitialized.operands_are_indirect());
+        NotPresentInstruction not_present =
+            builder.make_instruction<NotPresentInstruction>();
+        EXPECT_EQ(InstructionKind::NotPresent, not_present.kind());
+        EXPECT_EQ(0u, not_present.operand_count());
+        EXPECT_FALSE(not_present.operands_are_indirect());
     }
 
     TEST(JitInstructionConstruction, ResolvesPooledAttributesAfterStorageGrowth)
@@ -1144,7 +1144,8 @@ namespace cl::jit
         EXPECT_TRUE(call.operands_are_indirect());
         EXPECT_FALSE(call.has_reference_map());
         EXPECT_EQ(23u, call.slot(0));
-        EXPECT_EQ(callable.instruction_id(), call.callable().instruction_id());
+        EXPECT_EQ(callable.instruction_id(),
+                  call.dispatch_key().instruction_id());
         EXPECT_EQ(2u, call_without_arguments.operand_count());
         EXPECT_TRUE(call_without_arguments.arguments().empty());
         EXPECT_EQ(function.instruction_id(),

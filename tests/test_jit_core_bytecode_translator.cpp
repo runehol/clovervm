@@ -3,6 +3,7 @@
 
 #include "builtin_types/module_object.h"
 #include "bytecode/code_object_builder.h"
+#include "compiler/codegen.h"
 #include "jit/compilation_session.h"
 #include "jit/control_flow_graph.h"
 #include "jit/core_ir_optimization.h"
@@ -23,6 +24,7 @@
 #include <cstdint>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace cl::jit
@@ -130,7 +132,7 @@ namespace cl::jit
             entry->instruction_at(entry->instructions().size() - 1)
                 .as<ReturnInstruction>();
         auto unavailable =
-            instructions_of_kind(entry, InstructionKind::Uninitialized);
+            instructions_of_kind(entry, InstructionKind::NotPresent);
         ASSERT_EQ(3u, unavailable.size());
         EXPECT_EQ(unavailable.back().id(),
                   result.return_value().instruction_id());
@@ -287,8 +289,7 @@ namespace cl::jit
                     .as<InlineTagGuardWithSideExitInstruction>()
                     .side_exit_region());
         ASSERT_EQ(2u, region.instruction_ids().size());
-        EXPECT_EQ(InstructionKind::Uninitialized,
-                  region.instruction_at(0).kind());
+        EXPECT_EQ(InstructionKind::NotPresent, region.instruction_at(0).kind());
         ExitToInterpreterInstruction exit =
             region.instruction_at(1).as<ExitToInterpreterInstruction>();
         EXPECT_EQ(region.instruction_at(0).id(),
@@ -1066,7 +1067,11 @@ namespace cl::jit
             OperatorInlineCache::trusted_handler_call(
                 float_shape_key, ShapeKey{},
                 TrustedResolution::call_trusted(test_translated_unary_handler),
-                nullptr, nullptr);
+                fixture.context.vm()
+                    .float_class()
+                    ->get_or_create_mro_shape_and_contents_validity_cell(
+                        fixture.context.thread()),
+                nullptr);
 
         CoreBytecodeTranslator translator(fixture.context.vm(), *code_object,
                                           fixture.graph_builder);
@@ -1123,7 +1128,11 @@ namespace cl::jit
             OperatorInlineCache::trusted_handler_call(
                 float_shape_key, ShapeKey{},
                 TrustedResolution::call_trusted(test_translated_unary_handler),
-                nullptr, nullptr);
+                fixture.context.vm()
+                    .float_class()
+                    ->get_or_create_mro_shape_and_contents_validity_cell(
+                        fixture.context.thread()),
+                nullptr);
 
         CoreBytecodeTranslator translator(fixture.context.vm(), *code_object,
                                           fixture.graph_builder);
@@ -1269,7 +1278,11 @@ namespace cl::jit
             OperatorInlineCache::trusted_handler_call(
                 ShapeKey::from_value(Value::from_smi(2)), ShapeKey{},
                 TrustedResolution::call_trusted(test_translated_unary_handler),
-                nullptr, nullptr);
+                fixture.context.vm()
+                    .int_class()
+                    ->get_or_create_mro_shape_and_contents_validity_cell(
+                        fixture.context.thread()),
+                nullptr);
 
         CoreBytecodeTranslator translator(fixture.context.vm(), *code,
                                           fixture.graph_builder);
@@ -1315,7 +1328,11 @@ namespace cl::jit
             OperatorInlineCache::trusted_handler_call(
                 ShapeKey::from_value(Value::from_smi(2)), ShapeKey{},
                 TrustedResolution::call_trusted(test_translated_unary_handler),
-                nullptr, nullptr);
+                fixture.context.vm()
+                    .int_class()
+                    ->get_or_create_mro_shape_and_contents_validity_cell(
+                        fixture.context.thread()),
+                nullptr);
         code_object->inline_caches.operator_caches[1] =
             OperatorInlineCache::trusted_handler_call(
                 ShapeKey::from_value(Value::from_smi(3)),
@@ -1868,6 +1885,19 @@ namespace cl::jit
                 thread->run_clovervm_code_object(code).is_exception_marker());
         }
 
+        void execute_trusted(const wchar_t *source)
+        {
+            module = context.make_test_module_object(
+                context.vm().get_or_create_interned_string_value(L"<special>"),
+                context.vm().global_builtins_module().raw_value());
+            auto code = thread->compile_in_module(
+                source, StartRule::File, module.get(),
+                LanguageMode::TrustedCloverExtensions);
+            ASSERT_TRUE(code.has_value());
+            ASSERT_FALSE(thread->run_clovervm_code_object(code.value())
+                             .is_exception_marker());
+        }
+
         CodeObject *code_for(const wchar_t *name)
         {
             Value function = module->get_own_property(
@@ -1936,6 +1966,542 @@ builtin()
                       instructions_of_kind(
                           entry, InstructionKind::ValidityCellGuardWithSideExit)
                           .size());
+        }
+    }
+
+    TEST_F(WarmCacheTranslationTest, LoadMethodRecoversPairAtMethodCall)
+    {
+        ASSERT_NO_FATAL_FAILURE(execute(LR"(
+def free(): return 42
+class A:
+    def method(self): return 5
+    static = staticmethod(free)
+a = A()
+a.own = free
+def bound(obj): return obj.method()
+def static_call(obj): return obj.static()
+def own(obj): return obj.own()
+def constant(obj): return obj.__class__()
+bound(a)
+static_call(a)
+own(a)
+constant(a)
+)"));
+        for(const wchar_t *name:
+            {L"bound", L"static_call", L"own", L"constant"})
+        {
+            SCOPED_TRACE(name);
+            CodeObject *code = code_for(name);
+            const auto &plan =
+                code->inline_caches.attribute_read_caches.at(0).plan;
+            ControlFlowGraph *graph = translate(name);
+            Block *entry = graph->normal_entry_block();
+            auto cells =
+                instructions_of_kind(entry, InstructionKind::ValidityCellGuard);
+            // A constructor call may guard a second validity cell.
+            ASSERT_FALSE(cells.empty());
+            auto cell = cells.front().as<ValidityCellGuardInstruction>();
+            auto before = session.storage()
+                              ->instruction(cell.snapshot().instruction_id())
+                              .as<SnapshotInstruction>();
+            EXPECT_EQ(Bytecode::LoadMethod,
+                      decode_instruction(*code, before.resume_pc_offset())
+                          .semantic_opcode());
+            auto guards =
+                instructions_of_kind(entry, InstructionKind::ValueGuard);
+            ASSERT_EQ(1u, guards.size());
+            auto guard = guards.front().as<ValueGuardInstruction>();
+            auto after = session.storage()
+                             ->instruction(guard.snapshot().instruction_id())
+                             .as<SnapshotInstruction>();
+            BytecodeInstruction call =
+                decode_instruction(*code, after.resume_pc_offset());
+            ASSERT_EQ(Bytecode::CallMethodPositional, call.semantic_opcode());
+            const BytecodeStateOrder &order = *graph->bytecode_state_order();
+            auto values = after.captured_values();
+            auto callable = values[order.position_for(call.sources()[0])];
+            auto self = values[order.position_for(call.sources()[1])];
+            if(plan.kind == AttributeReadPlanKind::BindFunctionReceiver)
+                EXPECT_EQ(cell.id(), self.instruction_id());
+            else
+                EXPECT_EQ(InstructionKind::NotPresent,
+                          session.storage()
+                              ->instruction(self.instruction_id())
+                              .kind());
+            constexpr size_t acc = BytecodeStateOrder::AccumulatorPosition;
+            EXPECT_EQ(plan.splits_method_binding()
+                          ? before.captured_values()[acc].instruction_id()
+                          : callable.instruction_id(),
+                      values[acc].instruction_id());
+        }
+    }
+
+    TEST_F(WarmCacheTranslationTest,
+           MethodCallUsesCachedArityAndElidesReceiverGuard)
+    {
+        ASSERT_NO_FATAL_FAILURE(execute(LR"(
+def free(x, y): return x
+class A:
+    def method(self, x, y): return y
+    static = staticmethod(free)
+a = A()
+a.own = free
+def bound(obj, x, y): return obj.method(y, x)
+def static_call(obj, x, y): return obj.static(y, x)
+def own(obj, x, y): return obj.own(y, x)
+bound(a, 1, 2)
+static_call(a, 1, 2)
+own(a, 1, 2)
+)"));
+        for(const wchar_t *name: {L"bound", L"static_call", L"own"})
+        {
+            SCOPED_TRACE(name);
+            const bool bound = std::wstring_view(name) == L"bound";
+            ControlFlowGraph *graph = translate(name);
+            Block *entry = graph->normal_entry_block();
+            auto tags =
+                instructions_of_kind(entry, InstructionKind::InlineTagGuard);
+            auto identities =
+                instructions_of_kind(entry, InstructionKind::ValueGuard);
+            ASSERT_EQ(1u, tags.size());
+            ASSERT_EQ(1u, identities.size());
+            auto receiver = tags.front().as<InlineTagGuardInstruction>();
+            auto identity = identities.front().as<ValueGuardInstruction>();
+            EXPECT_EQ(bound ? TaggedValueClass::pointer()
+                            : TaggedValueClass::not_present(),
+                      receiver.expected_class());
+            EXPECT_EQ(identity.snapshot().instruction_id(),
+                      receiver.snapshot().instruction_id());
+            auto original_receiver = receiver.value().instruction_id();
+            ASSERT_TRUE(optimize_core_ir(session, *graph));
+            EXPECT_TRUE(
+                instructions_of_kind(entry, InstructionKind::InlineTagGuard)
+                    .empty());
+            auto calls = instructions_of_kind(
+                entry, InstructionKind::IndirectManagedCall);
+            ASSERT_EQ(1u, calls.size());
+            auto call = calls.front().as<IndirectManagedCallInstruction>();
+            auto args = call.arguments();
+            ASSERT_EQ(bound ? 3u : 2u, args.size());
+            if(bound)
+                EXPECT_EQ(original_receiver, args[0].instruction_id());
+            EXPECT_EQ(entry->parameter_at(2).id(),
+                      args[args.size() - 2].instruction_id());
+            EXPECT_EQ(entry->parameter_at(1).id(),
+                      args[args.size() - 1].instruction_id());
+        }
+    }
+
+    TEST_F(WarmCacheTranslationTest,
+           FoldsOnlyOmittedDefaultsAfterReceiverBinding)
+    {
+        ASSERT_NO_FATAL_FAILURE(execute(LR"(
+def free(x, y=10, z=20, *, flag=30): return x
+class A:
+    def method(self, x, y=10, z=20, *, flag=30): return x
+    static = staticmethod(free)
+def ordinary(fn, x, y): return fn(y, x)
+def bound(obj, x, y): return obj.method(y, x)
+def static_call(obj, x, y): return obj.static(y, x)
+ordinary(free, 1, 2)
+bound(A(), 1, 2)
+static_call(A(), 1, 2)
+)"));
+        for(const wchar_t *name: {L"ordinary", L"bound", L"static_call"})
+        {
+            SCOPED_TRACE(name);
+            ControlFlowGraph *graph = translate(name);
+            ASSERT_TRUE(optimize_core_ir(session, *graph));
+            Block *entry = graph->normal_entry_block();
+            auto calls = instructions_of_kind(
+                entry, InstructionKind::IndirectManagedCall);
+            ASSERT_EQ(1u, calls.size());
+            auto args =
+                calls.front().as<IndirectManagedCallInstruction>().arguments();
+            const size_t first = std::wstring_view(name) == L"bound" ? 1 : 0;
+            ASSERT_EQ(first + 4, args.size());
+            EXPECT_EQ(entry->parameter_at(2).id(),
+                      args[first].instruction_id());
+            EXPECT_EQ(entry->parameter_at(1).id(),
+                      args[first + 1].instruction_id());
+            auto constant = [&](size_t index) {
+                return session.storage()
+                    ->instruction(args[index].instruction_id())
+                    .as<ConstInstruction>()
+                    .constant();
+            };
+            EXPECT_EQ(Value::from_smi(20), constant(first + 2));
+            EXPECT_EQ(Value::from_smi(30), constant(first + 3));
+        }
+    }
+
+    TEST_F(WarmCacheTranslationTest, SpecialMethodsGuardOnlyManagedReceiver)
+    {
+        ASSERT_NO_FATAL_FAILURE(execute_trusted(LR"(
+class A:
+    def f(self, x=1, y=2, z=3): return z
+def zero(o): return __clover_call_special__(o, "f", TypeError, "missing")
+def one(o, x): return __clover_call_special__(o, "f", TypeError, "missing", x)
+def two(o, x, y): return __clover_call_special__(o, "f", TypeError, "missing", x, y)
+def three(o, x, y, z): return __clover_call_special__(o, "f", TypeError, "missing", x, y, z)
+a = A()
+zero(a)
+one(a, 4)
+two(a, 4, 5)
+three(a, 4, 5, 6)
+)"));
+        constexpr std::array names{L"zero", L"one", L"two", L"three"};
+        for(size_t count = 0; count < names.size(); ++count)
+        {
+            SCOPED_TRACE(count);
+            Block *entry = translate(names[count])->normal_entry_block();
+            auto calls = instructions_of_kind(
+                entry, InstructionKind::IndirectManagedCall);
+            ASSERT_EQ(1u, calls.size());
+            auto call = calls.front().as<IndirectManagedCallInstruction>();
+            EXPECT_EQ(InstructionKind::ValidityCellGuard,
+                      session.storage()
+                          ->instruction(call.dispatch_key().instruction_id())
+                          .kind());
+            ASSERT_EQ(4u, call.arguments().size());
+            EXPECT_EQ(call.dispatch_key().instruction_id(),
+                      call.arguments()[0].instruction_id());
+            for(size_t i = 1; i <= count; ++i)
+                EXPECT_EQ(entry->parameter_at(i).id(),
+                          call.arguments()[i].instruction_id());
+            for(size_t i = count + 1; i < 4; ++i)
+                EXPECT_EQ(
+                    Value::from_smi(i),
+                    session.storage()
+                        ->instruction(call.arguments()[i].instruction_id())
+                        .as<ConstInstruction>()
+                        .constant());
+        }
+    }
+
+    TEST_F(WarmCacheTranslationTest, SpecialMethodsSelectTrustedHandlerByArity)
+    {
+        ASSERT_NO_FATAL_FAILURE(execute_trusted(LR"(
+def unary(o): return __clover_call_special__(o, "__neg__", TypeError, "missing")
+def binary(o, k): return __clover_call_special__(o, "__getitem__", TypeError, "missing", k)
+def ternary(o, k, v): return __clover_call_special__(o, "__setitem__", TypeError, "missing", k, v)
+unary(1.5)
+binary(bytearray(1), 0)
+ternary(bytearray(1), 0, 42)
+)"));
+        EXPECT_EQ(
+            1u, instructions_of_kind(translate(L"unary")->normal_entry_block(),
+                                     InstructionKind::NegF64)
+                    .size());
+        for(const wchar_t *name: {L"binary", L"ternary"})
+        {
+            auto calls =
+                instructions_of_kind(translate(name)->normal_entry_block(),
+                                     InstructionKind::NativeCall);
+            ASSERT_EQ(1u, calls.size());
+            EXPECT_EQ(
+                std::wstring_view(name) == L"binary" ? 2u : 3u,
+                calls.front().as<NativeCallInstruction>().arguments().size());
+        }
+    }
+
+    TEST_F(WarmCacheTranslationTest,
+           SingleStepOperatorsCallCachedPythonFunctions)
+    {
+        ASSERT_NO_FATAL_FAILURE(execute(LR"(
+class A:
+    def __neg__(self): return 1
+    def __pos__(self): return 2
+    def __invert__(self): return 3
+    def __getitem__(self, key): return key
+    def __setitem__(self, key, value): pass
+    def __delitem__(self, key): pass
+    def __contains__(self, key): return True
+def neg(o): return -o
+def pos(o): return +o
+def invert(o): return ~o
+def get(o, k): return o[k]
+def store(o, k, v): o[k] = v
+def delete(o, k): del o[k]
+def contains(o, k): return k in o
+a = A()
+neg(a)
+pos(a)
+invert(a)
+get(a, 1)
+store(a, 1, 2)
+delete(a, 1)
+contains(a, 1)
+)"));
+        for(const wchar_t *name: {L"neg", L"pos", L"invert", L"get", L"store",
+                                  L"delete", L"contains"})
+        {
+            SCOPED_TRACE(name);
+            Block *entry = translate(name)->normal_entry_block();
+            auto calls = instructions_of_kind(
+                entry, InstructionKind::IndirectManagedCall);
+            ASSERT_EQ(1u, calls.size());
+            auto call = calls.front().as<IndirectManagedCallInstruction>();
+            ASSERT_EQ(code_for(name)->inline_caches.operator_caches[0].n_args,
+                      call.arguments().size());
+            EXPECT_EQ(call.dispatch_key().instruction_id(),
+                      call.arguments()[0].instruction_id());
+            if(call.arguments().size() == 3)
+                EXPECT_EQ(entry->parameter_at(2).id(),
+                          call.arguments()[2].instruction_id());
+        }
+    }
+
+    TEST_F(WarmCacheTranslationTest, ResumesBeforeMultiStepPythonOperators)
+    {
+        ASSERT_NO_FATAL_FAILURE(execute(LR"(
+class A:
+    def __add__(self, other): return NotImplemented
+class B:
+    def __radd__(self, other): return 42
+def add(x, y): return x + y
+add(A(), B())
+)"));
+        Block *entry = translate(L"add")->normal_entry_block();
+        EXPECT_TRUE(
+            instructions_of_kind(entry, InstructionKind::IndirectManagedCall)
+                .empty());
+        auto exits =
+            instructions_of_kind(entry, InstructionKind::ResumeInInterpreter);
+        ASSERT_EQ(1u, exits.size());
+        auto resume = exits.front().as<ResumeInInterpreterInstruction>();
+        auto snapshot = session.storage()
+                            ->instruction(resume.snapshot().instruction_id())
+                            .as<SnapshotInstruction>();
+        EXPECT_EQ(Bytecode::Add, decode_instruction(*code_for(L"add"),
+                                                    snapshot.resume_pc_offset())
+                                     .semantic_opcode());
+    }
+
+    TEST_F(WarmCacheTranslationTest, FoldsDefaultsFromConstructorThunk)
+    {
+        ASSERT_NO_FATAL_FAILURE(execute(LR"(
+class C:
+    def __init__(self, x=41): self.x = x
+def caller(cls): return cls()
+caller(C)
+)"));
+        Block *entry = translate(L"caller")->normal_entry_block();
+        auto calls =
+            instructions_of_kind(entry, InstructionKind::IndirectManagedCall);
+        ASSERT_EQ(1u, calls.size());
+        auto call = calls.front().as<IndirectManagedCallInstruction>();
+        ASSERT_EQ(1u, call.arguments().size());
+        auto value = session.storage()->instruction(
+            call.arguments()[0].instruction_id());
+        ASSERT_EQ(InstructionKind::Const, value.kind());
+        EXPECT_EQ(Value::from_smi(41), value.as<ConstInstruction>().constant());
+    }
+
+    TEST_F(WarmCacheTranslationTest, MethodCallDefersAdaptationAndLocalCatch)
+    {
+        ASSERT_NO_FATAL_FAILURE(execute(LR"(
+class A:
+    def variadic(self, *args): return args
+    def plain(self): return 2
+def variadic(obj): return obj.variadic()
+def protected(obj):
+    try: return obj.plain()
+    except ValueError: return 3
+a = A()
+variadic(a)
+protected(a)
+)"));
+        for(const wchar_t *name: {L"variadic", L"protected"})
+        {
+            SCOPED_TRACE(name);
+            Block *entry = translate(name)->normal_entry_block();
+            auto resumes = instructions_of_kind(
+                entry, InstructionKind::ResumeInInterpreter);
+            ASSERT_EQ(1u, resumes.size());
+            auto resume = resumes.front().as<ResumeInInterpreterInstruction>();
+            auto snapshot =
+                session.storage()
+                    ->instruction(resume.snapshot().instruction_id())
+                    .as<SnapshotInstruction>();
+            EXPECT_EQ(
+                Bytecode::CallMethodPositional,
+                decode_instruction(*code_for(name), snapshot.resume_pc_offset())
+                    .semantic_opcode());
+        }
+    }
+
+    TEST_F(WarmCacheTranslationTest, UnsupportedMethodReadsResumeAtLoad)
+    {
+        ASSERT_NO_FATAL_FAILURE(execute(LR"(
+def free(): return 5
+class A:
+    static = staticmethod(free)
+    prop = property(lambda self: free)
+a = A()
+def cold(obj): return obj.static()
+def getter(obj): return obj.prop()
+def value(obj): return obj.static
+getter(a)
+value(a)
+)"));
+        for(const wchar_t *name: {L"cold", L"getter", L"value"})
+        {
+            SCOPED_TRACE(name);
+            Block *entry = translate(name)->normal_entry_block();
+            auto resumes = instructions_of_kind(
+                entry, InstructionKind::ResumeInInterpreter);
+            ASSERT_EQ(1u, resumes.size());
+            auto resume = resumes.front().as<ResumeInInterpreterInstruction>();
+            auto snapshot =
+                session.storage()
+                    ->instruction(resume.snapshot().instruction_id())
+                    .as<SnapshotInstruction>();
+            EXPECT_EQ(
+                std::wstring_view(name) == L"value" ? Bytecode::LoadAttr
+                                                    : Bytecode::LoadMethod,
+                decode_instruction(*code_for(name), snapshot.resume_pc_offset())
+                    .semantic_opcode());
+        }
+    }
+
+    TEST_F(WarmCacheTranslationTest, AttributeReadGuardsShapeAndLookupAtLoad)
+    {
+        ASSERT_NO_FATAL_FAILURE(execute(LR"(
+class A:
+    shared = 17
+    def method(self): return 5
+a = A()
+a.x = 42
+def own(obj): return obj.x
+def inherited(obj): return obj.shared
+def constant(obj): return obj.__class__
+def cold(obj): return obj.x
+def bound(obj): return obj.method
+own(a)
+inherited(a)
+constant(a)
+bound(a)
+)"));
+        for(const wchar_t *name: {L"own", L"inherited", L"constant"})
+        {
+            SCOPED_TRACE(name);
+            CodeObject *code = code_for(name);
+            const auto &cache = code->inline_caches.attribute_read_caches.at(0);
+            ControlFlowGraph *graph = translate(name);
+            ASSERT_TRUE(optimize_core_ir(session, *graph));
+            Block *entry = graph->normal_entry_block();
+            auto shapes = instructions_of_kind(
+                entry, InstructionKind::PointerAndShapeGuard);
+            auto cells =
+                instructions_of_kind(entry, InstructionKind::ValidityCellGuard);
+            ASSERT_EQ(1u, shapes.size());
+            ASSERT_EQ(1u, cells.size());
+            auto shape = shapes.front().as<ShapeGuardInstruction>();
+            auto cell = cells.front().as<ValidityCellGuardInstruction>();
+            EXPECT_EQ(cache.receiver_shape, shape.expected_shape());
+            EXPECT_EQ(cache.lookup_validity_cell, cell.validity());
+            EXPECT_EQ(shape.snapshot().instruction_id(),
+                      cell.snapshot().instruction_id());
+            auto snapshot = session.storage()
+                                ->instruction(shape.snapshot().instruction_id())
+                                .as<SnapshotInstruction>();
+            EXPECT_EQ(Bytecode::LoadAttr,
+                      decode_instruction(*code, snapshot.resume_pc_offset())
+                          .semantic_opcode());
+            EXPECT_TRUE(instructions_of_kind(
+                            entry, InstructionKind::ResumeInInterpreter)
+                            .empty());
+            if(cache.plan.kind == AttributeReadPlanKind::ReceiverSlot)
+            {
+                InstructionKind kind =
+                    cache.plan.storage_location.kind == StorageKind::Inline
+                        ? InstructionKind::LoadInlineSlot
+                        : InstructionKind::LoadOverflowSlot;
+                auto loads = instructions_of_kind(entry, kind);
+                ASSERT_EQ(1u, loads.size());
+                EXPECT_EQ(cache.plan.storage_location.physical_idx,
+                          loads.front().as<LoadSlotInstruction>().slot_index());
+            }
+        }
+        for(const wchar_t *name: {L"cold", L"bound"})
+        {
+            Block *entry = translate(name)->normal_entry_block();
+            EXPECT_EQ(1u, instructions_of_kind(
+                              entry, InstructionKind::ResumeInInterpreter)
+                              .size());
+        }
+    }
+
+    TEST_F(WarmCacheTranslationTest, AttributeStoreProtectsPhysicalOwner)
+    {
+        ASSERT_NO_FATAL_FAILURE(execute(LR"(
+class A:
+    shared = 0
+a = A()
+a.x = 1
+for i in range(32):
+    setattr(a, "pad" + str(i), i)
+a.last = 2
+def first(obj, v): obj.x = v
+def last(obj, v): obj.last = v
+def cold(obj, v): obj.x = v
+def add(obj, v): obj.new = v
+def on_class(obj, v): obj.shared = v
+on_class(A, 3)
+add(A(), 4)
+first(a, 5)
+last(a, 6)
+)"));
+        for(const wchar_t *name: {L"first", L"last"})
+        {
+            SCOPED_TRACE(name);
+            CodeObject *code = code_for(name);
+            const auto &cache =
+                code->inline_caches.attribute_mutation_caches.at(0);
+            auto *graph = translate(name);
+            ASSERT_TRUE(optimize_core_ir(session, *graph));
+            Block *entry = graph->normal_entry_block();
+            bool overflow = cache.plan.storage_kind == StorageKind::Overflow;
+            EXPECT_EQ(std::wstring_view(name) == L"last", overflow);
+            auto stores = instructions_of_kind(
+                entry, overflow ? InstructionKind::StoreOverflowSlot
+                                : InstructionKind::StoreInlineSlot);
+            ASSERT_EQ(1u, stores.size());
+            auto store = stores.front().as<StoreSlotInstruction>();
+            EXPECT_EQ(cache.plan.physical_idx, store.slot_index());
+            auto definition = [&](TaggedValueRef v) {
+                return session.storage()->instruction(v.instruction_id());
+            };
+            auto barrier = definition(store.base())
+                               .as<WriteBarrierChildFirstInstruction>();
+            EXPECT_EQ(store.value().instruction_id(),
+                      barrier.child().instruction_id());
+            Instruction owner = definition(barrier.owner());
+            if(overflow)
+                owner = definition(
+                    owner.as<LoadOverflowStorageInstruction>().base());
+            auto cell = owner.as<ValidityCellGuardInstruction>();
+            auto shape =
+                definition(cell.value()).as<PointerAndShapeGuardInstruction>();
+            EXPECT_EQ(cache.receiver_shape, shape.expected_shape());
+            EXPECT_EQ(cache.lookup_validity_cell, cell.validity());
+            EXPECT_EQ(shape.snapshot().instruction_id(),
+                      cell.snapshot().instruction_id());
+            auto snapshot = session.storage()
+                                ->instruction(cell.snapshot().instruction_id())
+                                .as<SnapshotInstruction>();
+            EXPECT_EQ(Bytecode::StoreAttr,
+                      decode_instruction(*code, snapshot.resume_pc_offset())
+                          .semantic_opcode());
+        }
+        for(const wchar_t *name: {L"cold", L"add", L"on_class"})
+        {
+            SCOPED_TRACE(name);
+            Block *entry = translate(name)->normal_entry_block();
+            EXPECT_EQ(1u, instructions_of_kind(
+                              entry, InstructionKind::ResumeInInterpreter)
+                              .size());
         }
     }
 
@@ -2012,11 +2578,11 @@ closed(inner, 1, 2)
                 entry, InstructionKind::IndirectManagedCall);
             ASSERT_EQ(1u, calls.size());
             auto call = calls.front().as<IndirectManagedCallInstruction>();
-            EXPECT_EQ(call.callable().instruction_id(),
+            EXPECT_EQ(call.dispatch_key().instruction_id(),
                       call.function().instruction_id());
             EXPECT_EQ(InstructionKind::ValueGuard,
                       session.storage()
-                          ->instruction(call.callable().instruction_id())
+                          ->instruction(call.dispatch_key().instruction_id())
                           .kind());
         };
         check_indirect(L"caller");
@@ -2036,7 +2602,7 @@ closed(inner, 1, 2)
         ASSERT_EQ(1u, guards.size());
         ASSERT_EQ(1u, calls.size());
         auto call = calls.front().as<DirectManagedCallInstruction>();
-        EXPECT_EQ(guards.front().id(), call.callable().instruction_id());
+        EXPECT_EQ(guards.front().id(), call.dispatch_key().instruction_id());
         EXPECT_EQ(target.get(), call.compiled_target());
         ASSERT_EQ(2u, call.arguments().size());
         EXPECT_EQ(entry->parameter_at(2).id(),
@@ -2081,7 +2647,7 @@ caller(C)
             return session.storage()->instruction(ref.instruction_id());
         };
         auto validity =
-            definition(call.callable()).as<ValidityCellGuardInstruction>();
+            definition(call.dispatch_key()).as<ValidityCellGuardInstruction>();
         auto identity =
             definition(validity.value()).as<ValueGuardInstruction>();
         EXPECT_EQ(identity.snapshot().instruction_id(),
@@ -2134,17 +2700,17 @@ compare([1], [2])
     {
         ASSERT_NO_FATAL_FAILURE(execute(LR"(
 def cold(f): return f()
-def defaulted(f): return f()
+def variadic(f): return f()
 def shape(f): return f()
 def protected(f):
     try: return f()
     except ValueError: return 0
 def get_globals(f): return f()
 def get_locals(f): return f()
-def default(x=1): return x
+def collect(*args): return args
 class Callable:
     def __call__(self): return 1
-defaulted(default)
+variadic(collect)
 shape(Callable())
 def plain(): return 1
 protected(plain)
@@ -2152,7 +2718,7 @@ get_globals(globals)
 try: get_locals(locals)
 except NotImplementedError: pass
 )"));
-        for(const wchar_t *name: {L"cold", L"defaulted", L"shape", L"protected",
+        for(const wchar_t *name: {L"cold", L"variadic", L"shape", L"protected",
                                   L"get_globals", L"get_locals"})
         {
             SCOPED_TRACE(name);
@@ -2237,11 +2803,11 @@ except NotImplementedError: pass
             instructions_of_kind(entry, InstructionKind::Snapshot);
         std::vector<Instruction> resumes =
             instructions_of_kind(entry, InstructionKind::ResumeInInterpreter);
-        std::vector<Instruction> uninitialized =
-            instructions_of_kind(entry, InstructionKind::Uninitialized);
+        std::vector<Instruction> not_present =
+            instructions_of_kind(entry, InstructionKind::NotPresent);
         ASSERT_EQ(1u, snapshots.size());
         ASSERT_EQ(1u, resumes.size());
-        ASSERT_EQ(3u, uninitialized.size());
+        ASSERT_EQ(3u, not_present.size());
 
         SnapshotInstruction snapshot =
             snapshots.front().as<SnapshotInstruction>();

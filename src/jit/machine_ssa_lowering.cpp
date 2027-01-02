@@ -26,6 +26,22 @@ namespace cl::jit
     {
         using SunkInstructionIds = absl::flat_hash_set<InstructionId>;
 
+        int64_t slot_offset(InstructionKind kind, uint32_t index)
+        {
+            const int64_t offset = sizeof(Value) * index;
+            switch(kind)
+            {
+                case InstructionKind::LoadInlineSlot:
+                case InstructionKind::StoreInlineSlot:
+                    return sizeof(InlineSlotObject) + offset;
+                case InstructionKind::LoadOverflowSlot:
+                case InstructionKind::StoreOverflowSlot:
+                    return OverflowSlots::slots_offset() + offset;
+                default:
+                    __builtin_unreachable();
+            }
+        }
+
         struct PlannedSideExit
         {
             InstructionId owner;
@@ -396,21 +412,20 @@ namespace cl::jit
                    InstructionFamilyKind::LoadSlot)
                 {
                     auto load = instruction.as<LoadSlotInstruction>();
-                    size_t start;
-                    switch(load.subkind())
-                    {
-                        case LoadSlotSubkind::LoadInlineSlot:
-                            start = sizeof(InlineSlotObject);
-                            break;
-                        case LoadSlotSubkind::LoadOverflowSlot:
-                            start = OverflowSlots::slots_offset();
-                            break;
-                    }
-                    const int64_t offset =
-                        start + sizeof(Value) * load.slot_index();
                     return RewriteResult::replace(
                         context.make_instruction<LoadTaggedValueInstruction>(
-                            load.base(), offset));
+                            load.base(),
+                            slot_offset(load.kind(), load.slot_index())));
+                }
+
+                if(instruction_family_kind(instruction.kind()) ==
+                   InstructionFamilyKind::StoreSlot)
+                {
+                    auto store = instruction.as<StoreSlotInstruction>();
+                    return RewriteResult::replace(
+                        context.make_instruction<StoreTaggedValueInstruction>(
+                            store.base(), store.value(),
+                            slot_offset(store.kind(), store.slot_index())));
                 }
 
                 if(instruction.kind() == InstructionKind::Poll)
@@ -437,7 +452,7 @@ namespace cl::jit
                                 context.emplace_reference_map()));
                 }
 
-                // Drop the Core callable dependency here. Lowered value and
+                // Drop the Core dispatch key dependency here. Lowered value and
                 // validity guards carry ControlFlow even without result uses.
                 if(instruction.kind() == InstructionKind::DirectManagedCall)
                 {

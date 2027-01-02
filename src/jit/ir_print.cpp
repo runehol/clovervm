@@ -300,6 +300,11 @@ namespace cl::jit
                     write("boolean");
                     return;
                 }
+                if(value_class == TaggedValueClass::not_present())
+                {
+                    write("not_present");
+                    return;
+                }
                 if(value_class == TaggedValueClass::smi_or_boolean())
                 {
                     write("smi_or_boolean");

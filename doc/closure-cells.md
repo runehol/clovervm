@@ -450,7 +450,7 @@ at `BytecodeStateOrder::AccumulatorPosition` according to the code object.
 
 | Condition | Initial accumulator | Recovery before the first write |
 |---|---|---|
-| `n_freevars == 0` | `UninitializedInstruction` | `not_present` |
+| `n_freevars == 0` | `NotPresentInstruction` | `not_present` |
 | `n_freevars != 0` | Tagged entry parameter after the Python arguments and frame inputs | The selected `Function` |
 
 The AArch64 interpreter-to-JIT thunk passes the function in `x20` in both

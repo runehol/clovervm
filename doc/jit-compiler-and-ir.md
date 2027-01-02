@@ -276,11 +276,16 @@ and replacement of overflow storage.
 
 ### Guarded positional calls
 
-[`CallPositional`](../src/jit/core_bytecode_translator.cpp) accepts a
-warm exact-callable cache with fixed arity and no receiver insertion.
-The instruction fixes the argument count. The interpreter handles cold
-sites, other binding or adaptation modes, calls covered by a local
-exception handler, and the builtin functions `globals` and `locals`.
+[`CallPositional` and `CallMethodPositional`](../src/jit/core_bytecode_translator.cpp)
+share lowering for exact callables with `FixedArity` or `Defaultable` adaptation.
+The cached arity counts a supplied method receiver. Core guards the receiver
+slot and includes it only when present. It then appends missing arguments as
+constants from the target function’s defaults tuple, preserving object identity.
+Replacing the tuple would require invalidating this specialization.
+
+The interpreter handles cold sites, callable objects requiring receiver
+insertion, `Full` adaptation, calls covered by a local exception handler,
+and the builtin functions `globals` and `locals`.
 These cases exit before invocation with the original callable and arguments.
 
 `ValueGuard(actual, expected, snapshot)` compares two tagged values by
@@ -290,19 +295,35 @@ cached identity as `expected`. A mutable lookup cell adds a
 pre-call snapshot. A global lookup guard alone cannot establish callable
 identity because the slot can be rebound.
 
-Both Core calls consume the guarded callable to order the checks before dispatch.
+Both Core calls consume the guarded `dispatch_key` to order the checks before dispatch.
 For a class call this value is the class, while the selected function
 is its constructor thunk. A compiled target without free variables can
 use `DirectManagedCall`. Otherwise `IndirectManagedCall` takes the selected
 function for dispatch. [MachineSSA lowering](jit-reference-maps.md#call-instructions-and-lowering)
-drops the callable dependency and lowers `ValidityCellGuard` to
+drops the dispatch key dependency and lowers `ValidityCellGuard` to
 `ValidityCellGuardWithSideExit`.
 It preserves the next bytecode PC and adds a reference map for the
 suspended caller. The call itself takes no snapshot.
 
+### Single-step operator calls
+
+`CallSpecialMethod0` through `CallSpecialMethod3`, unary arithmetic,
+membership, and item operations use the receiver as the Core dispatch key.
+A receiver shape check and the lookup validity cell protect the cached
+method. Managed special methods and unary operators need only that receiver
+guard. Membership and item operations also guard the needle or key.
+The decoder presents sources in method argument order, so the value in
+`obj[key] = value` is argument three and never participates in lookup.
+
+A managed call passes the receiver when bound, then the explicit arguments
+and any defaults. Membership always passes the container and needle.
+Trusted handlers guard at most two arguments and require registered effect
+metadata. Guard failure resumes before the operation.
+
 ### Multi-step operator calls
 
-For a Python call in a multi-step operator protocol, the continuation
+Core currently exits before invoking Python in multi-step protocols.
+The planned continuation
 is the paired bytecode, such as `CheckOperatorNotImplemented`.
 Such a call is followed by an explicit `CheckNotImplemented` Core instruction.
 The check consumes the call result and forwards the same tagged value on the
@@ -770,12 +791,12 @@ Core IR captures a recoverable state with a zero-code `Snapshot` instruction:
 ```
 
 Snapshot position zero always exists and denotes the accumulator. When the
-accumulator is unavailable, its position contains an `Uninitialized` definition
+accumulator is unavailable, its position contains a `NotPresent` definition
 rather than disappearing. Interior unavailable and padding positions likewise
 remain explicit. Only an unused trailing suffix may be omitted, so operand
 count alone determines the captured prefix.
 
-An `Uninitialized` definition materializes `Value::not_present()` in machine
+A `NotPresent` definition materializes `Value::not_present()` in machine
 code. It must not leave its assigned register undefined: transfers and side
 exits can recover that definition into interpreter state, including the
 published accumulator and uninitialized frame slots.

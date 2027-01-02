@@ -155,10 +155,14 @@ namespace cl::jit
                 }
                 mode_ = FarMode;
                 return 20;
+            case AArch64RelaxationKind::TestBitAndBranch:
             case AArch64RelaxationKind::CompareAndBranchZero:
             case AArch64RelaxationKind::ConditionalBranch:
-                if(aarch64_detail::fits_signed_scaled_displacement(displacement,
-                                                                   19, 2))
+                if(aarch64_detail::fits_signed_scaled_displacement(
+                       displacement,
+                       kind_ == AArch64RelaxationKind::TestBitAndBranch ? 14
+                                                                        : 19,
+                       2))
                 {
                     mode_ = NearMode;
                     return 4;
@@ -197,6 +201,11 @@ namespace cl::jit
                     case AArch64RelaxationKind::Call:
                         assembler.emit_bl_immediate_26(displacement);
                         return;
+                    case AArch64RelaxationKind::TestBitAndBranch:
+                        assembler.emit_test_bit_and_branch_immediate(
+                            XRegister(register_number_), bit_, condition_,
+                            displacement);
+                        return;
                     case AArch64RelaxationKind::CompareAndBranchZero:
                         assembler.emit_compare_and_branch_zero_immediate(
                             WRegister(register_number_), condition_,
@@ -220,10 +229,16 @@ namespace cl::jit
             case AArch64RelaxationKind::Call:
             case AArch64RelaxationKind::PageAddress:
                 break;
+            case AArch64RelaxationKind::TestBitAndBranch:
             case AArch64RelaxationKind::CompareAndBranchZero:
             case AArch64RelaxationKind::ConditionalBranch:
                 {
-                    if(kind_ == AArch64RelaxationKind::CompareAndBranchZero)
+                    if(kind_ == AArch64RelaxationKind::TestBitAndBranch)
+                        assembler.emit_test_bit_and_branch_immediate(
+                            XRegister(register_number_), bit_,
+                            invert_condition(condition_), 8);
+                    else if(kind_ ==
+                            AArch64RelaxationKind::CompareAndBranchZero)
                         assembler.emit_compare_and_branch_zero_immediate(
                             WRegister(register_number_),
                             invert_condition(condition_), 8);
@@ -262,6 +277,7 @@ namespace cl::jit
                 return;
             case AArch64RelaxationKind::PageAddress:
                 return;
+            case AArch64RelaxationKind::TestBitAndBranch:
             case AArch64RelaxationKind::CompareAndBranchZero:
             case AArch64RelaxationKind::ConditionalBranch:
                 assert(false);
@@ -588,6 +604,19 @@ namespace cl::jit
     {
         emitter().emit_relaxation(
             AArch64Relaxation::conditional_branch(target, condition));
+    }
+
+    void AArch64MacroAssembler::tbz(XRegister source, uint8_t bit, Label target)
+    {
+        emitter().emit_relaxation(AArch64Relaxation::test_bit_and_branch(
+            source, bit, AArch64Condition::Equal, target));
+    }
+
+    void AArch64MacroAssembler::tbnz(XRegister source, uint8_t bit,
+                                     Label target)
+    {
+        emitter().emit_relaxation(AArch64Relaxation::test_bit_and_branch(
+            source, bit, AArch64Condition::NotEqual, target));
     }
 
     void AArch64MacroAssembler::cbz(WRegister source, Label target)

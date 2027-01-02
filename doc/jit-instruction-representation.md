@@ -289,12 +289,12 @@ compile time. Generic reference map and side exit accessors use the family's
 A variable operand range is always the final operand declaration. All fixed
 operands therefore occupy kind-constant leading indices in the indirect array,
 followed by the variable tail. Both Core managed calls start with the
-guarded callable. Lowering removes that operand before allocation.
+guarded dispatch key. Lowering removes that operand before allocation.
 
 | Instruction | Fixed operands in order | First argument index |
 |---|---|---|
-| `DirectManagedCall` | callable | 1 |
-| `IndirectManagedCall` | callable, function | 2 |
+| `DirectManagedCall` | dispatch_key | 1 |
+| `IndirectManagedCall` | dispatch_key, function | 2 |
 | `DirectManagedCallWithRefMap` | none | 0 |
 | `IndirectManagedCallWithRefMap` | function | 1 |
 
@@ -733,7 +733,7 @@ ValidityCellGuard
 
 DirectManagedCall
     result: ProgramValue(TaggedValue)
-    callable: ProgramValue(TaggedValue)
+    dispatch_key: ProgramValue(TaggedValue)
     arguments[]: ProgramValue(TaggedValue)
     compiled_target: attr JitCodeObject
     interpreter_return_pc_offset: attr BytecodePCOffset
@@ -747,7 +747,7 @@ DirectManagedCallWithRefMap
 
 IndirectManagedCall
     result: ProgramValue(TaggedValue)
-    callable: ProgramValue(TaggedValue)
+    dispatch_key: ProgramValue(TaggedValue)
     function: ProgramValue(TaggedValue)
     arguments[]: ProgramValue(TaggedValue)
     interpreter_return_pc_offset: attr BytecodePCOffset
@@ -807,7 +807,7 @@ logical slot sequence, never duplicated.
 
 A Snapshot may capture any prefix of the CFG's complete ordering, but cannot
 omit an interior position. An unavailable accumulator, dead temporary, or
-padding slot is represented by an `Uninitialized` definition. Operand count
+padding slot is represented by a `NotPresent` definition. Operand count
 therefore identifies the captured extent.
 
 Header positions contain program values for the interpreted PC, compiled PC,
@@ -1143,7 +1143,7 @@ Each instruction kind declares two immutable effect bounds in
 byte takes its flag values from the runtime's eight-bit
 [`TrustedHandlerEffects`](../src/runtime/trusted_handler.h). The JIT
 converts a handler mask with `to_effect_profile`. The upper byte is
-reserved for `SideExit`, `ControlFlow`, `TerminateBlock` and `MachineState`.
+reserved for `SideExit`, `ControlFlow`, `TerminateBlock`, `MachineState` and `GCState`.
 The runtime can declare a handler’s effects without depending on the JIT.
 
 `has_all_effects(profile, mask)` requires every bit in the mask.
@@ -1167,6 +1167,15 @@ instruction with `MutateExistingObjects`, `MayRaise`, `CallPython`,
 It also keeps instructions without a result. `MachineState` covers
 physical register moves, spills and reloads. The allocator models
 native call clobbers through register constraints.
+
+`GCState` covers remembered-set updates. A write barrier forwards its
+physical storage owner to the protected store. The child-first and
+owner-first variants protect only that owner and child. The owner-only
+variant protects any child stored into that owner. DCE can remove a barrier
+when its result has no uses. Code motion must preserve the order of
+`GCState` and `MayEnterSafepoint`. No safepoint or re-entry may separate
+a barrier from a store that relies on it. Sinking a store into a side exit
+must preserve or reconstruct its barrier.
 
 Examples of must-effects include a return terminating its block or an operation
 performing an inherently visible write. A generic call's may-effects include

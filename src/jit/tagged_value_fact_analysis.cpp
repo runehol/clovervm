@@ -149,6 +149,8 @@ namespace cl::jit
                         return facts_for(ProgramValueRef(guard.object()))
                             .intersect(accepted);
                     }
+                case InstructionFamilyKind::NotPresent:
+                    return exact_value_facts(Value::not_present());
                 case InstructionFamilyKind::Const:
                     return exact_value_facts(
                         instruction.as<ConstInstruction>().constant());

@@ -5,6 +5,7 @@
 #include "jit/bytecode_state.h"
 #include "jit/bytecode_temporary_liveness.h"
 #include "jit/graph_builder.h"
+#include "object_model/typed_value.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -14,8 +15,12 @@
 
 namespace cl
 {
+    enum class BarrierStrategy;
+    class AttributeReadPlan;
+    struct CallTargetGuard;
+    class Function;
     class VirtualMachine;
-}
+}  // namespace cl
 
 namespace cl::jit
 {
@@ -58,15 +63,79 @@ namespace cl::jit
         void emit_unsupported(Block *block,
                               const BytecodeInstruction &instruction,
                               const State &pre_instruction_state);
+        bool lower_attribute_read(Block *block,
+                                  const BytecodeInstruction &instruction,
+                                  ProgramValueRef receiver, State &state,
+                                  std::vector<ProgramValueRef> &outputs);
+        ProgramValueRef emit_attribute_value(Block *block,
+                                             TaggedValueRef receiver,
+                                             const AttributeReadPlan &plan);
+        void emit_method_pair(Block *block, const AttributeReadPlan &plan,
+                              TaggedValueRef receiver, ProgramValueRef selected,
+                              const State &state,
+                              std::vector<ProgramValueRef> &outputs);
+        enum class FunctionSource
+        {
+            DispatchKey,
+            CachedFunction
+        };
+        struct ManagedCallTarget
+        {
+            TValue<Function> function;
+            FunctionCallAdaptation adaptation;
+            FunctionSource source;
+        };
+        bool supports_managed_call(const BytecodeInstruction &instruction,
+                                   const ManagedCallTarget &target) const;
+        void adapt_positional_arguments(Block *block,
+                                        const ManagedCallTarget &target,
+                                        std::vector<TaggedValueRef> &arguments);
         bool lower_call_positional(Block *block,
                                    const BytecodeInstruction &instruction,
                                    std::span<const ProgramValueRef> inputs,
                                    State &state,
                                    std::vector<ProgramValueRef> &outputs);
+        TaggedValueRef guard_callable(Block *block,
+                                      const CallTargetGuard &guard,
+                                      ProgramValueRef callable,
+                                      SnapshotRef snapshot);
+        std::vector<TaggedValueRef>
+        collect_positional_arguments(Block *block,
+                                     const BytecodeInstruction &instruction,
+                                     const FunctionCallInlineCache &cache,
+                                     std::span<const ProgramValueRef> inputs,
+                                     SnapshotRef snapshot, State &state);
+        void append_default_arguments(Block *block, TValue<Function> function,
+                                      std::vector<TaggedValueRef> &arguments);
+        ProgramValueRef
+        emit_managed_call(Block *block, const ManagedCallTarget &target,
+                          TaggedValueRef dispatch_key,
+                          std::span<const TaggedValueRef> arguments,
+                          BytecodePCOffset return_pc);
+        bool lower_direct_operator(Block *block,
+                                   const BytecodeInstruction &instruction,
+                                   size_t managed_guard_count, State &state,
+                                   std::vector<ProgramValueRef> &outputs);
+        bool lower_operator_managed_call(Block *block,
+                                         const BytecodeInstruction &instruction,
+                                         const OperatorInlineCache &cache,
+                                         size_t guarded_argument_count,
+                                         State &state,
+                                         std::vector<ProgramValueRef> &outputs);
         bool lower_non_fastpathed_operator(
             Block *block, const BytecodeInstruction &instruction,
             std::span<const ProgramValueRef> inputs, State &state,
             std::vector<ProgramValueRef> &outputs);
+        bool lower_operator_trusted_call(Block *block,
+                                         const BytecodeInstruction &instruction,
+                                         const OperatorInlineCache &cache,
+                                         State &state,
+                                         std::vector<ProgramValueRef> &outputs);
+        std::vector<TaggedValueRef>
+        guard_operator_operands(Block *block,
+                                const BytecodeInstruction &instruction,
+                                const OperatorInlineCache &cache,
+                                size_t guarded_argument_count, State &state);
         void
         emit_trusted_handler_call(Block *block,
                                   const OperatorInlineCache &cache,
@@ -102,6 +171,17 @@ namespace cl::jit
                                   BytecodePCOffset resume_pc_offset,
                                   const State &state);
 
+        TaggedValueRef guard_attribute_receiver(
+            Block *block, const BytecodeInstruction &instruction, State &state,
+            ProgramValueRef receiver, Shape *shape, ValidityCell *validity);
+        [[nodiscard]] TaggedValueRef
+        emit_write_barrier(Block *block, TaggedValueRef owner,
+                           TaggedValueRef child, BarrierStrategy strategy);
+        void emit_slot_store(Block *block, TaggedValueRef owner,
+                             TaggedValueRef value, StorageLocation location,
+                             BarrierStrategy strategy);
+        ProgramValueRef emit_slot_load(Block *block, TaggedValueRef owner,
+                                       StorageLocation location);
         ProgramValueRef emit_constant(Block *block, Value value);
         BlockEdge *make_state_edge(Block *source, BytecodeBlockId target,
                                    const State &state);
@@ -124,7 +204,7 @@ namespace cl::jit
         BytecodeDecoder decoder_;
         BytecodeTemporaryLiveness liveness_;
         uint32_t instruction_index_ = 0;
-        std::optional<ProgramValueRef> snapshot_uninitialized_;
+        std::optional<ProgramValueRef> snapshot_not_present_;
         std::vector<BytecodeBlockId> loop_jump_sources_;
         BytecodeStateTracker<ProgramValueRef> state_tracker_;
     };

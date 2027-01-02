@@ -4,7 +4,7 @@
 |---|---|
 | Document type | Design |
 | Status | Accepted |
-| Implementation | Partial; Core-to-MachineSSA owner lowering, side-exit regions and bindings, allocation-visible owner arguments, allocation materialization, IR printing, CFG verification, `ExitToInterpreter` publication emission, deterministic AArch64 binding deduplication, target register-save thunks, transition execution, interpreter handoff, and snapshot-only `BoxF64` and `Uninitialized` sinking are implemented; broader transition computation support remains |
+| Implementation | Partial; Core-to-MachineSSA owner lowering, side-exit regions and bindings, allocation-visible owner arguments, allocation materialization, IR printing, CFG verification, `ExitToInterpreter` publication emission, deterministic AArch64 binding deduplication, target register-save thunks, transition execution, interpreter handoff, and snapshot-only `BoxF64` and `NotPresent` sinking are implemented; broader transition computation support remains |
 | Scope | Moving non-returning recovery state out of executable block order while preserving a normal operand surface for allocation and emission |
 | Owning layers | Core-to-MachineSSA lowering selects instructions for sinking. Side-exit lowering owns region construction and executable owner bindings; ordinary instruction rewriting, use lists, and register allocation own the owner argument operands; transition emission owns deferred computation and interpreter-state publication |
 | Validated against | `211f7fe2` (2026-12-27), `tests/test_jit_side_exit_lowering.cpp`, `tests/test_jit_cfg.cpp`, `tests/test_jit_allocation_integration.cpp`, `tests/test_transition_program_emitter.cpp`, and `tests/test_aarch64_cfg_emitter.cpp` |
@@ -130,9 +130,9 @@ The sinking analysis marks an instruction as sunk only when:
 ordinary candidate must declare support for `IRLevel::Transition`, have no
 Snapshot operand, and have no effects other than allocation. It is selected
 only when it has no block-edge use and every instruction use is already sunk.
-The ordinary candidates are `BoxF64` and `Uninitialized`. The
+The ordinary candidates are `BoxF64` and `NotPresent`. The
 [bytecode translator](../src/jit/core_bytecode_translator.cpp) uses a
-separate `Uninitialized` definition for dead temporaries in snapshots.
+separate `NotPresent` definition for dead temporaries in snapshots.
 This lets lowering sink that definition even when the block passes its
 ordinary uninitialized value to a successor.
 
