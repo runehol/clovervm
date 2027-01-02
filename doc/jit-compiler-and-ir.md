@@ -317,7 +317,7 @@ The decoder presents sources in method argument order, so the value in
 
 A managed call passes the receiver when bound, then the explicit arguments
 and any defaults. Membership always passes the container and needle.
-Trusted handlers guard at most two arguments and require registered effect
+Trusted handlers guard at most two arguments and use cached effect
 metadata. Guard failure resumes before the operation.
 
 ### Multi-step operator calls
@@ -1353,26 +1353,12 @@ later use and remains valid across the intervening effects.
 
 ### Trusted handler descriptors
 
-Selected ICs name trusted native handlers. Recognition is explicit and
-semantic rather than opcode-based:
-
-```text
-trusted handler pointer + arity
-    -> runtime-neutral semantic descriptor
-    -> Core lowering
-```
-
-The owning runtime type declares the handler's operand convention, coercion case,
-and result kind. Core maps selected descriptors to specialized operations.
-Unknown handlers remain generic trusted calls, and a recognized handler retains
-every shape and validity predicate required by its IC. During the main-codegen
-bring-up, every trusted native handler uses the full trusted-handler
-`MayEffects` envelope and empty `MustEffects`; this deliberately avoids relying
-on per-handler precision before instruction selection, lowering, and side exits
-are landed. A handler that returns `Value::exception_marker()` uses the
-pending-exception handoff path described by the commit-boundary rules. Later
-effect analysis may prove individual effects absent for resolved handlers when
-optimization needs reordering precision.
+The operator IC pairs a native target with its arity, effects and semantic
+identity. Core checks arity and reproduces the shape and validity guards
+that justified the selection. A recognized semantic identity can lower to
+specialized operations. Other eligible handlers use a native call with the
+cached effects. `MayEnterSafepoint` requires a reference map and `MayRaise`
+requires an exception-marker check. See [Trusted Handler Declarations](trusted-handler-declarations.md).
 
 Descriptor-sensitive operator paths are deferred with the current interpreter
 surface. A candidate requiring descriptor dispatch, unusual callable adaptation,
@@ -1529,7 +1515,7 @@ Specialization that selects a different semantic operation constructs a
 replacement instruction and therefore adopts the new kind's bounds.
 
 [`Instruction::effects()`](../src/jit/instruction.cpp) returns the target's
-registered effects for native calls and the kind's `MayEffects` otherwise.
+per-target effects for native calls and the kind's `MayEffects` otherwise.
 [Dead-code elimination](../src/jit/dead_code_elimination.cpp)
 keeps instructions with no result and those with any effect in
 `NonEliminableEffects`. An unused result can disappear when the only

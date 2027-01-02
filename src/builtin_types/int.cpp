@@ -1008,6 +1008,9 @@ namespace cl
 
     struct IntTrueDivOperator
     {
+        static constexpr auto effects =
+            TrustedHandlerEffects::Allocate | TrustedHandlerEffects::MayRaise;
+        static constexpr auto semantics = TrustedHandlerSemantics::TrueDiv;
         static constexpr const wchar_t *receiver_error =
             L"int.__truediv__ expects an int receiver";
 
@@ -1021,6 +1024,8 @@ namespace cl
 
     struct IntRTrueDivOperator
     {
+        static constexpr auto effects = IntTrueDivOperator::effects;
+        static constexpr auto semantics = TrustedHandlerSemantics::RTrueDiv;
         static constexpr const wchar_t *receiver_error =
             L"int.__rtruediv__ expects an int receiver";
 
@@ -1033,6 +1038,9 @@ namespace cl
 
     struct SMITrueDivOperator
     {
+        static constexpr auto effects =
+            TrustedHandlerEffects::Allocate | TrustedHandlerEffects::MayRaise;
+        static constexpr auto semantics = TrustedHandlerSemantics::TrueDiv;
         static constexpr const wchar_t *receiver_error =
             L"int.__truediv__ expects an int receiver";
 
@@ -1060,6 +1068,8 @@ namespace cl
 
     struct SMIRTrueDivOperator
     {
+        static constexpr auto effects = SMITrueDivOperator::effects;
+        static constexpr auto semantics = TrustedHandlerSemantics::RTrueDiv;
         static constexpr const wchar_t *receiver_error =
             L"int.__rtruediv__ expects an int receiver";
 
@@ -1165,6 +1175,9 @@ namespace cl
 
     struct SMIPowOperator
     {
+        static constexpr auto effects =
+            TrustedHandlerEffects::Allocate | TrustedHandlerEffects::MayRaise;
+        static constexpr auto semantics = TrustedHandlerSemantics::Generic;
         static constexpr const wchar_t *receiver_error =
             L"int.__pow__ expects an int receiver";
 
@@ -1191,6 +1204,8 @@ namespace cl
 
     struct SMIRPowOperator
     {
+        static constexpr auto effects = SMIPowOperator::effects;
+        static constexpr auto semantics = TrustedHandlerSemantics::Generic;
         static constexpr const wchar_t *receiver_error =
             L"int.__rpow__ expects an int receiver";
 
@@ -1202,6 +1217,9 @@ namespace cl
 
     struct IntPowOperator
     {
+        static constexpr auto effects =
+            TrustedHandlerEffects::Allocate | TrustedHandlerEffects::MayRaise;
+        static constexpr auto semantics = TrustedHandlerSemantics::Generic;
         static constexpr const wchar_t *receiver_error =
             L"int.__pow__ expects an int receiver";
 
@@ -1222,6 +1240,8 @@ namespace cl
 
     struct IntRPowOperator
     {
+        static constexpr auto effects = IntPowOperator::effects;
+        static constexpr auto semantics = TrustedHandlerSemantics::Generic;
         static constexpr const wchar_t *receiver_error =
             L"int.__rpow__ expects an int receiver";
 
@@ -1526,6 +1546,8 @@ namespace cl
 
     struct SMIAndOperator
     {
+        static constexpr auto effects = TrustedHandlerEffects::None;
+        static constexpr auto semantics = TrustedHandlerSemantics::Generic;
         static constexpr const wchar_t *receiver_error =
             L"int.__and__ expects an int receiver";
 
@@ -1538,6 +1560,8 @@ namespace cl
 
     struct SMIRAndOperator
     {
+        static constexpr auto effects = SMIAndOperator::effects;
+        static constexpr auto semantics = TrustedHandlerSemantics::Generic;
         static constexpr const wchar_t *receiver_error =
             L"int.__rand__ expects an int receiver";
 
@@ -1549,6 +1573,8 @@ namespace cl
 
     struct SMIXorOperator
     {
+        static constexpr auto effects = TrustedHandlerEffects::None;
+        static constexpr auto semantics = TrustedHandlerSemantics::Generic;
         static constexpr const wchar_t *receiver_error =
             L"int.__xor__ expects an int receiver";
 
@@ -1561,6 +1587,8 @@ namespace cl
 
     struct SMIRXorOperator
     {
+        static constexpr auto effects = SMIXorOperator::effects;
+        static constexpr auto semantics = TrustedHandlerSemantics::Generic;
         static constexpr const wchar_t *receiver_error =
             L"int.__rxor__ expects an int receiver";
 
@@ -1572,6 +1600,8 @@ namespace cl
 
     struct SMIOrOperator
     {
+        static constexpr auto effects = TrustedHandlerEffects::None;
+        static constexpr auto semantics = TrustedHandlerSemantics::Generic;
         static constexpr const wchar_t *receiver_error =
             L"int.__or__ expects an int receiver";
 
@@ -1584,6 +1614,8 @@ namespace cl
 
     struct SMIROrOperator
     {
+        static constexpr auto effects = SMIOrOperator::effects;
+        static constexpr auto semantics = TrustedHandlerSemantics::Generic;
         static constexpr const wchar_t *receiver_error =
             L"int.__ror__ expects an int receiver";
 
@@ -1595,6 +1627,9 @@ namespace cl
 
     struct IntAndOperator
     {
+        static constexpr auto effects =
+            TrustedHandlerEffects::Allocate | TrustedHandlerEffects::MayRaise;
+        static constexpr auto semantics = TrustedHandlerSemantics::Generic;
         static constexpr const wchar_t *receiver_error =
             L"int.__and__ expects an int receiver";
 
@@ -1607,6 +1642,8 @@ namespace cl
 
     struct IntRAndOperator
     {
+        static constexpr auto effects = IntAndOperator::effects;
+        static constexpr auto semantics = TrustedHandlerSemantics::Generic;
         static constexpr const wchar_t *receiver_error =
             L"int.__rand__ expects an int receiver";
 
@@ -1619,6 +1656,9 @@ namespace cl
 
     struct IntXorOperator
     {
+        static constexpr auto effects =
+            TrustedHandlerEffects::Allocate | TrustedHandlerEffects::MayRaise;
+        static constexpr auto semantics = TrustedHandlerSemantics::Generic;
         static constexpr const wchar_t *receiver_error =
             L"int.__xor__ expects an int receiver";
 
@@ -1631,6 +1671,8 @@ namespace cl
 
     struct IntRXorOperator
     {
+        static constexpr auto effects = IntXorOperator::effects;
+        static constexpr auto semantics = TrustedHandlerSemantics::Generic;
         static constexpr const wchar_t *receiver_error =
             L"int.__rxor__ expects an int receiver";
 
@@ -1643,6 +1685,9 @@ namespace cl
 
     struct IntOrOperator
     {
+        static constexpr auto effects =
+            TrustedHandlerEffects::Allocate | TrustedHandlerEffects::MayRaise;
+        static constexpr auto semantics = TrustedHandlerSemantics::Generic;
         static constexpr const wchar_t *receiver_error =
             L"int.__or__ expects an int receiver";
 
@@ -1655,6 +1700,8 @@ namespace cl
 
     struct IntROrOperator
     {
+        static constexpr auto effects = IntOrOperator::effects;
+        static constexpr auto semantics = TrustedHandlerSemantics::Generic;
         static constexpr const wchar_t *receiver_error =
             L"int.__ror__ expects an int receiver";
 
@@ -1667,6 +1714,8 @@ namespace cl
 
     struct SMINegOperator
     {
+        static constexpr auto effects =
+            TrustedHandlerEffects::Allocate | TrustedHandlerEffects::MayRaise;
         static constexpr const wchar_t *receiver_error =
             L"int.__neg__ expects an int receiver";
 
@@ -1732,6 +1781,7 @@ namespace cl
 
     struct SMIPosOperator
     {
+        static constexpr auto effects = TrustedHandlerEffects::None;
         static constexpr const wchar_t *receiver_error =
             L"int.__pos__ expects an int receiver";
 
@@ -2179,8 +2229,6 @@ namespace cl
     }
 
     class IntBoolResolver final
-        : public TrustedHandlerResolverBase<IntInlineBoolHandler,
-                                            IntBigIntBoolHandler>
     {
     public:
         static TrustedResolution resolve(VirtualMachine *vm,
@@ -2220,11 +2268,14 @@ namespace cl
         }
         if(is_smi_or_bool_shape_key(operand0_key))
         {
-            return TrustedResolution::call_trusted(trusted_smi_or_bool_hash);
+            return TrustedHandlerDefinition<
+                trusted_smi_or_bool_hash,
+                TrustedHandlerEffects::None>::resolution();
         }
         if(is_bigint_shape_key(vm, operand0_key))
         {
-            return TrustedResolution::call_trusted(trusted_bigint_hash);
+            return TrustedHandlerDefinition<
+                trusted_bigint_hash, TrustedHandlerEffects::None>::resolution();
         }
         return TrustedResolution::no_trusted_handler_call_untrusted();
     }
@@ -2236,8 +2287,10 @@ namespace cl
         if(is_intlike_shape_key(vm, operand0_key) &&
            is_intlike_shape_key(vm, operand1_key))
         {
-            return TrustedResolution::call_trusted(
-                trusted_intlike_bigint_operator<Operator>);
+            return TrustedHandlerDefinition<
+                trusted_intlike_bigint_operator<Operator>,
+                TrustedHandlerEffects::Allocate |
+                    TrustedHandlerEffects::MayRaise>::resolution();
         }
         if((is_intlike_shape_key(vm, operand0_key) &&
             is_float_shape_key(vm, operand1_key)) ||
@@ -2274,14 +2327,17 @@ namespace cl
         if(is_smi_or_bool_shape_key(operand0_key) &&
            is_smi_or_bool_shape_key(operand1_key))
         {
-            return TrustedResolution::call_trusted(
-                trusted_intlike_intlike_operator<SMIOperator>);
+            return TrustedHandlerDefinition<
+                trusted_intlike_intlike_operator<SMIOperator>,
+                SMIOperator::effects, SMIOperator::semantics>::resolution();
         }
         if(is_intlike_shape_key(vm, operand0_key) &&
            is_intlike_shape_key(vm, operand1_key))
         {
-            return TrustedResolution::call_trusted(
-                trusted_intlike_bigint_operator<BigIntOperator>);
+            return TrustedHandlerDefinition<
+                trusted_intlike_bigint_operator<BigIntOperator>,
+                BigIntOperator::effects,
+                BigIntOperator::semantics>::resolution();
         }
         if((is_intlike_shape_key(vm, operand0_key) &&
             is_float_shape_key(vm, operand1_key)) ||
@@ -2314,29 +2370,7 @@ namespace cl
                                                      operand1_key);
     }
 
-    template <bool Reflected>
-    class IntTrueDivResolver final
-        : public TrustedHandlerResolverBase<
-              TrustedHandlerDefinition<
-                  trusted_intlike_intlike_operator<SMITrueDivOperator>,
-                  TrustedHandlerEffects::Allocate |
-                      TrustedHandlerEffects::MayRaise,
-                  TrustedHandlerSemantics::TrueDiv>,
-              TrustedHandlerDefinition<
-                  trusted_intlike_intlike_operator<SMIRTrueDivOperator>,
-                  TrustedHandlerEffects::Allocate |
-                      TrustedHandlerEffects::MayRaise,
-                  TrustedHandlerSemantics::RTrueDiv>,
-              TrustedHandlerDefinition<
-                  trusted_intlike_bigint_operator<IntTrueDivOperator>,
-                  TrustedHandlerEffects::Allocate |
-                      TrustedHandlerEffects::MayRaise,
-                  TrustedHandlerSemantics::TrueDiv>,
-              TrustedHandlerDefinition<
-                  trusted_intlike_bigint_operator<IntRTrueDivOperator>,
-                  TrustedHandlerEffects::Allocate |
-                      TrustedHandlerEffects::MayRaise,
-                  TrustedHandlerSemantics::RTrueDiv>>
+    template <bool Reflected> class IntTrueDivResolver final
     {
     public:
         static TrustedResolution resolve(VirtualMachine *vm,
@@ -2409,13 +2443,16 @@ namespace cl
         }
         if(is_smi_or_bool_shape_key(operand0_key))
         {
-            return TrustedResolution::call_trusted(
-                trusted_intlike_unary_operator<SMIOperator>);
+            return TrustedHandlerDefinition<
+                trusted_intlike_unary_operator<SMIOperator>,
+                TrustedHandlerEffects::None>::resolution();
         }
         if(is_intlike_shape_key(vm, operand0_key))
         {
-            return TrustedResolution::call_trusted(
-                trusted_intlike_bigint_unary_operator<BigIntOperator>);
+            return TrustedHandlerDefinition<
+                trusted_intlike_bigint_unary_operator<BigIntOperator>,
+                TrustedHandlerEffects::Allocate |
+                    TrustedHandlerEffects::MayRaise>::resolution();
         }
         return TrustedResolution::no_trusted_handler_call_untrusted();
     }
@@ -2435,8 +2472,9 @@ namespace cl
         }
         if(is_smi_or_bool_shape_key(operand0_key))
         {
-            return TrustedResolution::call_trusted(
-                trusted_intlike_unary_operator<Operator>);
+            return TrustedHandlerDefinition<
+                trusted_intlike_unary_operator<Operator>,
+                Operator::effects>::resolution();
         }
         return TrustedResolution::no_trusted_handler_call_untrusted();
     }
@@ -2456,8 +2494,6 @@ namespace cl
     void install_int_class_methods(VirtualMachine *vm)
     {
         ThreadState *thread = vm->get_default_thread();
-        SMIAbsHandler::register_with(*vm);
-        BigIntAbsHandler::register_with(*vm);
         StackRoot<TValue<Tuple>> int_new_defaults(
             thread, thread->make_object_value<Tuple>(1));
         int_new_defaults.extract()->initialize_item_unchecked(
@@ -2497,9 +2533,10 @@ namespace cl
             builtin_intrinsic_method(
                 L"bit_count", native_int_bit_count,
                 L"Return the number of set bits in abs(self)."),
-            with_trusted_handler_resolver<IntBoolResolver>(
-                vm, builtin_intrinsic_method(L"__bool__", native_int_bool,
-                                             L"Return self != 0.")),
+            with_trusted_handler_resolver(
+                builtin_intrinsic_method(L"__bool__", native_int_bool,
+                                         L"Return self != 0."),
+                IntBoolResolver::resolve),
             with_trusted_handler_resolver(
                 builtin_intrinsic_method(L"__hash__", native_int_hash,
                                          L"Return hash(self)."),
@@ -2576,18 +2613,20 @@ namespace cl
                                   L"Return pow(value, self, mod)."),
                               int_pow_defaults.value()),
                 resolve_trusted_int_rpow_resolver),
-            with_trusted_handler_resolver<IntTrueDivResolver<false>>(
-                vm, builtin_intrinsic_method(
-                        L"__truediv__",
-                        native_int_true_divide<SMITrueDivOperator,
-                                               IntTrueDivOperator>,
-                        L"Return self / value.")),
-            with_trusted_handler_resolver<IntTrueDivResolver<true>>(
-                vm, builtin_intrinsic_method(
-                        L"__rtruediv__",
-                        native_int_true_divide<SMIRTrueDivOperator,
-                                               IntRTrueDivOperator>,
-                        L"Return value / self.")),
+            with_trusted_handler_resolver(
+                builtin_intrinsic_method(
+                    L"__truediv__",
+                    native_int_true_divide<SMITrueDivOperator,
+                                           IntTrueDivOperator>,
+                    L"Return self / value."),
+                IntTrueDivResolver<false>::resolve),
+            with_trusted_handler_resolver(
+                builtin_intrinsic_method(
+                    L"__rtruediv__",
+                    native_int_true_divide<SMIRTrueDivOperator,
+                                           IntRTrueDivOperator>,
+                    L"Return value / self."),
+                IntTrueDivResolver<true>::resolve),
             with_trusted_handler_resolver(
                 builtin_intrinsic_method(
                     L"__floordiv__",

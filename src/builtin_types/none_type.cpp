@@ -35,7 +35,6 @@ namespace cl
                                  TrustedHandlerEffects::None>;
 
     class NoneHashResolver final
-        : public TrustedHandlerResolverBase<NoneHashHandler>
     {
     public:
         static TrustedResolution resolve(VirtualMachine *vm,
@@ -78,9 +77,10 @@ namespace cl
     void install_none_type_class_methods(VirtualMachine *vm)
     {
         BuiltinIntrinsicMethod methods[] = {
-            with_trusted_handler_resolver<NoneHashResolver>(
-                vm, builtin_intrinsic_method(L"__hash__", native_none_type_hash,
-                                             L"Return hash(self).")),
+            with_trusted_handler_resolver(
+                builtin_intrinsic_method(L"__hash__", native_none_type_hash,
+                                         L"Return hash(self)."),
+                NoneHashResolver::resolve),
             builtin_intrinsic_method(L"__str__", native_none_type_str,
                                      L"Return str(self)."),
             builtin_intrinsic_method(L"__repr__", native_none_type_str,

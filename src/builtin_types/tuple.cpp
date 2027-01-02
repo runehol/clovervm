@@ -76,7 +76,6 @@ namespace cl
                                      TrustedHandlerEffects::CallPython>;
 
     class TupleHashResolver final
-        : public TrustedHandlerResolverBase<TupleHashHandler>
     {
     public:
         static TrustedResolution resolve(VirtualMachine *vm, ShapeKey receiver,
@@ -202,7 +201,6 @@ namespace cl
                                      TrustedHandlerEffects::CallPython>;
 
     class TupleContainsResolver final
-        : public TrustedHandlerResolverBase<TupleContainsHandler>
     {
     public:
         static TrustedResolution resolve(VirtualMachine *vm, ShapeKey receiver,
@@ -305,10 +303,7 @@ namespace cl
                                      TrustedHandlerEffects::MayRaise |
                                      TrustedHandlerEffects::CallPython>;
 
-    template <OrderingOp Operation>
-    class TupleOrderResolver final
-        : public TrustedHandlerResolverBase<TupleOrderHandler<Operation, false>,
-                                            TupleOrderHandler<Operation, true>>
+    template <OrderingOp Operation> class TupleOrderResolver final
     {
     public:
         static TrustedResolution resolve(VirtualMachine *vm, ShapeKey left,
@@ -429,18 +424,23 @@ namespace cl
         }
         if(key_key == ShapeKey::from_value(Value::from_smi(0)))
         {
-            return TrustedResolution::call_trusted(
-                trusted_tuple_getitem_smi_handler);
+            return TrustedHandlerDefinition<
+                trusted_tuple_getitem_smi_handler,
+                TrustedHandlerEffects::MayRaise>::resolution();
         }
         if(key_key == ShapeKey::from_shape(vm->slice_step_none_shape()))
         {
-            return TrustedResolution::call_trusted(
-                trusted_tuple_getitem_nonstrided_slice_handler);
+            return TrustedHandlerDefinition<
+                trusted_tuple_getitem_nonstrided_slice_handler,
+                TrustedHandlerEffects::MayRaise |
+                    TrustedHandlerEffects::Allocate>::resolution();
         }
         if(key_key == ShapeKey::from_shape(vm->slice_general_shape()))
         {
-            return TrustedResolution::call_trusted(
-                trusted_tuple_getitem_general_slice_handler);
+            return TrustedHandlerDefinition<
+                trusted_tuple_getitem_general_slice_handler,
+                TrustedHandlerEffects::MayRaise |
+                    TrustedHandlerEffects::Allocate>::resolution();
         }
         return TrustedResolution::no_trusted_handler_call_untrusted();
     }
@@ -473,64 +473,64 @@ namespace cl
     void install_tuple_class_methods(VirtualMachine *vm)
     {
         BuiltinIntrinsicMethod methods[] = {
-            with_trusted_handler_resolver<TupleHashResolver>(
-                vm, builtin_intrinsic_method(L"__hash__", native_tuple_hash,
-                                             L"Return hash(self).")),
+            with_trusted_handler_resolver(
+                builtin_intrinsic_method(L"__hash__", native_tuple_hash,
+                                         L"Return hash(self)."),
+                TupleHashResolver::resolve),
             builtin_intrinsic_method(L"__str__", native_tuple_repr,
                                      L"Return str(self)."),
             builtin_intrinsic_method(L"__repr__", native_tuple_repr,
                                      L"Return repr(self)."),
-            with_trusted_handler_resolver<TupleOrderResolver<OrderingOp::Less>>(
-                vm,
+            with_trusted_handler_resolver(
                 builtin_intrinsic_method(
                     L"__lt__", native_tuple_order<
                                    OrderingOp::Less,
-                                   L"tuple.__lt__ expects a tuple receiver">)),
-            with_trusted_handler_resolver<
-                TupleOrderResolver<OrderingOp::LessEqual>>(
-                vm,
+                                   L"tuple.__lt__ expects a tuple receiver">),
+                TupleOrderResolver<OrderingOp::Less>::resolve),
+            with_trusted_handler_resolver(
                 builtin_intrinsic_method(
                     L"__le__", native_tuple_order<
                                    OrderingOp::LessEqual,
-                                   L"tuple.__le__ expects a tuple receiver">)),
-            with_trusted_handler_resolver<
-                TupleOrderResolver<OrderingOp::Greater>>(
-                vm,
+                                   L"tuple.__le__ expects a tuple receiver">),
+                TupleOrderResolver<OrderingOp::LessEqual>::resolve),
+            with_trusted_handler_resolver(
                 builtin_intrinsic_method(
                     L"__gt__", native_tuple_order<
                                    OrderingOp::Greater,
-                                   L"tuple.__gt__ expects a tuple receiver">)),
-            with_trusted_handler_resolver<
-                TupleOrderResolver<OrderingOp::GreaterEqual>>(
-                vm,
+                                   L"tuple.__gt__ expects a tuple receiver">),
+                TupleOrderResolver<OrderingOp::Greater>::resolve),
+            with_trusted_handler_resolver(
                 builtin_intrinsic_method(
                     L"__ge__", native_tuple_order<
                                    OrderingOp::GreaterEqual,
-                                   L"tuple.__ge__ expects a tuple receiver">)),
+                                   L"tuple.__ge__ expects a tuple receiver">),
+                TupleOrderResolver<OrderingOp::GreaterEqual>::resolve),
             builtin_intrinsic_method(L"__len__", native_tuple_len,
                                      L"Return len(self)."),
             with_trusted_handler_resolver(
                 builtin_intrinsic_method(L"__getitem__", native_tuple_getitem,
                                          L"Return self[index]."),
                 resolve_trusted_tuple_getitem_handler),
-            with_trusted_handler_resolver<TupleContainsResolver>(
-                vm,
+            with_trusted_handler_resolver(
                 builtin_intrinsic_method(L"__contains__", native_tuple_contains,
-                                         L"Return key in self.")),
+                                         L"Return key in self."),
+                TupleContainsResolver::resolve),
             builtin_intrinsic_method(L"__iter__", native_tuple_iter,
                                      L"Implement iter(self)."),
-            with_trusted_handler_resolver<RepeatResolver<Tuple>>(
-                vm, builtin_intrinsic_method(
-                        L"__mul__",
-                        native_sequence_repeat<
-                            Tuple, L"tuple.__mul__ expects a tuple receiver">,
-                        L"Return a repeated tuple.")),
-            with_trusted_handler_resolver<RepeatResolver<Tuple>>(
-                vm, builtin_intrinsic_method(
-                        L"__rmul__",
-                        native_sequence_repeat<
-                            Tuple, L"tuple.__rmul__ expects a tuple receiver">,
-                        L"Return a repeated tuple.")),
+            with_trusted_handler_resolver(
+                builtin_intrinsic_method(
+                    L"__mul__",
+                    native_sequence_repeat<
+                        Tuple, L"tuple.__mul__ expects a tuple receiver">,
+                    L"Return a repeated tuple."),
+                RepeatResolver<Tuple>::resolve),
+            with_trusted_handler_resolver(
+                builtin_intrinsic_method(
+                    L"__rmul__",
+                    native_sequence_repeat<
+                        Tuple, L"tuple.__rmul__ expects a tuple receiver">,
+                    L"Return a repeated tuple."),
+                RepeatResolver<Tuple>::resolve),
             builtin_intrinsic_method(L"__add__", native_tuple_add,
                                      L"Return self+value."),
         };

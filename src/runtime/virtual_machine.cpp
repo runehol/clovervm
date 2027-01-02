@@ -73,7 +73,6 @@
 #include "runtime/fatal.h"
 #include "runtime/machine_address_internal.h"
 #include "runtime/native_stack.h"
-#include "runtime/operator_walk.h"
 #include "runtime/os_error.h"
 #include "runtime/protocol_helper_functions.h"
 #include "runtime/reference_map_table.h"
@@ -92,39 +91,6 @@
 
 namespace cl
 {
-    void VirtualMachine::register_trusted_handler_metadata(
-        TrustedHandlerTarget target, TrustedHandlerMetadata metadata)
-    {
-        if(has_trusted_handler_effects(metadata.effects,
-                                       TrustedHandlerEffects::CallPython))
-        {
-            metadata.effects = metadata.effects |
-                               TrustedHandlerEffects::Allocate |
-                               TrustedHandlerEffects::MutateExistingObjects |
-                               TrustedHandlerEffects::MayEnterSafepoint;
-        }
-
-        std::lock_guard<std::mutex> lock(trusted_handler_registry_mutex_);
-        auto [entry, inserted] =
-            trusted_handler_registry_.emplace(target, metadata);
-        if(!inserted && entry->second != metadata)
-        {
-            fatal("conflicting trusted handler registration");
-        }
-    }
-
-    std::optional<TrustedHandlerMetadata>
-    VirtualMachine::trusted_handler_metadata(TrustedHandlerTarget target) const
-    {
-        std::lock_guard<std::mutex> lock(trusted_handler_registry_mutex_);
-        auto entry = trusted_handler_registry_.find(target);
-        if(entry == trusted_handler_registry_.end())
-        {
-            return std::nullopt;
-        }
-        return entry->second;
-    }
-
     [[noreturn]] void fatal_bootstrap_python_exception(ThreadState *thread,
                                                        const char *context)
     {
@@ -1284,7 +1250,6 @@ namespace cl
                     OperatorDispatchTable{steps.data(), 6};
             };
 
-        register_truthiness_dispatch_handlers(*this);
         auto &truth_steps = operator_dispatch_steps_[static_cast<size_t>(
             OperatorDispatchTableId::Truthiness)];
         truth_steps[0] = OperatorStep::call_unary(

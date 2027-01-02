@@ -142,7 +142,6 @@ namespace cl
                                      TrustedHandlerEffects::CallPython>;
 
     class ListContainsResolver final
-        : public TrustedHandlerResolverBase<ListContainsHandler>
     {
     public:
         static TrustedResolution resolve(VirtualMachine *vm, ShapeKey receiver,
@@ -244,10 +243,7 @@ namespace cl
                                      TrustedHandlerEffects::MayRaise |
                                      TrustedHandlerEffects::CallPython>;
 
-    template <OrderingOp Operation>
-    class ListOrderResolver final
-        : public TrustedHandlerResolverBase<ListOrderHandler<Operation, false>,
-                                            ListOrderHandler<Operation, true>>
+    template <OrderingOp Operation> class ListOrderResolver final
     {
     public:
         static TrustedResolution resolve(VirtualMachine *vm, ShapeKey left,
@@ -426,6 +422,36 @@ namespace cl
         return Value::None();
     }
 
+    using ListGetItemSMIHandler =
+        TrustedHandlerDefinition<trusted_list_getitem_smi_handler,
+                                 TrustedHandlerEffects::MayRaise>;
+    using ListGetItemNonstridedSliceHandler =
+        TrustedHandlerDefinition<trusted_list_getitem_nonstrided_slice_handler,
+                                 TrustedHandlerEffects::MayRaise |
+                                     TrustedHandlerEffects::Allocate>;
+    using ListGetItemGeneralSliceHandler =
+        TrustedHandlerDefinition<trusted_list_getitem_general_slice_handler,
+                                 TrustedHandlerEffects::MayRaise |
+                                     TrustedHandlerEffects::Allocate>;
+    using ListSetItemSMIHandler = TrustedHandlerDefinition<
+        trusted_list_setitem_smi_handler,
+        TrustedHandlerEffects::MayRaise |
+            TrustedHandlerEffects::MutateExistingObjects>;
+    using ListSetItemNonstridedSliceHandler = TrustedHandlerDefinition<
+        trusted_list_setitem_nonstrided_slice_handler,
+        TrustedHandlerEffects::MayRaise |
+            TrustedHandlerEffects::MutateExistingObjects |
+            TrustedHandlerEffects::Allocate>;
+    using ListSetItemGeneralSliceHandler = TrustedHandlerDefinition<
+        trusted_list_setitem_general_slice_handler,
+        TrustedHandlerEffects::MayRaise |
+            TrustedHandlerEffects::MutateExistingObjects |
+            TrustedHandlerEffects::Allocate>;
+    using ListDelItemSMIHandler = TrustedHandlerDefinition<
+        trusted_list_delitem_smi_handler,
+        TrustedHandlerEffects::MayRaise |
+            TrustedHandlerEffects::MutateExistingObjects>;
+
     static TrustedResolution resolve_trusted_list_getitem_handler(
         VirtualMachine *vm, ShapeKey container_key, ShapeKey key_key,
         TrustedHandlerOperandOrder order, TrustedHandlerArity requested_arity)
@@ -441,18 +467,15 @@ namespace cl
         }
         if(key_key == ShapeKey::from_value(Value::from_smi(0)))
         {
-            return TrustedResolution::call_trusted(
-                trusted_list_getitem_smi_handler);
+            return ListGetItemSMIHandler::resolution();
         }
         if(key_key == ShapeKey::from_shape(vm->slice_step_none_shape()))
         {
-            return TrustedResolution::call_trusted(
-                trusted_list_getitem_nonstrided_slice_handler);
+            return ListGetItemNonstridedSliceHandler::resolution();
         }
         if(key_key == ShapeKey::from_shape(vm->slice_general_shape()))
         {
-            return TrustedResolution::call_trusted(
-                trusted_list_getitem_general_slice_handler);
+            return ListGetItemGeneralSliceHandler::resolution();
         }
         return TrustedResolution::no_trusted_handler_call_untrusted();
     }
@@ -469,18 +492,15 @@ namespace cl
         }
         if(key_key == ShapeKey::from_value(Value::from_smi(0)))
         {
-            return TrustedResolution::call_trusted(
-                trusted_list_setitem_smi_handler);
+            return ListSetItemSMIHandler::resolution();
         }
         if(key_key == ShapeKey::from_shape(vm->slice_step_none_shape()))
         {
-            return TrustedResolution::call_trusted(
-                trusted_list_setitem_nonstrided_slice_handler);
+            return ListSetItemNonstridedSliceHandler::resolution();
         }
         if(key_key == ShapeKey::from_shape(vm->slice_general_shape()))
         {
-            return TrustedResolution::call_trusted(
-                trusted_list_setitem_general_slice_handler);
+            return ListSetItemGeneralSliceHandler::resolution();
         }
         return TrustedResolution::no_trusted_handler_call_untrusted();
     }
@@ -497,8 +517,7 @@ namespace cl
         if(vm->shape_for_key(container_key)->get_class() == vm->list_class() &&
            key_key == ShapeKey::from_value(Value::from_smi(0)))
         {
-            return TrustedResolution::call_trusted(
-                trusted_list_delitem_smi_handler);
+            return ListDelItemSMIHandler::resolution();
         }
         return TrustedResolution::no_trusted_handler_call_untrusted();
     }
@@ -623,22 +642,6 @@ namespace cl
 
     void install_list_class_methods(VirtualMachine *vm)
     {
-        constexpr auto read = TrustedHandlerEffects::MayRaise;
-        constexpr auto write =
-            read | TrustedHandlerEffects::MutateExistingObjects;
-        constexpr auto slice_read = read | TrustedHandlerEffects::Allocate;
-        constexpr auto slice_write = write | TrustedHandlerEffects::Allocate;
-        vm->register_trusted_handler(trusted_list_getitem_smi_handler, read);
-        vm->register_trusted_handler(
-            trusted_list_getitem_nonstrided_slice_handler, slice_read);
-        vm->register_trusted_handler(trusted_list_getitem_general_slice_handler,
-                                     slice_read);
-        vm->register_trusted_handler(trusted_list_setitem_smi_handler, write);
-        vm->register_trusted_handler(
-            trusted_list_setitem_nonstrided_slice_handler, slice_write);
-        vm->register_trusted_handler(trusted_list_setitem_general_slice_handler,
-                                     slice_write);
-        vm->register_trusted_handler(trusted_list_delitem_smi_handler, write);
 
         ThreadState *thread = vm->get_default_thread();
         StackRoot<TValue<Tuple>> pop_defaults(
@@ -648,33 +651,30 @@ namespace cl
                                      L"Return str(self)."),
             builtin_intrinsic_method(L"__repr__", native_list_repr,
                                      L"Return repr(self)."),
-            with_trusted_handler_resolver<ListOrderResolver<OrderingOp::Less>>(
-                vm,
+            with_trusted_handler_resolver(
                 builtin_intrinsic_method(
                     L"__lt__",
                     native_list_order<OrderingOp::Less,
-                                      L"list.__lt__ expects a list receiver">)),
-            with_trusted_handler_resolver<
-                ListOrderResolver<OrderingOp::LessEqual>>(
-                vm,
+                                      L"list.__lt__ expects a list receiver">),
+                ListOrderResolver<OrderingOp::Less>::resolve),
+            with_trusted_handler_resolver(
                 builtin_intrinsic_method(
                     L"__le__",
                     native_list_order<OrderingOp::LessEqual,
-                                      L"list.__le__ expects a list receiver">)),
-            with_trusted_handler_resolver<
-                ListOrderResolver<OrderingOp::Greater>>(
-                vm,
+                                      L"list.__le__ expects a list receiver">),
+                ListOrderResolver<OrderingOp::LessEqual>::resolve),
+            with_trusted_handler_resolver(
                 builtin_intrinsic_method(
                     L"__gt__",
                     native_list_order<OrderingOp::Greater,
-                                      L"list.__gt__ expects a list receiver">)),
-            with_trusted_handler_resolver<
-                ListOrderResolver<OrderingOp::GreaterEqual>>(
-                vm,
+                                      L"list.__gt__ expects a list receiver">),
+                ListOrderResolver<OrderingOp::Greater>::resolve),
+            with_trusted_handler_resolver(
                 builtin_intrinsic_method(
                     L"__ge__",
                     native_list_order<OrderingOp::GreaterEqual,
-                                      L"list.__ge__ expects a list receiver">)),
+                                      L"list.__ge__ expects a list receiver">),
+                ListOrderResolver<OrderingOp::GreaterEqual>::resolve),
             builtin_intrinsic_method(L"__len__", native_list_len,
                                      L"Return len(self)."),
             with_trusted_handler_resolver(
@@ -689,24 +689,26 @@ namespace cl
                 builtin_intrinsic_method(L"__delitem__", native_list_delitem,
                                          L"Delete self[index]."),
                 resolve_trusted_list_delitem_handler),
-            with_trusted_handler_resolver<ListContainsResolver>(
-                vm,
+            with_trusted_handler_resolver(
                 builtin_intrinsic_method(L"__contains__", native_list_contains,
-                                         L"Return key in self.")),
+                                         L"Return key in self."),
+                ListContainsResolver::resolve),
             builtin_intrinsic_method(L"__iter__", native_list_iter,
                                      L"Implement iter(self)."),
-            with_trusted_handler_resolver<RepeatResolver<List>>(
-                vm, builtin_intrinsic_method(
-                        L"__mul__",
-                        native_sequence_repeat<
-                            List, L"list.__mul__ expects a list receiver">,
-                        L"Return a repeated list.")),
-            with_trusted_handler_resolver<RepeatResolver<List>>(
-                vm, builtin_intrinsic_method(
-                        L"__rmul__",
-                        native_sequence_repeat<
-                            List, L"list.__rmul__ expects a list receiver">,
-                        L"Return a repeated list.")),
+            with_trusted_handler_resolver(
+                builtin_intrinsic_method(
+                    L"__mul__",
+                    native_sequence_repeat<
+                        List, L"list.__mul__ expects a list receiver">,
+                    L"Return a repeated list."),
+                RepeatResolver<List>::resolve),
+            with_trusted_handler_resolver(
+                builtin_intrinsic_method(
+                    L"__rmul__",
+                    native_sequence_repeat<
+                        List, L"list.__rmul__ expects a list receiver">,
+                    L"Return a repeated list."),
+                RepeatResolver<List>::resolve),
             builtin_intrinsic_method(L"__add__", native_list_add,
                                      L"Return self+value."),
             builtin_intrinsic_method(L"append", native_list_append,

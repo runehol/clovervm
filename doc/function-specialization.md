@@ -97,14 +97,8 @@ later argument while ignoring an earlier one.
 ### Specialized call target
 
 A `SpecializedCallTarget` is the action selected by a specialization. The first
-useful target is a native trusted handler. Its function pointer identifies
-metadata registered during VM builtin setup:
-
-```text
-native handler pointer
-    -> semantic identity
-    -> declared effects
-```
+useful target is a native trusted handler. A resolution supplies the typed
+function pointer, arity, effects and semantic identity together.
 
 An unrecognized semantic identity remains callable as an opaque native target
 with its declared effects. A recognized identity may lower to explicit Core IR
@@ -248,36 +242,19 @@ that function's canonical arguments, and invoke its code object's resolver.
 Adopting the generalized model therefore requires an explicit migration of
 trusted operator resolution; it is not only a vocabulary change.
 
-## Handler Metadata Registry
+## Handler Metadata
 
-Specialized native targets need immutable metadata, but that metadata is mainly
-consumed during JIT compilation. Duplicating it into every inline cache would
-increase hot interpreter state and copy JIT-only information between call
-sites.
+[Trusted handler definitions](trusted-handler-declarations.md) already carry
+effects and semantic identity through operator resolution into the inline
+cache. Generalized specialization can use the same contract. The selected
+guards determine which effects are possible, even when two resolutions
+share a function address.
 
-The likely representation is a registry populated explicitly while builtin
-classes and methods are installed in a `VirtualMachine`. Static constructor
-registration is excluded because its initialization and threading behavior are
-difficult to control.
-
-C++ handler arity is already part of the function-pointer type. A registry can
-therefore preserve the typed ABI of each supported specialized target rather
-than erase every target to `void (*)()`. Unary, binary, and ternary targets cover
-the current trusted-handler subset; generalized function specialization may
-add higher target arities as concrete uses require them. Target arity is
-independent of the specialization prefix length: a target receives every
-canonical argument even when only its first `N` argument shapes participate in
-resolution. Registration must reject one typed handler pointer being assigned
-conflicting metadata.
-
-The metadata vocabulary remains to be designed. It is expected to include:
-
-- a conservative may-effect description suitable for generic native calls;
-- an optional, specialization-specific semantic identity;
-- enough exception information to preserve pending-exception handoff.
-
-Purity should be derived from the absence of relevant may-effects rather than
-stored as an independent and potentially contradictory property.
+The C++ function type determines target arity. Unary, binary and ternary
+targets cover current trusted handlers. A target receives every canonical
+argument even when only the first `N` argument shapes participate in
+resolution. A future specialization can extend the supported arities as
+concrete uses require them.
 
 ## Semantic Ownership
 
@@ -362,7 +339,7 @@ This direction is worth revisiting when normal function calls become a near-term
 JIT target and opaque native dispatch prevents useful specialization. Before
 implementation, the project should have:
 
-1. a concrete trusted-handler metadata and VM registry design;
+1. a layout for the selected contract in ordinary function call caches;
 2. an agreed guard and invalidation contract for exact function targets;
 3. one representative operation, such as integer-indexed tuple access, whose
    complete and specialized implementations can be tested against each other;

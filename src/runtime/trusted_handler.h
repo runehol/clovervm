@@ -5,12 +5,10 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <tuple>
 
 namespace cl
 {
     class ThreadState;
-    class VirtualMachine;
 
     using UnaryHandler = Value (*)(ThreadState *, Value);
     using BinaryHandler = Value (*)(ThreadState *, Value, Value);
@@ -19,10 +17,10 @@ namespace cl
 
     enum class TrustedHandlerArity : uint8_t
     {
-        None,
-        Unary,
-        Binary,
-        Ternary,
+        None = 0,
+        Unary = 1,
+        Binary = 2,
+        Ternary = 3,
     };
 
     enum class TrustedHandlerEffects : uint8_t
@@ -48,6 +46,17 @@ namespace cl
         uint8_t effect_bits = static_cast<uint8_t>(effects);
         uint8_t required_bits = static_cast<uint8_t>(required);
         return (effect_bits & required_bits) == required_bits;
+    }
+
+    constexpr TrustedHandlerEffects
+    normalize_trusted_handler_effects(TrustedHandlerEffects effects)
+    {
+        if(has_trusted_handler_effects(effects,
+                                       TrustedHandlerEffects::CallPython))
+            return effects | TrustedHandlerEffects::Allocate |
+                   TrustedHandlerEffects::MutateExistingObjects |
+                   TrustedHandlerEffects::MayEnterSafepoint;
+        return effects;
     }
 
     enum class TrustedHandlerSemantics : uint16_t
@@ -126,78 +135,71 @@ namespace cl
         return reinterpret_cast<TrustedHandlerTarget>(target);
     }
 
-    enum class TrustedResolutionKind
+    enum class TrustedResolutionKind : uint8_t
     {
         NoTrustedHandlerCallUntrusted,
         TrustedHandler,
         KnownNotImplementedSkipMethod,
     };
 
-    struct TrustedResolution
+    class TrustedResolution
     {
-        TrustedResolutionKind kind =
-            TrustedResolutionKind::NoTrustedHandlerCallUntrusted;
-        TrustedHandlerArity arity = TrustedHandlerArity::None;
-
-        union
-        {
-            UnaryHandler unary;
-            BinaryHandler binary;
-            TernaryHandler ternary;
-        };
-
-        TrustedResolution() : unary(nullptr) {}
-
+    public:
         static TrustedResolution no_trusted_handler_call_untrusted()
         {
-            return TrustedResolution();
-        }
-
-        static TrustedResolution call_trusted(UnaryHandler handler)
-        {
-            TrustedResolution resolution;
-            resolution.kind = TrustedResolutionKind::TrustedHandler;
-            resolution.arity = TrustedHandlerArity::Unary;
-            resolution.unary = handler;
-            return resolution;
-        }
-
-        static TrustedResolution call_trusted(BinaryHandler handler)
-        {
-            TrustedResolution resolution;
-            resolution.kind = TrustedResolutionKind::TrustedHandler;
-            resolution.arity = TrustedHandlerArity::Binary;
-            resolution.binary = handler;
-            return resolution;
-        }
-
-        static TrustedResolution call_trusted(TernaryHandler handler)
-        {
-            TrustedResolution resolution;
-            resolution.kind = TrustedResolutionKind::TrustedHandler;
-            resolution.arity = TrustedHandlerArity::Ternary;
-            resolution.ternary = handler;
-            return resolution;
-        }
-
-        template <TrustedHandlerFunction Target>
-        static TrustedResolution call_registered(Target handler)
-        {
-            return call_trusted(handler);
+            return TrustedResolution(
+                TrustedResolutionKind::NoTrustedHandlerCallUntrusted);
         }
 
         static TrustedResolution known_not_implemented_skip_method()
         {
-            TrustedResolution resolution;
-            resolution.kind =
-                TrustedResolutionKind::KnownNotImplementedSkipMethod;
-            return resolution;
+            return TrustedResolution(
+                TrustedResolutionKind::KnownNotImplementedSkipMethod);
         }
 
+        TrustedResolutionKind kind() const { return kind_; }
         bool has_trusted_handler() const
         {
-            return kind == TrustedResolutionKind::TrustedHandler;
+            return kind_ == TrustedResolutionKind::TrustedHandler;
         }
+        TrustedHandlerMetadata metadata() const { return metadata_; }
+        UnaryHandler unary() const { return unary_; }
+        BinaryHandler binary() const { return binary_; }
+        TernaryHandler ternary() const { return ternary_; }
+
+    private:
+        template <auto, TrustedHandlerEffects, TrustedHandlerSemantics>
+        friend class TrustedHandlerDefinition;
+
+        explicit TrustedResolution(TrustedResolutionKind kind)
+            : kind_(kind), unary_(nullptr)
+        {
+        }
+
+        template <TrustedHandlerFunction Target>
+        TrustedResolution(Target target, TrustedHandlerEffects effects,
+                          TrustedHandlerSemantics semantics)
+            : kind_(TrustedResolutionKind::TrustedHandler),
+              metadata_{trusted_handler_arity(target), effects, semantics}
+        {
+            if constexpr(TrustedHandlerFunctionTraits<Target>::arity ==
+                         TrustedHandlerArity::Unary)
+                unary_ = target;
+            else if constexpr(TrustedHandlerFunctionTraits<Target>::arity ==
+                              TrustedHandlerArity::Binary)
+                binary_ = target;
+            else
+                ternary_ = target;
+        }
+
+        TrustedResolutionKind kind_;
+        TrustedHandlerMetadata metadata_{};
+        union
+        {
+            UnaryHandler unary_;
+            BinaryHandler binary_;
+            TernaryHandler ternary_;
+        };
     };
 
     template <auto Target, TrustedHandlerEffects Effects,
@@ -212,28 +214,13 @@ namespace cl
         static constexpr auto target = Target;
         static constexpr TrustedHandlerArity arity =
             trusted_handler_arity(Target);
-        static constexpr TrustedHandlerEffects effects = Effects;
+        static constexpr TrustedHandlerEffects effects =
+            normalize_trusted_handler_effects(Effects);
         static constexpr TrustedHandlerSemantics semantics = Semantics;
-
-        static void register_with(VirtualMachine &vm);
 
         static TrustedResolution resolution()
         {
-            return TrustedResolution::call_registered(Target);
-        }
-    };
-
-    template <typename... HandlerDefinitions> class TrustedHandlerResolverBase
-    {
-    protected:
-        template <size_t Index>
-        using Handler =
-            std::tuple_element_t<Index, std::tuple<HandlerDefinitions...>>;
-
-    public:
-        static void register_handlers(VirtualMachine &vm)
-        {
-            (HandlerDefinitions::register_with(vm), ...);
+            return TrustedResolution(Target, effects, semantics);
         }
     };
 

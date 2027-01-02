@@ -668,9 +668,6 @@ namespace cl::jit
             fixture.context.vm().float_class()->get_instance_root_shape();
         ShapeKey operand0_shape_key = ShapeKey::from_shape(float_shape);
         ShapeKey operand1_shape_key = ShapeKey::from_value(Value::from_smi(23));
-        fixture.context.vm().register_trusted_handler(
-            test_translated_trusted_handler, TrustedHandlerEffects::Allocate,
-            TrustedHandlerSemantics::Add);
         ValidityCell *immutable_validity =
             fixture.context.vm()
                 .float_class()
@@ -681,8 +678,10 @@ namespace cl::jit
         code_object->inline_caches.operator_caches[0] =
             OperatorInlineCache::trusted_handler_call(
                 operand0_shape_key, operand1_shape_key,
-                TrustedResolution::call_trusted(
-                    test_translated_trusted_handler),
+                TrustedHandlerDefinition<
+                    test_translated_trusted_handler,
+                    TrustedHandlerEffects::Allocate,
+                    TrustedHandlerSemantics::Add>::resolution(),
                 immutable_validity, nullptr);
 
         CoreBytecodeTranslator translator(fixture.context.vm(), *code_object,
@@ -755,15 +754,14 @@ namespace cl::jit
         ValidityCell *mutable_validity =
             fixture.context.thread()->make_internal_raw<ValidityCell>(
                 ValidityCellDependencyMutability::Mutable);
-        fixture.context.vm().register_trusted_handler(
-            test_translated_trusted_handler, TrustedHandlerEffects::Allocate,
-            TrustedHandlerSemantics::Add);
         code_object->inline_caches.operator_caches[0] =
             OperatorInlineCache::trusted_handler_call(
                 ShapeKey::from_shape(float_shape),
                 ShapeKey::from_value(Value::from_smi(23)),
-                TrustedResolution::call_trusted(
-                    test_translated_trusted_handler),
+                TrustedHandlerDefinition<
+                    test_translated_trusted_handler,
+                    TrustedHandlerEffects::Allocate,
+                    TrustedHandlerSemantics::Add>::resolution(),
                 mutable_validity, nullptr);
 
         CoreBytecodeTranslator translator(fixture.context.vm(), *code_object,
@@ -796,32 +794,41 @@ namespace cl::jit
                   call.arguments()[1].instruction_id());
     }
 
+    template <TrustedHandlerSemantics Semantics, TrustedHandlerEffects Effects>
+    using TestFloatBinary =
+        TrustedHandlerDefinition<test_translated_trusted_handler, Effects,
+                                 Semantics>;
+
     TEST(JitCoreBytecodeTranslator, SpecializesExactFloatBinaryTrustedHandlers)
     {
         struct Case
         {
-            TrustedHandlerSemantics semantics;
+            TrustedResolution resolution;
             InstructionKind operation_kind;
             bool boxes_result;
         };
-        constexpr std::array cases = {
-            Case{TrustedHandlerSemantics::Add, InstructionKind::AddF64, true},
-            Case{TrustedHandlerSemantics::Sub, InstructionKind::SubF64, true},
-            Case{TrustedHandlerSemantics::Mul, InstructionKind::MulF64, true},
-            Case{TrustedHandlerSemantics::Equal, InstructionKind::EqualF64,
-                 false},
-            Case{TrustedHandlerSemantics::NotEqual,
+        using S = TrustedHandlerSemantics;
+        using E = TrustedHandlerEffects;
+        const std::array cases = {
+            Case{TestFloatBinary<S::Add, E::Allocate>::resolution(),
+                 InstructionKind::AddF64, true},
+            Case{TestFloatBinary<S::Sub, E::Allocate>::resolution(),
+                 InstructionKind::SubF64, true},
+            Case{TestFloatBinary<S::Mul, E::Allocate>::resolution(),
+                 InstructionKind::MulF64, true},
+            Case{TestFloatBinary<S::Equal, E::None>::resolution(),
+                 InstructionKind::EqualF64, false},
+            Case{TestFloatBinary<S::NotEqual, E::None>::resolution(),
                  InstructionKind::NotEqualF64, false},
-            Case{TrustedHandlerSemantics::Less, InstructionKind::LessF64,
-                 false},
-            Case{TrustedHandlerSemantics::LessEqual,
+            Case{TestFloatBinary<S::Less, E::None>::resolution(),
+                 InstructionKind::LessF64, false},
+            Case{TestFloatBinary<S::LessEqual, E::None>::resolution(),
                  InstructionKind::LessEqualF64, false},
-            Case{TrustedHandlerSemantics::Greater, InstructionKind::GreaterF64,
-                 false},
-            Case{TrustedHandlerSemantics::GreaterEqual,
+            Case{TestFloatBinary<S::Greater, E::None>::resolution(),
+                 InstructionKind::GreaterF64, false},
+            Case{TestFloatBinary<S::GreaterEqual, E::None>::resolution(),
                  InstructionKind::GreaterEqualF64, false},
         };
-
         for(const Case &test_case: cases)
         {
             TranslatorFixture fixture;
@@ -840,16 +847,9 @@ namespace cl::jit
             Shape *float_shape =
                 fixture.context.vm().float_class()->get_instance_root_shape();
             ShapeKey float_shape_key = ShapeKey::from_shape(float_shape);
-            fixture.context.vm().register_trusted_handler(
-                test_translated_trusted_handler,
-                test_case.boxes_result ? TrustedHandlerEffects::Allocate
-                                       : TrustedHandlerEffects::None,
-                test_case.semantics);
             code_object->inline_caches.operator_caches[0] =
                 OperatorInlineCache::trusted_handler_call(
-                    float_shape_key, float_shape_key,
-                    TrustedResolution::call_trusted(
-                        test_translated_trusted_handler),
+                    float_shape_key, float_shape_key, test_case.resolution,
                     nullptr, nullptr);
 
             CoreBytecodeTranslator translator(
@@ -1060,18 +1060,17 @@ namespace cl::jit
         CodeObject *code_object = fixture.code_builder.finalize().value();
         ShapeKey float_shape_key = ShapeKey::from_shape(
             fixture.context.vm().float_class()->get_instance_root_shape());
-        fixture.context.vm().register_trusted_handler(
-            test_translated_unary_handler, TrustedHandlerEffects::Allocate,
-            TrustedHandlerSemantics::Neg);
-        code_object->inline_caches.operator_caches[0] =
-            OperatorInlineCache::trusted_handler_call(
-                float_shape_key, ShapeKey{},
-                TrustedResolution::call_trusted(test_translated_unary_handler),
-                fixture.context.vm()
-                    .float_class()
-                    ->get_or_create_mro_shape_and_contents_validity_cell(
-                        fixture.context.thread()),
-                nullptr);
+        code_object->inline_caches
+            .operator_caches[0] = OperatorInlineCache::trusted_handler_call(
+            float_shape_key, ShapeKey{},
+            TrustedHandlerDefinition<
+                test_translated_unary_handler, TrustedHandlerEffects::Allocate,
+                TrustedHandlerSemantics::Neg>::resolution(),
+            fixture.context.vm()
+                .float_class()
+                ->get_or_create_mro_shape_and_contents_validity_cell(
+                    fixture.context.thread()),
+            nullptr);
 
         CoreBytecodeTranslator translator(fixture.context.vm(), *code_object,
                                           fixture.graph_builder);
@@ -1121,13 +1120,12 @@ namespace cl::jit
         CodeObject *code_object = fixture.code_builder.finalize().value();
         ShapeKey float_shape_key = ShapeKey::from_shape(
             fixture.context.vm().float_class()->get_instance_root_shape());
-        fixture.context.vm().register_trusted_handler(
-            test_translated_unary_handler, TrustedHandlerEffects::None,
-            TrustedHandlerSemantics::Pos);
         code_object->inline_caches.operator_caches[0] =
             OperatorInlineCache::trusted_handler_call(
                 float_shape_key, ShapeKey{},
-                TrustedResolution::call_trusted(test_translated_unary_handler),
+                TrustedHandlerDefinition<
+                    test_translated_unary_handler, TrustedHandlerEffects::None,
+                    TrustedHandlerSemantics::Pos>::resolution(),
                 fixture.context.vm()
                     .float_class()
                     ->get_or_create_mro_shape_and_contents_validity_cell(
@@ -1271,18 +1269,17 @@ namespace cl::jit
         fixture.code_builder.emit_unary_op(0, Bytecode::Neg).value();
         fixture.code_builder.emit_return(0).value();
         CodeObject *code = fixture.code_builder.finalize().value();
-        fixture.context.vm().register_trusted_handler(
-            test_translated_unary_handler, TrustedHandlerEffects::MayRaise,
-            TrustedHandlerSemantics::Neg);
-        code->inline_caches.operator_caches[0] =
-            OperatorInlineCache::trusted_handler_call(
-                ShapeKey::from_value(Value::from_smi(2)), ShapeKey{},
-                TrustedResolution::call_trusted(test_translated_unary_handler),
-                fixture.context.vm()
-                    .int_class()
-                    ->get_or_create_mro_shape_and_contents_validity_cell(
-                        fixture.context.thread()),
-                nullptr);
+        code->inline_caches
+            .operator_caches[0] = OperatorInlineCache::trusted_handler_call(
+            ShapeKey::from_value(Value::from_smi(2)), ShapeKey{},
+            TrustedHandlerDefinition<
+                test_translated_unary_handler, TrustedHandlerEffects::MayRaise,
+                TrustedHandlerSemantics::Neg>::resolution(),
+            fixture.context.vm()
+                .int_class()
+                ->get_or_create_mro_shape_and_contents_validity_cell(
+                    fixture.context.thread()),
+            nullptr);
 
         CoreBytecodeTranslator translator(fixture.context.vm(), *code,
                                           fixture.graph_builder);
@@ -1318,27 +1315,25 @@ namespace cl::jit
 
         CodeObject *code_object = fixture.code_builder.finalize().value();
         ASSERT_EQ(2u, code_object->inline_caches.operator_caches.size());
-        fixture.context.vm().register_trusted_handler(
-            test_translated_unary_handler, TrustedHandlerEffects::Allocate,
-            TrustedHandlerSemantics::Neg);
-        fixture.context.vm().register_trusted_handler(
-            test_translated_ternary_handler, TrustedHandlerEffects::Allocate,
-            TrustedHandlerSemantics::Generic);
-        code_object->inline_caches.operator_caches[0] =
-            OperatorInlineCache::trusted_handler_call(
-                ShapeKey::from_value(Value::from_smi(2)), ShapeKey{},
-                TrustedResolution::call_trusted(test_translated_unary_handler),
-                fixture.context.vm()
-                    .int_class()
-                    ->get_or_create_mro_shape_and_contents_validity_cell(
-                        fixture.context.thread()),
-                nullptr);
+        code_object->inline_caches
+            .operator_caches[0] = OperatorInlineCache::trusted_handler_call(
+            ShapeKey::from_value(Value::from_smi(2)), ShapeKey{},
+            TrustedHandlerDefinition<
+                test_translated_unary_handler, TrustedHandlerEffects::Allocate,
+                TrustedHandlerSemantics::Neg>::resolution(),
+            fixture.context.vm()
+                .int_class()
+                ->get_or_create_mro_shape_and_contents_validity_cell(
+                    fixture.context.thread()),
+            nullptr);
         code_object->inline_caches.operator_caches[1] =
             OperatorInlineCache::trusted_handler_call(
                 ShapeKey::from_value(Value::from_smi(3)),
                 ShapeKey::from_value(Value::from_smi(4)),
-                TrustedResolution::call_trusted(
-                    test_translated_ternary_handler),
+                TrustedHandlerDefinition<
+                    test_translated_ternary_handler,
+                    TrustedHandlerEffects::Allocate,
+                    TrustedHandlerSemantics::Generic>::resolution(),
                 nullptr, nullptr);
 
         CoreBytecodeTranslator translator(fixture.context.vm(), *code_object,
@@ -2276,6 +2271,52 @@ add(A(), B())
         EXPECT_EQ(Bytecode::Add, decode_instruction(*code_for(L"add"),
                                                     snapshot.resume_pc_offset())
                                      .semantic_opcode());
+    }
+
+    TEST_F(WarmCacheTranslationTest,
+           TrustedCallUsesResolvedEffectsWithoutRegistration)
+    {
+        ASSERT_NO_FATAL_FAILURE(execute(LR"(
+def index(o, k): return o[k]
+def string(o, k): return o[k]
+def byte(o, k): return o[k]
+def mapping(o, k): return o[k]
+def put(o, k, v): o[k] = v
+def big_add(o, k): return o + k
+def immediate(o): return o + 2
+index((7,), 0)
+string("abc", 0)
+byte(b"abc", 0)
+mapping({"a": 1}, "a")
+put({}, "a", 1)
+big_add(2 ** 80, 2)
+immediate(2 ** 80)
+)"));
+        using E = TrustedHandlerEffects;
+        auto check = [&](const wchar_t *name, E effects) {
+            SCOPED_TRACE(name);
+            auto calls =
+                instructions_of_kind(translate(name)->normal_entry_block(),
+                                     InstructionKind::NativeCall);
+            ASSERT_EQ(1u, calls.size());
+            EXPECT_EQ(
+                effects,
+                calls.front().as<NativeCallInstruction>().target().effects);
+        };
+        check(L"index", E::MayRaise);
+        check(L"string", E::MayRaise | E::Allocate);
+        check(L"byte", E::MayRaise);
+        check(L"mapping", E::MayRaise);
+        check(L"put", E::MutateExistingObjects | E::Allocate);
+        check(L"big_add", E::Allocate | E::MayRaise);
+
+        // The binary target needs the literal as well as the decoded source.
+        Block *entry = translate(L"immediate")->normal_entry_block();
+        EXPECT_TRUE(
+            instructions_of_kind(entry, InstructionKind::NativeCall).empty());
+        EXPECT_EQ(1u, instructions_of_kind(entry,
+                                           InstructionKind::ResumeInInterpreter)
+                          .size());
     }
 
     TEST_F(WarmCacheTranslationTest, FoldsDefaultsFromConstructorThunk)

@@ -2484,7 +2484,7 @@ TEST(Interpreter, arithmetic_reports_unsupported_operands)
                         L"unsupported operand type(s) for comparison");
 }
 
-TEST(Interpreter, unary_float_handler_has_registered_metadata)
+TEST(Interpreter, unary_float_cache_carries_handler_metadata)
 {
     test::VmTestContext test_context;
     ThreadState::ActivationScope activation_scope(test_context.thread());
@@ -2510,13 +2510,10 @@ TEST(Interpreter, unary_float_handler_has_registered_metadata)
         function_code->inline_caches.operator_caches[0];
     ASSERT_FALSE(cache.trusted_handler.is_null());
 
-    std::optional<TrustedHandlerMetadata> metadata =
-        test_context.vm().trusted_handler_metadata(
-            cache.trusted_handler.target(TrustedHandlerArity::Unary));
-    ASSERT_TRUE(metadata.has_value());
-    EXPECT_EQ(TrustedHandlerArity::Unary, metadata->arity);
-    EXPECT_EQ(TrustedHandlerEffects::Allocate, metadata->effects);
-    EXPECT_EQ(TrustedHandlerSemantics::Neg, metadata->semantics);
+    const TrustedHandlerMetadata &metadata = cache.trusted_handler_metadata;
+    EXPECT_EQ(TrustedHandlerArity::Unary, metadata.arity);
+    EXPECT_EQ(TrustedHandlerEffects::Allocate, metadata.effects);
+    EXPECT_EQ(TrustedHandlerSemantics::Neg, metadata.semantics);
 }
 
 TEST(Interpreter, sequence_search_methods_have_local_equality_caches)
@@ -3334,14 +3331,11 @@ TEST(Interpreter, builtin_abs_caches_trusted_unary_handlers)
             abs_code->inline_caches.operator_caches[0];
         ASSERT_FALSE(cache.trusted_handler.is_null());
 
-        std::optional<TrustedHandlerMetadata> metadata =
-            test_context.vm().trusted_handler_metadata(
-                cache.trusted_handler.target(TrustedHandlerArity::Unary));
-        ASSERT_TRUE(metadata.has_value());
-        EXPECT_EQ(TrustedHandlerArity::Unary, metadata->arity);
+        const TrustedHandlerMetadata &metadata = cache.trusted_handler_metadata;
+        EXPECT_EQ(TrustedHandlerArity::Unary, metadata.arity);
         EXPECT_TRUE(has_trusted_handler_effects(
-            metadata->effects, TrustedHandlerEffects::Allocate));
-        EXPECT_EQ(TrustedHandlerSemantics::Generic, metadata->semantics);
+            metadata.effects, TrustedHandlerEffects::Allocate));
+        EXPECT_EQ(TrustedHandlerSemantics::Generic, metadata.semantics);
     }
 }
 
@@ -3362,15 +3356,11 @@ TEST(Interpreter, int_abs_resolver_selects_trusted_smi_and_bool_handlers)
             ShapeKey::from_value(Value::not_present()),
             TrustedHandlerOperandOrder::Normal, TrustedHandlerArity::Unary);
         ASSERT_TRUE(resolution.has_trusted_handler());
-        EXPECT_EQ(TrustedHandlerArity::Unary, resolution.arity);
-        Value result = resolution.unary(test_context.thread(), value);
+        EXPECT_EQ(TrustedHandlerArity::Unary, resolution.metadata().arity);
+        Value result = resolution.unary()(test_context.thread(), value);
         EXPECT_EQ(value.is_smi() ? Value::from_smi(3)
                                  : Value::from_smi(value == Value::True()),
                   result);
-        ASSERT_TRUE(test_context.vm()
-                        .trusted_handler_metadata(
-                            erase_trusted_handler_target(resolution.unary))
-                        .has_value());
     }
 }
 
@@ -3401,13 +3391,10 @@ TEST(Interpreter, unary_positive_float_preserves_exact_identity)
         function_code->inline_caches.operator_caches[0];
     ASSERT_FALSE(cache.trusted_handler.is_null());
 
-    std::optional<TrustedHandlerMetadata> metadata =
-        test_context.vm().trusted_handler_metadata(
-            cache.trusted_handler.target(TrustedHandlerArity::Unary));
-    ASSERT_TRUE(metadata.has_value());
-    EXPECT_EQ(TrustedHandlerArity::Unary, metadata->arity);
-    EXPECT_EQ(TrustedHandlerEffects::None, metadata->effects);
-    EXPECT_EQ(TrustedHandlerSemantics::Pos, metadata->semantics);
+    const TrustedHandlerMetadata &metadata = cache.trusted_handler_metadata;
+    EXPECT_EQ(TrustedHandlerArity::Unary, metadata.arity);
+    EXPECT_EQ(TrustedHandlerEffects::None, metadata.effects);
+    EXPECT_EQ(TrustedHandlerSemantics::Pos, metadata.semantics);
 }
 
 TEST(Interpreter, membership_fallback_does_not_index_when_iter_exists)
@@ -4694,11 +4681,9 @@ TEST(Interpreter, subscript_store_caches_distinct_list_slice_handlers)
               caches[1].trusted_handler.ternary);
     for(const auto &cache: caches)
     {
-        auto metadata = context.vm().trusted_handler_metadata(
-            cache.trusted_handler.target(TrustedHandlerArity::Ternary));
-        ASSERT_TRUE(metadata.has_value());
+        const TrustedHandlerMetadata &metadata = cache.trusted_handler_metadata;
         EXPECT_TRUE(has_trusted_handler_effects(
-            metadata->effects, TrustedHandlerEffects::MutateExistingObjects));
+            metadata.effects, TrustedHandlerEffects::MutateExistingObjects));
     }
 }
 
@@ -13175,11 +13160,9 @@ TEST(Interpreter, int_bool_resolver_registers_allocation_free_exact_handlers)
                           value == boxed_zero.value()
                       ? Value::False()
                       : Value::True(),
-                  resolution.unary(context.thread(), value));
-        auto metadata = context.vm().trusted_handler_metadata(
-            erase_trusted_handler_target(resolution.unary));
-        ASSERT_TRUE(metadata.has_value());
-        EXPECT_EQ(TrustedHandlerEffects::None, metadata->effects);
+                  resolution.unary()(context.thread(), value));
+        const TrustedHandlerMetadata metadata = resolution.metadata();
+        EXPECT_EQ(TrustedHandlerEffects::None, metadata.effects);
     }
     StackRoot<Value> subclass(context.thread(),
                               context.run_file(L"class I(int): pass\nI(0)\n"));
@@ -13267,11 +13250,9 @@ TEST(Interpreter,
         ASSERT_TRUE(selected.cache_entry.matches_unary(receiver.value()));
         EXPECT_EQ(expected[idx], selected.cache_entry.trusted_handler.unary(
                                      context.thread(), receiver.value()));
-        auto metadata = context.vm().trusted_handler_metadata(
-            selected.cache_entry.trusted_handler.target(
-                TrustedHandlerArity::Unary));
-        ASSERT_TRUE(metadata.has_value());
-        EXPECT_EQ(TrustedHandlerEffects::None, metadata->effects);
+        const TrustedHandlerMetadata &metadata =
+            selected.cache_entry.trusted_handler_metadata;
+        EXPECT_EQ(TrustedHandlerEffects::None, metadata.effects);
     }
     StackRoot<Value> receiver(context.thread(),
                               context.run_file(L"object()\n"));
@@ -15619,11 +15600,10 @@ TEST(Interpreter, sequence_ordering_caches_trusted_handlers)
             EXPECT_EQ(nullptr, cache.function);
             EXPECT_NE(nullptr, cache.operand_lookup_validity_cells[0]);
             EXPECT_NE(nullptr, cache.operand_lookup_validity_cells[1]);
-            auto metadata = context.vm().trusted_handler_metadata(
-                cache.trusted_handler.target(TrustedHandlerArity::Binary));
-            ASSERT_TRUE(metadata.has_value());
+            const TrustedHandlerMetadata &metadata =
+                cache.trusted_handler_metadata;
             EXPECT_TRUE(has_trusted_handler_effects(
-                metadata->effects,
+                metadata.effects,
                 TrustedHandlerEffects::CallPython |
                     TrustedHandlerEffects::MayRaise |
                     TrustedHandlerEffects::Allocate |
@@ -15666,8 +15646,8 @@ TEST(Interpreter, sequence_ordering_resolvers_preserve_operand_order)
                 bool expected =
                     order == TrustedHandlerOperandOrder::Normal ? less : !less;
                 EXPECT_EQ(expected ? Value::True() : Value::False(),
-                          resolution.binary(context.thread(), left.value(),
-                                            right.value()));
+                          resolution.binary()(context.thread(), left.value(),
+                                              right.value()));
             }
             EXPECT_FALSE(resolver(&context.vm(),
                                   ShapeKey::from_value(left.value()),

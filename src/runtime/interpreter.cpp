@@ -6146,9 +6146,9 @@ namespace cl
                         thread->get_machine(), receiver_shape_key,
                         operand1_shape_key, TrustedHandlerOperandOrder::Normal,
                         trusted_arity);
-                if(resolution.kind == TrustedResolutionKind::TrustedHandler)
+                if(resolution.has_trusted_handler())
                 {
-                    assert(resolution.arity == trusted_arity);
+                    assert(resolution.metadata().arity == trusted_arity);
                     trusted_resolution = resolution;
                 }
             }

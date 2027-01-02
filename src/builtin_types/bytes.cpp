@@ -336,6 +336,7 @@ namespace cl
 
     struct BytesEqOperator
     {
+        static constexpr auto effects = TrustedHandlerEffects::None;
         static constexpr const wchar_t *receiver_error =
             L"bytes.__eq__ expects a bytes receiver";
 
@@ -349,6 +350,7 @@ namespace cl
 
     struct BytesNeOperator
     {
+        static constexpr auto effects = TrustedHandlerEffects::None;
         static constexpr const wchar_t *receiver_error =
             L"bytes.__ne__ expects a bytes receiver";
 
@@ -362,6 +364,7 @@ namespace cl
 
     struct BytesLtOperator
     {
+        static constexpr auto effects = TrustedHandlerEffects::None;
         static constexpr const wchar_t *receiver_error =
             L"bytes.__lt__ expects a bytes receiver";
 
@@ -376,6 +379,7 @@ namespace cl
 
     struct BytesLeOperator
     {
+        static constexpr auto effects = TrustedHandlerEffects::None;
         static constexpr const wchar_t *receiver_error =
             L"bytes.__le__ expects a bytes receiver";
 
@@ -390,6 +394,7 @@ namespace cl
 
     struct BytesGtOperator
     {
+        static constexpr auto effects = TrustedHandlerEffects::None;
         static constexpr const wchar_t *receiver_error =
             L"bytes.__gt__ expects a bytes receiver";
 
@@ -404,6 +409,7 @@ namespace cl
 
     struct BytesGeOperator
     {
+        static constexpr auto effects = TrustedHandlerEffects::None;
         static constexpr const wchar_t *receiver_error =
             L"bytes.__ge__ expects a bytes receiver";
 
@@ -418,6 +424,7 @@ namespace cl
 
     struct BytesAddOperator
     {
+        static constexpr auto effects = TrustedHandlerEffects::Allocate;
         Value operator()(ThreadState *thread, TValue<Bytes> left,
                          TValue<Bytes> right) const
         {
@@ -451,15 +458,22 @@ namespace cl
                           TValue<Bytes>::from_value_assumed(right_value));
     }
 
+    static ShapeKey bytes_instance_key(VirtualMachine *vm)
+    {
+        return ShapeKey::from_shape(
+            vm->bytes_class()->get_instance_root_shape());
+    }
+
     template <typename Operator>
     static TrustedResolution resolve_trusted_bytes_bytes_handler(
         VirtualMachine *vm, ShapeKey operand0_key, ShapeKey operand1_key)
     {
-        if(vm->shape_for_key(operand0_key)->get_class() == vm->bytes_class() &&
-           vm->shape_for_key(operand1_key)->get_class() == vm->bytes_class())
+        ShapeKey bytes_key = bytes_instance_key(vm);
+        if(operand0_key == bytes_key && operand1_key == bytes_key)
         {
-            return TrustedResolution::call_trusted(
-                trusted_bytes_bytes_operator<Operator>);
+            return TrustedHandlerDefinition<
+                trusted_bytes_bytes_operator<Operator>,
+                Operator::effects>::resolution();
         }
         return TrustedResolution::no_trusted_handler_call_untrusted();
     }
@@ -499,9 +513,10 @@ namespace cl
         {
             return TrustedResolution::no_trusted_handler_call_untrusted();
         }
-        if(vm->shape_for_key(operand0_key)->get_class() == vm->bytes_class())
+        if(operand0_key == bytes_instance_key(vm))
         {
-            return TrustedResolution::call_trusted(trusted_bytes_hash);
+            return TrustedHandlerDefinition<
+                trusted_bytes_hash, TrustedHandlerEffects::None>::resolution();
         }
         return TrustedResolution::no_trusted_handler_call_untrusted();
     }
@@ -586,24 +601,29 @@ namespace cl
         {
             return TrustedResolution::no_trusted_handler_call_untrusted();
         }
-        if(vm->shape_for_key(container_key)->get_class() != vm->bytes_class())
+        if(container_key != bytes_instance_key(vm))
         {
             return TrustedResolution::no_trusted_handler_call_untrusted();
         }
         if(key_key == ShapeKey::from_value(Value::from_smi(0)))
         {
-            return TrustedResolution::call_trusted(
-                trusted_bytes_getitem_smi_handler);
+            return TrustedHandlerDefinition<
+                trusted_bytes_getitem_smi_handler,
+                TrustedHandlerEffects::MayRaise>::resolution();
         }
         if(key_key == ShapeKey::from_shape(vm->slice_step_none_shape()))
         {
-            return TrustedResolution::call_trusted(
-                trusted_bytes_getitem_nonstrided_slice_handler);
+            return TrustedHandlerDefinition<
+                trusted_bytes_getitem_nonstrided_slice_handler,
+                TrustedHandlerEffects::MayRaise |
+                    TrustedHandlerEffects::Allocate>::resolution();
         }
         if(key_key == ShapeKey::from_shape(vm->slice_general_shape()))
         {
-            return TrustedResolution::call_trusted(
-                trusted_bytes_getitem_general_slice_handler);
+            return TrustedHandlerDefinition<
+                trusted_bytes_getitem_general_slice_handler,
+                TrustedHandlerEffects::MayRaise |
+                    TrustedHandlerEffects::Allocate>::resolution();
         }
         return TrustedResolution::no_trusted_handler_call_untrusted();
     }
@@ -712,10 +732,11 @@ namespace cl
         {
             return TrustedResolution::no_trusted_handler_call_untrusted();
         }
-        if(vm->shape_for_key(container_key)->get_class() == vm->bytes_class())
+        if(container_key == bytes_instance_key(vm))
         {
-            return TrustedResolution::call_trusted(
-                trusted_bytes_contains_handler);
+            return TrustedHandlerDefinition<
+                trusted_bytes_contains_handler,
+                TrustedHandlerEffects::MayRaise>::resolution();
         }
         return TrustedResolution::no_trusted_handler_call_untrusted();
     }

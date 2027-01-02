@@ -122,10 +122,6 @@ namespace cl::jit
                                          size_t guarded_argument_count,
                                          State &state,
                                          std::vector<ProgramValueRef> &outputs);
-        bool lower_non_fastpathed_operator(
-            Block *block, const BytecodeInstruction &instruction,
-            std::span<const ProgramValueRef> inputs, State &state,
-            std::vector<ProgramValueRef> &outputs);
         bool lower_operator_trusted_call(Block *block,
                                          const BytecodeInstruction &instruction,
                                          const OperatorInlineCache &cache,

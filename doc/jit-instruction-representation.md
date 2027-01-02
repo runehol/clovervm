@@ -1158,7 +1158,7 @@ operation itself. All guards carry `SideExit` and `ControlFlow` so the
 fallback remains reachable even when the guarded result is unused.
 `TerminateBlock` always accompanies `ControlFlow`.
 
-`Instruction::effects()` returns the registered target effects for
+`Instruction::effects()` returns the selected target effects for
 `NativeCall`, `NativeCallWithRefMap` and `NoSafepointCall`. Other
 instructions use their kind's full `MayEffects`.
 [Dead-code elimination](../src/jit/dead_code_elimination.cpp) keeps any
