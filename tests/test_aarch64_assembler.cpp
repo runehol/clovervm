@@ -154,6 +154,21 @@ namespace cl::jit
         EXPECT_EQ(0x9345fe8c, instructions[26]);
     }
 
+    TEST(AArch64Assembler, EncodesVariableShiftsAndCountLeadingSignBits)
+    {
+        uint32_t instructions[3] = {};
+        AArch64BufferAssembler assembler(instructions);
+        assembler.emit_variable_shift(VariableShiftOp::Asrv, XRegister(5),
+                                      XRegister(6), XRegister(7));
+        assembler.emit_variable_shift(VariableShiftOp::Lslv, XRegister(5),
+                                      XRegister(6), XRegister(7));
+        assembler.emit_count_leading_sign_bits(XRegister(17), XRegister(13));
+
+        EXPECT_EQ(0x9ac728c5u, instructions[0]);  // asrv x5, x6, x7
+        EXPECT_EQ(0x9ac720c5u, instructions[1]);  // lslv x5, x6, x7
+        EXPECT_EQ(0xdac015b1u, instructions[2]);  // cls x17, x13
+    }
+
     TEST(AArch64Assembler, EmitsOrdinaryInstructionsIntoMachineCodeEmitter)
     {
         CacheAndPlatform fixture(16);

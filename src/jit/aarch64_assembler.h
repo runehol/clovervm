@@ -234,6 +234,12 @@ namespace cl::jit
         Ands = 3u << 29,
     };
 
+    enum class VariableShiftOp : uint32_t
+    {
+        Lslv = 0,
+        Asrv = 2u << 10,
+    };
+
     enum class MultiplyHighOp : uint32_t
     {
         Smulh = 0,
@@ -966,6 +972,26 @@ namespace cl::jit
                 0x9b407c00 | aarch64_detail::encoding_bits(operation) |
                 aarch64_detail::register_field(multiplicand2.encoding(), 16) |
                 aarch64_detail::register_field(multiplicand1.encoding(), 5) |
+                destination.encoding());
+        }
+
+        void emit_variable_shift(VariableShiftOp operation,
+                                 XRegisterOrZero destination,
+                                 XRegisterOrZero source, XRegisterOrZero count)
+        {
+            write_instruction(
+                0x9ac02000 | aarch64_detail::encoding_bits(operation) |
+                aarch64_detail::register_field(count.encoding(), 16) |
+                aarch64_detail::register_field(source.encoding(), 5) |
+                destination.encoding());
+        }
+
+        void emit_count_leading_sign_bits(XRegisterOrZero destination,
+                                          XRegisterOrZero source)
+        {
+            write_instruction(
+                0xdac01400 |
+                aarch64_detail::register_field(source.encoding(), 5) |
                 destination.encoding());
         }
 
