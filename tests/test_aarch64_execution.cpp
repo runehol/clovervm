@@ -5849,6 +5849,71 @@ caller(subtract, 2, 6)
         EXPECT_FALSE(fixture.thread()->has_pending_exception());
     }
 
+    TEST(AArch64Execution, PositionalCallGuardsDefaultsForSharedCode)
+    {
+        PythonJitExecutionFixture fixture;
+        fixture.execute_module(LR"(
+def make(value):
+    def inner(x=value): return x
+    return inner
+first = make(41)
+second = make(42)
+def invoke(fn): return fn()
+invoke(first)
+)");
+        ASSERT_FALSE(fixture.thread()->has_pending_exception());
+        ASSERT_EQ(fixture.code_object(L"first"),
+                  fixture.code_object(L"second"));
+        ASSERT_TRUE(fixture.jit_compile(L"first"));
+        ManagedCallObserver observer;
+        ASSERT_TRUE(
+            fixture.jit_compile(L"invoke", JitCompilerOptions{&observer}));
+        ASSERT_EQ(1u, observer.direct_calls);
+        EXPECT_EQ(
+            Value::from_smi(41),
+            fixture.call(L"invoke", fixture.function(L"first").raw_value()));
+        EXPECT_EQ(
+            Value::from_smi(42),
+            fixture.call(L"invoke", fixture.function(L"second").raw_value()));
+        EXPECT_FALSE(fixture.thread()->has_pending_exception());
+    }
+
+    TEST(AArch64Execution, MethodCallPreservesMutableDefaultAcrossMovingGC)
+    {
+        PythonJitExecutionFixture fixture;
+        fixture.execute_module(LR"(
+class A:
+    def record(self, x, items=[]):
+        items.append(x)
+        return items
+a = A()
+def invoke(obj, x): return obj.record(x)
+def collect(): pass
+def before(): return invoke(a, 2)
+def after():
+    result = invoke(a, 3)
+    assert result == [1, 2, 3]
+    return result
+original = invoke(a, 1)
+def read(): return original
+)");
+        ThreadState *thread = fixture.thread();
+        ASSERT_FALSE(thread->has_pending_exception());
+        ManagedCallObserver observer;
+        ASSERT_TRUE(
+            fixture.jit_compile(L"invoke", JitCompilerOptions{&observer}));
+        ASSERT_EQ(1u, observer.indirect_calls);
+        StackRoot<> original(thread, fixture.call(L"read"));
+        ASSERT_TRUE(original.raw_value().is_collectible_ptr());
+        EXPECT_EQ(original.raw_value(), fixture.call(L"before"));
+        const int64_t before = original.raw_value().as.integer;
+        thread->get_machine()->request_collection(CollectionKind::Full);
+        ASSERT_EQ(Value::None(), fixture.call(L"collect"));
+        ASSERT_NE(before, original.raw_value().as.integer);
+        EXPECT_EQ(original.raw_value(), fixture.call(L"after"));
+        EXPECT_FALSE(thread->has_pending_exception());
+    }
+
     TEST(AArch64Execution, PositionalCallInvalidatesConstructorWithSameClass)
     {
         PythonJitExecutionFixture fixture;
