@@ -164,50 +164,51 @@ namespace cl::jit
         static constexpr auto emit_greater_equal =
             emit_binary<GreaterEqualSMIInstruction>;
 
-        bool lower_cached_operator(Block *block,
-                                   const BytecodeInstruction &instruction,
-                                   const OperatorInlineCache &cache,
-                                   size_t managed_guard_count, State &state,
-                                   std::vector<ProgramValueRef> &outputs);
-        bool lower_operator_managed_call(Block *block,
-                                         const BytecodeInstruction &instruction,
-                                         const OperatorInlineCache &cache,
-                                         size_t guarded_argument_count,
-                                         State &state,
-                                         std::vector<ProgramValueRef> &outputs);
-        bool lower_operator_trusted_call(Block *block,
-                                         const BytecodeInstruction &instruction,
-                                         const OperatorInlineCache &cache,
-                                         State &state,
-                                         std::vector<ProgramValueRef> &outputs);
+        std::optional<ProgramValueRef>
+        lower_cached_operator(Block *block,
+                              const BytecodeInstruction &instruction,
+                              const OperatorInlineCache &cache,
+                              size_t managed_guard_count, State &state);
+        std::optional<ProgramValueRef> lower_operator_managed_call(
+            Block *block, const BytecodeInstruction &instruction,
+            const OperatorInlineCache &cache, size_t guarded_argument_count,
+            State &state);
+        std::optional<ProgramValueRef> lower_operator_trusted_call(
+            Block *block, const BytecodeInstruction &instruction,
+            const OperatorInlineCache &cache, State &state);
         std::vector<TaggedValueRef>
         guard_operator_operands(Block *block,
                                 const BytecodeInstruction &instruction,
                                 const OperatorInlineCache &cache,
                                 size_t guarded_argument_count, State &state);
-        void
+        ProgramValueRef
         emit_trusted_handler_call(Block *block,
                                   const OperatorInlineCache &cache,
                                   const TrustedHandlerMetadata &metadata,
-                                  std::span<const TaggedValueRef> arguments,
-                                  std::vector<ProgramValueRef> &outputs);
+                                  std::span<const TaggedValueRef> arguments);
         std::optional<ProgramValueRef> try_emit_exact_float_operation(
             Block *block, const OperatorInlineCache &cache,
             const TrustedHandlerMetadata &metadata,
             std::span<const TaggedValueRef> arguments);
+        std::optional<TaggedValueRef>
+        lower_truthiness(Block *block, const BytecodeInstruction &instruction,
+                         ProgramValueRef value, State &state);
         InlineTagGuardInstruction
         emit_inline_tag_guard(Block *block, ProgramValueRef value,
                               SnapshotRef snapshot,
                               TaggedValueClass expected_class, State &state);
-        struct OperatorContinuation
+        struct Continuation
         {
             ProgramValueRef result;
-            uint32_t resume_index;
+            ProgramValueRef continuation;
+            ProgramValueRef saved_operand;
         };
 
-        SnapshotRef emit_snapshot(
-            Block *block, BytecodePCOffset resume_pc_offset, const State &state,
-            std::optional<OperatorContinuation> continuation = std::nullopt);
+        ProgramValueRef snapshot_not_present(Block *block);
+        SnapshotRef
+        emit_snapshot(Block *block, BytecodePCOffset resume_pc_offset,
+                      const State &state,
+                      std::optional<Continuation> resume = std::nullopt);
 
         TaggedValueRef guard_attribute_receiver(
             Block *block, const BytecodeInstruction &instruction, State &state,

@@ -1,5 +1,6 @@
 #include "api/extension_handle.h"
 #include "builtin_types/float.h"
+#include "builtin_types/list.h"
 #include "builtin_types/module_object.h"
 #include "builtin_types/tuple.h"
 #include "bytecode/code_object_builder.h"
@@ -337,6 +338,7 @@ namespace cl::jit
         {
             size_t direct_calls = 0;
             size_t indirect_calls = 0;
+            size_t native_calls = 0;
 
             void on_machine_ssa_ir(const ControlFlowGraph &graph) override
             {
@@ -352,6 +354,11 @@ namespace cl::jit
                         if(instruction.kind() ==
                            InstructionKind::IndirectManagedCallWithRefMap)
                             ++indirect_calls;
+                        if(instruction.kind() ==
+                               InstructionKind::NoSafepointCall ||
+                           instruction.kind() ==
+                               InstructionKind::NativeCallWithRefMap)
+                            ++native_calls;
                     }
             }
         };
@@ -423,6 +430,45 @@ namespace cl::jit
             StackHeapRoot<ModuleObject> module_{thread_};
         };
 
+        // Confirm collection happened while the compiled caller was suspended,
+        // so falling back to the interpreter before the call cannot pass.
+        void expect_moved_operand_on_return(PythonJitExecutionFixture &fixture,
+                                            const wchar_t *caller,
+                                            StackRoot<> &operand)
+        {
+            ThreadState *thread = fixture.thread();
+            const int64_t before = operand.raw_value().as.integer;
+            auto maps = fixture.code_object(caller)
+                            ->get_jit_code()
+                            ->reference_maps()
+                            .entries();
+            ASSERT_EQ(2u, maps.size());
+            struct Observation
+            {
+                ThreadState *thread;
+                MachineAddress call;
+                bool suspended = false;
+            } state{thread, maps.back().pc};
+            VirtualMachine &vm = *thread->get_machine();
+            vm.set_safepoint_trace_observer_for_testing(
+                [](void *opaque, const gc::CloverHeapAdapter &) {
+                    auto &seen = *static_cast<Observation *>(opaque);
+                    const NativeStackWalk *walk = seen.thread->published_walk();
+                    ASSERT_NE(nullptr, walk);
+                    walk->visit_frames([&](Value *, const char *pc,
+                                           const Value *, const Value *) {
+                        seen.suspended |=
+                            cl::detail::MachineAddressAccess::from_pointer(
+                                pc) == seen.call;
+                    });
+                },
+                &state);
+            Value result = fixture.call(caller);
+            vm.set_safepoint_trace_observer_for_testing(nullptr, nullptr);
+            EXPECT_TRUE(state.suspended);
+            EXPECT_NE(before, operand.raw_value().as.integer);
+            EXPECT_EQ(operand.raw_value(), result);
+        }
     }  // namespace
 
     TEST(AArch64Execution, SliceEqualityCallbacksAndInvalidation)
@@ -3067,6 +3113,340 @@ check()
         EXPECT_FALSE(fixture.thread()->has_pending_exception());
     }
 
+    TEST(AArch64Execution,
+         InlineTruthinessConvertsValuesAndResumesAfterMembership)
+    {
+        PythonJitExecutionFixture fixture;
+        fixture.execute_module(LR"(
+calls = []
+class Container:
+    def __contains__(self, key):
+        calls.append(key)
+        return self.value
+class Operand:
+    def __bool__(self):
+        calls.append("bool")
+        return False
+container = Container()
+def member(c): return 7 in c
+def missing(c): return 7 not in c
+def negate(x): return not x
+def either(x): return x or 42
+def both(x): return x and 42
+container.value = 0
+member(container)
+missing(container)
+def membership(x, expected):
+    container.value = x
+    return member(container) is expected and missing(container) is (not expected)
+def fallback():
+    container.value = Operand()
+    before = len(calls)
+    return (member(container) is False and missing(container) is True
+            and calls[before:] == [7, "bool", 7, "bool"])
+)");
+        ASSERT_FALSE(fixture.thread()->has_pending_exception());
+        for(const wchar_t *name:
+            {L"member", L"missing", L"negate", L"either", L"both"})
+        {
+            SCOPED_TRACE(name);
+            ManagedCallObserver observer;
+            ASSERT_TRUE(
+                fixture.jit_compile(name, JitCompilerOptions{&observer}));
+        }
+
+        auto check = [&](Value input, bool truthy) {
+            Value expected = truthy ? Value::True() : Value::False();
+            Value inverted = truthy ? Value::False() : Value::True();
+            EXPECT_EQ(Value::True(),
+                      fixture.call(L"membership", input, expected));
+            EXPECT_EQ(inverted, fixture.call(L"negate", input));
+            EXPECT_EQ(truthy ? input : Value::from_smi(42),
+                      fixture.call(L"either", input));
+            EXPECT_EQ(truthy ? Value::from_smi(42) : input,
+                      fixture.call(L"both", input));
+        };
+        check(Value::None(), false);
+        check(Value::False(), false);
+        check(Value::True(), true);
+        check(Value::from_smi(0), false);
+        check(Value::from_smi(value_smi_min), true);
+        check(Value::Ellipsis(), true);
+        EXPECT_EQ(Value::True(), fixture.call(L"fallback"));
+        EXPECT_FALSE(fixture.thread()->has_pending_exception());
+    }
+
+    TEST(AArch64Execution, CachedBooleanValidatesOnceAndPropagatesExceptions)
+    {
+        PythonJitExecutionFixture fixture;
+        fixture.execute_module(LR"(
+calls = []
+error = ValueError("truth")
+class A:
+    def __bool__(self):
+        calls.append(1)
+        if self.value is error: raise error
+        return self.value
+class Container:
+    def __contains__(self, item):
+        calls.append(2)
+        return item
+def member(c, x): return x in c
+def invert(x): return not x
+def choose(x): return x or 42
+a = A()
+c = Container()
+a.value = True
+assert member(c, a) is True and invert(a) is False and choose(a) is a
+def check():
+    calls.clear()
+    a.value = False
+    assert member(c, a) is False and invert(a) is True and choose(a) == 42
+    assert calls == [2, 1, 1, 1]
+    calls.clear()
+    a.value = 1
+    try: member(c, a)
+    except TypeError: pass
+    else: return False
+    try: invert(a)
+    except TypeError: pass
+    else: return False
+    try: choose(a)
+    except TypeError: pass
+    else: return False
+    assert calls == [2, 1, 1, 1]
+    calls.clear()
+    a.value = error
+    try: choose(a)
+    except ValueError as caught:
+        return caught is error and calls == [1]
+    return False
+)");
+        ASSERT_FALSE(fixture.thread()->has_pending_exception());
+        for(const wchar_t *name: {L"member", L"invert", L"choose"})
+        {
+            SCOPED_TRACE(name);
+            ManagedCallObserver observer;
+            ASSERT_TRUE(
+                fixture.jit_compile(name, JitCompilerOptions{&observer}));
+            EXPECT_EQ(std::wstring_view(name) == L"member" ? 2u : 1u,
+                      observer.indirect_calls);
+        }
+        EXPECT_EQ(Value::True(), fixture.call(L"check"));
+        EXPECT_FALSE(fixture.thread()->has_pending_exception());
+    }
+
+    TEST(AArch64Execution,
+         CachedBooleanDirectCallAndDefaultTrueRespectInvalidation)
+    {
+        PythonJitExecutionFixture fixture;
+        fixture.execute_module(LR"(
+def truth(self): return self.value
+class A:
+    __bool__ = truth
+class B: pass
+a = A()
+a.value = True
+b = B()
+def choose(x): return x and 42
+def default_true(x): return not x
+def zero(x): return not x
+def check():
+    assert choose(a) == 42 and default_true(b) is False
+    assert zero(0.0) is True and zero(1.5) is False
+    assert choose(0) == 0
+    A.__bool__ = lambda self: False
+    B.__bool__ = lambda self: False
+    return choose(a) is a and default_true(b) is True
+choose(a)
+default_true(b)
+zero(0.0)
+)");
+        ASSERT_FALSE(fixture.thread()->has_pending_exception());
+        ASSERT_TRUE(fixture.jit_compile(L"truth"));
+        for(const wchar_t *name: {L"choose", L"default_true", L"zero"})
+        {
+            SCOPED_TRACE(name);
+            ManagedCallObserver observer;
+            ASSERT_TRUE(
+                fixture.jit_compile(name, JitCompilerOptions{&observer}));
+            EXPECT_EQ(std::wstring_view(name) == L"choose" ? 1u : 0u,
+                      observer.direct_calls);
+        }
+        EXPECT_EQ(Value::True(), fixture.call(L"check"));
+        EXPECT_FALSE(fixture.thread()->has_pending_exception());
+    }
+
+    TEST(AArch64Execution, CachedLengthValidatesOnceAtTheContinuation)
+    {
+        PythonJitExecutionFixture fixture;
+        fixture.execute_module(LR"(
+calls = []
+class A:
+    def __len__(self):
+        calls.append(1)
+        return self.value
+class Container:
+    def __contains__(self, item):
+        calls.append(2)
+        return item
+def member(c, x): return x in c
+def invert(x): return not x
+def choose(x): return x or 42
+a = A()
+c = Container()
+a.value = 2
+assert member(c, a) is True and invert(a) is False and choose(a) is a
+def check():
+    for value in (0, False, True, 2, 1 << 62):
+        calls.clear()
+        a.value = value
+        assert member(c, a) is bool(value)
+        assert invert(a) is (not value)
+        if value: assert choose(a) is a
+        else: assert choose(a) == 42
+        assert calls == [2, 1, 1, 1]
+    return (reject(-1, ValueError) and reject(None, TypeError)
+            and reject(1 << 64, OverflowError))
+def reject(value, error):
+    calls.clear()
+    a.value = value
+    try: member(c, a)
+    except error: pass
+    else: return False
+    try: invert(a)
+    except error: pass
+    else: return False
+    try: choose(a)
+    except error: pass
+    else: return False
+    assert calls == [2, 1, 1, 1]
+    return True
+)");
+        ASSERT_FALSE(fixture.thread()->has_pending_exception());
+        for(const wchar_t *name: {L"member", L"invert", L"choose"})
+        {
+            SCOPED_TRACE(name);
+            ManagedCallObserver observer;
+            ASSERT_TRUE(
+                fixture.jit_compile(name, JitCompilerOptions{&observer}));
+            EXPECT_EQ(std::wstring_view(name) == L"member" ? 2u : 1u,
+                      observer.indirect_calls);
+        }
+        EXPECT_EQ(Value::True(), fixture.call(L"check"));
+        EXPECT_FALSE(fixture.thread()->has_pending_exception());
+    }
+
+    static Value test_list_length(ThreadState *, Value receiver)
+    {
+        return Value::from_smi(
+            static_cast<int64_t>(receiver.get_ptr<List>()->size()));
+    }
+
+    TEST(AArch64Execution, CachedLengthCallsIntrinsicTrustedAndCompiledTargets)
+    {
+        PythonJitExecutionFixture fixture;
+        fixture.execute_module(LR"(
+def length(self): return self.value
+class A:
+    __len__ = length
+a = A()
+a.value = 0
+def choose(x): return x and 42
+def empty(x): return not x
+def trusted_empty(x): return not x
+assert choose(a) is a and empty([]) is True and trusted_empty([]) is True
+def check():
+    assert trusted_empty([]) is True and trusted_empty([1]) is False
+    assert choose(a) is a and empty([]) is True
+    a.value = 3
+    return choose(a) == 42 and empty([1]) is False
+)");
+        ASSERT_FALSE(fixture.thread()->has_pending_exception());
+        ASSERT_TRUE(fixture.jit_compile(L"length"));
+        ManagedCallObserver observer;
+        ASSERT_TRUE(
+            fixture.jit_compile(L"choose", JitCompilerOptions{&observer}));
+        EXPECT_EQ(1u, observer.direct_calls);
+        ASSERT_TRUE(
+            fixture.jit_compile(L"empty", JitCompilerOptions{&observer}));
+        EXPECT_EQ(1u, observer.indirect_calls);
+
+        // list.__len__ is an intrinsic. Keep its real lookup guards and
+        // substitute a trusted implementation only at this second site.
+        auto &cache = fixture.code_object(L"trusted_empty")
+                          ->inline_caches.operator_caches[0];
+        ASSERT_EQ(TruthResultKind::Length, cache.truth_result_kind);
+        using Handler = TrustedHandlerDefinition<test_list_length,
+                                                 TrustedHandlerEffects::None>;
+        cache = OperatorInlineCache::trusted_handler_call(
+            cache.operand_shape_keys[0], ShapeKey{}, Handler::resolution(),
+            cache.operand_lookup_validity_cells[0], nullptr);
+        cache.truth_result_kind = TruthResultKind::Length;
+        ManagedCallObserver trusted;
+        ASSERT_TRUE(fixture.jit_compile(L"trusted_empty",
+                                        JitCompilerOptions{&trusted}));
+        EXPECT_EQ(1u, trusted.native_calls);
+        EXPECT_EQ(Value::True(), fixture.call(L"check"));
+        EXPECT_FALSE(fixture.thread()->has_pending_exception());
+    }
+
+    TEST(AArch64Execution, CachedLengthRecoversMovedReceiverForBigInt)
+    {
+        PythonJitExecutionFixture fixture;
+        fixture.execute_module(LR"(
+import gc
+class A:
+    def __len__(self):
+        self = None
+        if collect: gc.collect()
+        return 1 << 62
+collect = False
+receiver = A()
+def choose(): return receiver or 42
+def operand(): return receiver
+assert choose() is receiver
+collect = True
+)");
+        ThreadState *thread = fixture.thread();
+        ASSERT_FALSE(thread->has_pending_exception());
+        ManagedCallObserver observer;
+        ASSERT_TRUE(
+            fixture.jit_compile(L"choose", JitCompilerOptions{&observer}));
+        ASSERT_EQ(1u, observer.indirect_calls);
+        StackRoot<> receiver(thread, fixture.call(L"operand"));
+        expect_moved_operand_on_return(fixture, L"choose", receiver);
+        EXPECT_FALSE(thread->has_pending_exception());
+    }
+
+    TEST(AArch64Execution, CachedBooleanJumpPreservesMovedReceiver)
+    {
+        PythonJitExecutionFixture fixture;
+        fixture.execute_module(LR"(
+import gc
+class A:
+    def __bool__(self):
+        self = None
+        if collect: gc.collect()
+        return True
+collect = False
+receiver = A()
+def choose(): return receiver or 42
+def operand(): return receiver
+assert choose() is receiver
+collect = True
+)");
+        ThreadState *thread = fixture.thread();
+        ASSERT_FALSE(thread->has_pending_exception());
+        ManagedCallObserver observer;
+        ASSERT_TRUE(
+            fixture.jit_compile(L"choose", JitCompilerOptions{&observer}));
+        ASSERT_EQ(1u, observer.indirect_calls);
+        StackRoot<> receiver(thread, fixture.call(L"operand"));
+        expect_moved_operand_on_return(fixture, L"choose", receiver);
+        EXPECT_FALSE(thread->has_pending_exception());
+    }
+
     TEST(AArch64Execution, ItemAndMembershipCallsPreserveArgumentOrder)
     {
         PythonJitExecutionFixture fixture;
@@ -3123,9 +3503,10 @@ check()
         ASSERT_TRUE(
             fixture.jit_compile(L"increment", JitCompilerOptions{&update}));
         ASSERT_EQ(2u, update.indirect_calls);
-        // Contains returns the method result. The following ToBool still
-        // resumes in the interpreter and must not repeat the query.
-        ASSERT_TRUE(fixture.jit_compile(L"contains"));
+        ManagedCallObserver membership;
+        ASSERT_TRUE(
+            fixture.jit_compile(L"contains", JitCompilerOptions{&membership}));
+        ASSERT_EQ(1u, membership.indirect_calls);
         thread->get_machine()->request_collection(CollectionKind::Full);
         ASSERT_EQ(Value::None(), fixture.call(L"collect"));
         EXPECT_EQ(Value::True(), fixture.call(L"check"));
@@ -5022,37 +5403,7 @@ collect = True
         // The caller needs right after the call solely to reconstruct
         // the saved accumulator on the retry path.
         StackRoot<> right(thread, fixture.call(L"operand"));
-        const int64_t before = right.raw_value().as.integer;
-        auto maps = fixture.code_object(L"add")
-                        ->get_jit_code()
-                        ->reference_maps()
-                        .entries();
-        ASSERT_EQ(2u, maps.size());
-        struct Observation
-        {
-            ThreadState *thread;
-            MachineAddress call;
-            bool suspended = false;
-        } state{thread, maps.back().pc};
-        VirtualMachine &vm = *thread->get_machine();
-        vm.set_safepoint_trace_observer_for_testing(
-            [](void *opaque, const gc::CloverHeapAdapter &) {
-                auto &seen = *static_cast<Observation *>(opaque);
-                const NativeStackWalk *walk = seen.thread->published_walk();
-                ASSERT_NE(nullptr, walk);
-                walk->visit_frames([&](Value *, const char *pc, const Value *,
-                                       const Value *) {
-                    seen.suspended |=
-                        cl::detail::MachineAddressAccess::from_pointer(pc) ==
-                        seen.call;
-                });
-            },
-            &state);
-        Value result = fixture.call(L"add");
-        vm.set_safepoint_trace_observer_for_testing(nullptr, nullptr);
-        EXPECT_TRUE(state.suspended);
-        EXPECT_NE(before, right.raw_value().as.integer);
-        EXPECT_EQ(right.raw_value(), result);
+        expect_moved_operand_on_return(fixture, L"add", right);
         EXPECT_EQ(Value::True(), fixture.call(L"once"));
         EXPECT_FALSE(thread->has_pending_exception());
     }

@@ -414,6 +414,8 @@ namespace cl::jit
                     CL_JIT_MACHINE_SSA_INSTRUCTION_KIND_CASE(
                         RShiftSMIWithSideExit)
                     CL_JIT_MACHINE_SSA_INSTRUCTION_KIND_CASE(
+                        NonNegativeGuardWithSideExit)
+                    CL_JIT_MACHINE_SSA_INSTRUCTION_KIND_CASE(
                         CheckNotImplementedWithSideExit)
                     CL_JIT_MACHINE_SSA_INSTRUCTION_KIND_CASE(
                         ValueGuardWithSideExit)
@@ -494,6 +496,14 @@ namespace cl::jit
                                 RegisterClass::GPR));
                         overrides.push_back(gpr_temporary_constraints(
                             instruction, std::move(input_overrides)));
+                        break;
+                    }
+
+                    CL_JIT_MACHINE_SSA_INSTRUCTION_FAMILY_CASE(InlineTruthiness,
+                                                               conversion)
+                    {
+                        overrides.push_back(gpr_temporary_constraints(
+                            conversion, std::move(input_overrides)));
                         break;
                     }
 

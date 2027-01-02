@@ -125,6 +125,7 @@ namespace cl::jit
                     return TaggedValueSet::smi();
                 case InstructionFamilyKind::BinaryComparisonF64:
                 case InstructionFamilyKind::BinaryComparisonSMI:
+                case InstructionFamilyKind::InlineTruthiness:
                 case InstructionFamilyKind::IsComparison:
                     return TaggedValueSet::boolean();
                 case InstructionFamilyKind::BoxF64:

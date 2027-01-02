@@ -351,8 +351,9 @@ namespace cl::jit
         ordinary[BytecodeStateOrder::AccumulatorPosition] =
             ProgramValueRef(operand);
         auto state = tracker.make_state_from_block_parameters(ordinary);
-        auto captured = tracker.operator_snapshot_values(
-            state, ProgramValueRef(result), ProgramValueRef(index));
+        auto captured = tracker.continuation_snapshot_values(
+            state, ProgramValueRef(result), ProgramValueRef(index),
+            ProgramValueRef(operand));
         auto exit = builder.make_instruction<ExitToInterpreterInstruction>(
             captured, BytecodePCOffset{0});
         const SideExitRegion *region = builder.make_side_exit_region(
