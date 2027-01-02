@@ -2062,6 +2062,69 @@ own(a, 1, 2)
         }
     }
 
+    TEST_F(WarmCacheTranslationTest,
+           FoldsOnlyOmittedDefaultsAfterReceiverBinding)
+    {
+        ASSERT_NO_FATAL_FAILURE(execute(LR"(
+def free(x, y=10, z=20, *, flag=30): return x
+class A:
+    def method(self, x, y=10, z=20, *, flag=30): return x
+    static = staticmethod(free)
+def ordinary(fn, x, y): return fn(y, x)
+def bound(obj, x, y): return obj.method(y, x)
+def static_call(obj, x, y): return obj.static(y, x)
+ordinary(free, 1, 2)
+bound(A(), 1, 2)
+static_call(A(), 1, 2)
+)"));
+        for(const wchar_t *name: {L"ordinary", L"bound", L"static_call"})
+        {
+            SCOPED_TRACE(name);
+            ControlFlowGraph *graph = translate(name);
+            ASSERT_TRUE(optimize_core_ir(session, *graph));
+            Block *entry = graph->normal_entry_block();
+            auto calls = instructions_of_kind(
+                entry, InstructionKind::IndirectManagedCall);
+            ASSERT_EQ(1u, calls.size());
+            auto args =
+                calls.front().as<IndirectManagedCallInstruction>().arguments();
+            const size_t first = std::wstring_view(name) == L"bound" ? 1 : 0;
+            ASSERT_EQ(first + 4, args.size());
+            EXPECT_EQ(entry->parameter_at(2).id(),
+                      args[first].instruction_id());
+            EXPECT_EQ(entry->parameter_at(1).id(),
+                      args[first + 1].instruction_id());
+            auto constant = [&](size_t index) {
+                return session.storage()
+                    ->instruction(args[index].instruction_id())
+                    .as<ConstInstruction>()
+                    .constant();
+            };
+            EXPECT_EQ(Value::from_smi(20), constant(first + 2));
+            EXPECT_EQ(Value::from_smi(30), constant(first + 3));
+        }
+    }
+
+    TEST_F(WarmCacheTranslationTest, FoldsDefaultsFromConstructorThunk)
+    {
+        ASSERT_NO_FATAL_FAILURE(execute(LR"(
+class C:
+    def __init__(self, x=41): self.x = x
+def caller(cls): return cls()
+caller(C)
+)"));
+        Block *entry = translate(L"caller")->normal_entry_block();
+        auto calls =
+            instructions_of_kind(entry, InstructionKind::IndirectManagedCall);
+        ASSERT_EQ(1u, calls.size());
+        auto call = calls.front().as<IndirectManagedCallInstruction>();
+        ASSERT_EQ(1u, call.arguments().size());
+        auto value = session.storage()->instruction(
+            call.arguments()[0].instruction_id());
+        ASSERT_EQ(InstructionKind::Const, value.kind());
+        EXPECT_EQ(Value::from_smi(41), value.as<ConstInstruction>().constant());
+    }
+
     TEST_F(WarmCacheTranslationTest, MethodCallDefersAdaptationAndLocalCatch)
     {
         ASSERT_NO_FATAL_FAILURE(execute(LR"(
