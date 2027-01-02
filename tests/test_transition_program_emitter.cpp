@@ -157,8 +157,7 @@ namespace cl::jit
     {
         EmitterFixture fixture;
         auto input = fixture.builder.make_instruction<ParameterInstruction>();
-        auto empty =
-            fixture.builder.make_instruction<UninitializedInstruction>();
+        auto empty = fixture.builder.make_instruction<NotPresentInstruction>();
         std::vector<ProgramValueRef> captured(fixture.state_order->size(),
                                               ProgramValueRef(input));
         captured.back() = ProgramValueRef(empty);
@@ -177,7 +176,7 @@ namespace cl::jit
         auto program = emit_side_exit_transition_program(
             *fixture.session.storage(), *fixture.state_order, binding);
         ASSERT_GE(program.size(), 4u);
-        EXPECT_EQ(TransitionInstructionKind::Uninitialized, program[1].kind());
+        EXPECT_EQ(TransitionInstructionKind::NotPresent, program[1].kind());
         EXPECT_EQ(2u, program.front().scratch_slot_count());
         ExecutionStorage execution;
         execution.frame_pointer[spill] = Value::from_smi(42);

@@ -807,7 +807,7 @@ logical slot sequence, never duplicated.
 
 A Snapshot may capture any prefix of the CFG's complete ordering, but cannot
 omit an interior position. An unavailable accumulator, dead temporary, or
-padding slot is represented by an `Uninitialized` definition. Operand count
+padding slot is represented by a `NotPresent` definition. Operand count
 therefore identifies the captured extent.
 
 Header positions contain program values for the interpreted PC, compiled PC,

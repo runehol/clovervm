@@ -72,7 +72,7 @@ feedback or fresh trusted runtime resolution.
 An eventual IC may represent:
 
 ```text
-Uninitialized
+NotPresent
 Monomorphic(case)
 Polymorphic(case...)
 Megamorphic

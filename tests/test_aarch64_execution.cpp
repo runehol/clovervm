@@ -839,13 +839,13 @@ def delete_equality():
         EXPECT_EQ(input_bits, execute_published_jit(code, {input_bits}));
     }
 
-    TEST(AArch64Execution, MaterializesUninitializedAsNotPresent)
+    TEST(AArch64Execution, MaterializesNotPresent)
     {
         CompilationSession session{test::compiler_thread()};
         auto builder = GraphBuilder::machine(session, {});
         Block *entry = builder.emplace_block();
-        UninitializedInstruction value =
-            builder.emplace_instruction<UninitializedInstruction>(entry);
+        NotPresentInstruction value =
+            builder.emplace_instruction<NotPresentInstruction>(entry);
         builder.emplace_instruction<BareReturnInstruction>(
             entry, TaggedValueRef(value));
         ControlFlowGraph *graph = builder.finalize();
@@ -5644,7 +5644,7 @@ def missing():
             auto lr =
                 builder.emplace_parameter<ParameterPointerInstruction>(entry);
             ProgramValueRef empty(
-                builder.emplace_instruction<UninitializedInstruction>(entry));
+                builder.emplace_instruction<NotPresentInstruction>(entry));
             auto state = tracker.make_entry_state(
                 std::array{ProgramValueRef(actual), ProgramValueRef(expected),
                            ProgramValueRef(fallback)},

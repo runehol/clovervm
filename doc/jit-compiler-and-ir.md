@@ -770,12 +770,12 @@ Core IR captures a recoverable state with a zero-code `Snapshot` instruction:
 ```
 
 Snapshot position zero always exists and denotes the accumulator. When the
-accumulator is unavailable, its position contains an `Uninitialized` definition
+accumulator is unavailable, its position contains a `NotPresent` definition
 rather than disappearing. Interior unavailable and padding positions likewise
 remain explicit. Only an unused trailing suffix may be omitted, so operand
 count alone determines the captured prefix.
 
-An `Uninitialized` definition materializes `Value::not_present()` in machine
+A `NotPresent` definition materializes `Value::not_present()` in machine
 code. It must not leave its assigned register undefined: transfers and side
 exits can recover that definition into interpreter state, including the
 published accumulator and uninitialized frame slots.

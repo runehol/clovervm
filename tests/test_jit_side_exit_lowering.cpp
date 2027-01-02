@@ -758,13 +758,12 @@ namespace cl::jit
                   exit.captured_values()[0].instruction_id());
     }
 
-    TEST(JitSideExitLowering, SinksUninitializedWithoutBindingAnInput)
+    TEST(JitSideExitLowering, SinksNotPresentWithoutBindingAnInput)
     {
         CompilationSession session{test::compiler_thread()};
         auto builder = GraphBuilder::core(session);
         Block *entry = builder.emplace_block();
-        auto empty =
-            builder.emplace_instruction<UninitializedInstruction>(entry);
+        auto empty = builder.emplace_instruction<NotPresentInstruction>(entry);
         std::array captured = {ProgramValueRef(empty)};
         auto snapshot = builder.emplace_instruction<SnapshotInstruction>(
             entry, captured, BytecodePCOffset{17});

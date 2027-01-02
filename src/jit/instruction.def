@@ -490,16 +490,16 @@ CL_JIT_INSTRUCTION(ConstF64, CL_JIT_IR_LEVELS(CoreMachineSSAMachine),
 #undef CL_JIT_ConstF64_ATTRIBUTES
 #undef CL_JIT_ConstF64_OPERANDS
 
-#define CL_JIT_Uninitialized_OPERANDS(fixed, variadic, snapshot_values)
-#define CL_JIT_Uninitialized_ATTRIBUTES(attribute)
-CL_JIT_INSTRUCTION(Uninitialized,
+#define CL_JIT_NotPresent_OPERANDS(fixed, variadic, snapshot_values)
+#define CL_JIT_NotPresent_ATTRIBUTES(attribute)
+CL_JIT_INSTRUCTION(NotPresent,
                    CL_JIT_IR_LEVELS(CoreMachineSSAMachineTransition),
                    CL_JIT_RESULT(ProgramValue, TaggedValue, Def),
                    CL_JIT_EFFECT_BOUNDS(None, None),
-                   CL_JIT_Uninitialized_OPERANDS,
-                   CL_JIT_Uninitialized_ATTRIBUTES)
-#undef CL_JIT_Uninitialized_ATTRIBUTES
-#undef CL_JIT_Uninitialized_OPERANDS
+                   CL_JIT_NotPresent_OPERANDS,
+                   CL_JIT_NotPresent_ATTRIBUTES)
+#undef CL_JIT_NotPresent_ATTRIBUTES
+#undef CL_JIT_NotPresent_OPERANDS
 
 #define CL_JIT_Poll_OPERANDS(fixed, variadic, program_values)
 #define CL_JIT_Poll_ATTRIBUTES(attribute)

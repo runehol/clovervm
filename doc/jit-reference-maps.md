@@ -30,7 +30,7 @@ uses a two-word record. [Side exits](jit-side-exit-lowering.md) reconstruct Pyth
 state. A reference map needs no variable names, interpreter destinations
 or boxing recipes. A value needed only by a later side exit still counts
 as live. The [bytecode translator](../src/jit/core_bytecode_translator.cpp)
-replaces dead temporaries in snapshots with `Uninitialized`, so recovery
+replaces dead temporaries in snapshots with `NotPresent`, so recovery
 does not keep their former values live. The [transition executor](jit-transition-program.md) runs
 without safepoints.
 

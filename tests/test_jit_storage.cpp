@@ -739,8 +739,7 @@ namespace cl::jit
         EXPECT_EQ(InstructionKind::Snapshot, SnapshotInstruction::Kind);
         EXPECT_EQ(InstructionKind::ExitToInterpreter,
                   ExitToInterpreterInstruction::Kind);
-        EXPECT_EQ(InstructionKind::Uninitialized,
-                  UninitializedInstruction::Kind);
+        EXPECT_EQ(InstructionKind::NotPresent, NotPresentInstruction::Kind);
         EXPECT_EQ(InstructionKind::ResumeInInterpreter,
                   ResumeInInterpreterInstruction::Kind);
         EXPECT_EQ(InstructionKind::ResumeInInterpreterWithSideExit,
@@ -784,9 +783,9 @@ namespace cl::jit
         EXPECT_EQ(ResultClass::Snapshot, SnapshotInstruction::Result);
         EXPECT_EQ(ValueRepresentation::None,
                   SnapshotInstruction::Representation);
-        EXPECT_EQ(ResultClass::ProgramValue, UninitializedInstruction::Result);
+        EXPECT_EQ(ResultClass::ProgramValue, NotPresentInstruction::Result);
         EXPECT_EQ(ValueRepresentation::TaggedValue,
-                  UninitializedInstruction::Representation);
+                  NotPresentInstruction::Representation);
         constexpr EffectProfile side_exit_control_flow =
             EffectProfile::SideExit | EffectProfile::ControlFlow;
         EXPECT_EQ(side_exit_control_flow,
@@ -837,11 +836,11 @@ namespace cl::jit
         EXPECT_FALSE(f64.operands_are_indirect());
         EXPECT_EQ(f64, f64.as<ConstF64Instruction>());
 
-        UninitializedInstruction uninitialized =
-            builder.make_instruction<UninitializedInstruction>();
-        EXPECT_EQ(InstructionKind::Uninitialized, uninitialized.kind());
-        EXPECT_EQ(0u, uninitialized.operand_count());
-        EXPECT_FALSE(uninitialized.operands_are_indirect());
+        NotPresentInstruction not_present =
+            builder.make_instruction<NotPresentInstruction>();
+        EXPECT_EQ(InstructionKind::NotPresent, not_present.kind());
+        EXPECT_EQ(0u, not_present.operand_count());
+        EXPECT_FALSE(not_present.operands_are_indirect());
     }
 
     TEST(JitInstructionConstruction, ResolvesPooledAttributesAfterStorageGrowth)

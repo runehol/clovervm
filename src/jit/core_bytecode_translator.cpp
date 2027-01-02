@@ -104,15 +104,15 @@ namespace cl::jit
                 ? emplace_state_parameter(
                       block, BytecodeStateOrder::AccumulatorPosition)
                 : ProgramValueRef(
-                      builder_.emplace_instruction<UninitializedInstruction>(
+                      builder_.emplace_instruction<NotPresentInstruction>(
                           block));
-        ProgramValueRef uninitialized_local(
-            builder_.emplace_instruction<UninitializedInstruction>(block));
-        ProgramValueRef uninitialized_temporary(
-            builder_.emplace_instruction<UninitializedInstruction>(block));
+        ProgramValueRef local_not_present(
+            builder_.emplace_instruction<NotPresentInstruction>(block));
+        ProgramValueRef temporary_not_present(
+            builder_.emplace_instruction<NotPresentInstruction>(block));
         return state_tracker_.make_entry_state(
-            parameters, frame_header, incoming_accumulator, uninitialized_local,
-            uninitialized_temporary);
+            parameters, frame_header, incoming_accumulator, local_not_present,
+            temporary_not_present);
     }
 
     CoreBytecodeTranslator::State
@@ -158,7 +158,7 @@ namespace cl::jit
 
         liveness_.prepare_block(bytecode_block);
         instruction_index_ = 0;
-        snapshot_uninitialized_.reset();
+        snapshot_not_present_.reset();
         for(const BytecodeInstruction &instruction:
             bytecode_block.instructions())
         {
@@ -210,8 +210,7 @@ namespace cl::jit
         {
             case Bytecode::Enter:
                 // make_entry_state already defines every ordinary logical slot
-                // with Uninitialized, which materializes as not_present. There
-                // is no physical clearing work for optimized-away slots.
+                // with NotPresent. Optimized-away slots need no clearing.
                 assert(instruction.pc_offset() == 0);
                 return;
 
@@ -557,7 +556,7 @@ namespace cl::jit
             outputs.emplace_back(receiver);
         else
             outputs.emplace_back(
-                builder_.emplace_instruction<UninitializedInstruction>(block));
+                builder_.emplace_instruction<NotPresentInstruction>(block));
 
         // Split binding writes only the pair. Ordinary reads also set the
         // accumulator.
@@ -1184,12 +1183,11 @@ namespace cl::jit
                 continue;
 
             // A block argument use would prevent side-exit sinking. Keep this
-            // definition separate from the translation state's Uninitialized.
-            if(!snapshot_uninitialized_)
-                snapshot_uninitialized_.emplace(
-                    builder_.emplace_instruction<UninitializedInstruction>(
-                        block));
-            captured[first_temporary + i] = *snapshot_uninitialized_;
+            // definition separate from the translation state's NotPresent.
+            if(!snapshot_not_present_)
+                snapshot_not_present_.emplace(
+                    builder_.emplace_instruction<NotPresentInstruction>(block));
+            captured[first_temporary + i] = *snapshot_not_present_;
         }
 
         return SnapshotRef(builder_.emplace_instruction<SnapshotInstruction>(

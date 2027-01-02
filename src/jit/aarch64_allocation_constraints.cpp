@@ -391,7 +391,7 @@ namespace cl::jit
                     CL_JIT_MACHINE_SSA_INSTRUCTION_KIND_CASE(PollWithRefMap)
                     CL_JIT_MACHINE_SSA_INSTRUCTION_KIND_CASE(Const)
                     CL_JIT_MACHINE_SSA_INSTRUCTION_KIND_CASE(ConstF64)
-                    CL_JIT_MACHINE_SSA_INSTRUCTION_KIND_CASE(Uninitialized)
+                    CL_JIT_MACHINE_SSA_INSTRUCTION_KIND_CASE(NotPresent)
                     CL_JIT_MACHINE_SSA_INSTRUCTION_KIND_CASE(Mov)
                     CL_JIT_MACHINE_SSA_INSTRUCTION_KIND_CASE(MovF64)
                     CL_JIT_MACHINE_SSA_INSTRUCTION_KIND_CASE(MovPointer)

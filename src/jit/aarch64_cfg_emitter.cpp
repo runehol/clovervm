@@ -616,7 +616,7 @@ namespace cl::jit
                                            const Block *next_block) {
             switch(CL_JIT_MACHINE_INSTRUCTION_MATCH(instruction))
             {
-                CL_JIT_MACHINE_INSTRUCTION_KIND_CASE(Uninitialized)
+                CL_JIT_MACHINE_INSTRUCTION_KIND_CASE(NotPresent)
                 {
                     // Side exits recover unavailable values too. Define a
                     // valid sentinel rather than expose stale register bits.

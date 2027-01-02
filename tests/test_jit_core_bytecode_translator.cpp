@@ -131,7 +131,7 @@ namespace cl::jit
             entry->instruction_at(entry->instructions().size() - 1)
                 .as<ReturnInstruction>();
         auto unavailable =
-            instructions_of_kind(entry, InstructionKind::Uninitialized);
+            instructions_of_kind(entry, InstructionKind::NotPresent);
         ASSERT_EQ(3u, unavailable.size());
         EXPECT_EQ(unavailable.back().id(),
                   result.return_value().instruction_id());
@@ -288,8 +288,7 @@ namespace cl::jit
                     .as<InlineTagGuardWithSideExitInstruction>()
                     .side_exit_region());
         ASSERT_EQ(2u, region.instruction_ids().size());
-        EXPECT_EQ(InstructionKind::Uninitialized,
-                  region.instruction_at(0).kind());
+        EXPECT_EQ(InstructionKind::NotPresent, region.instruction_at(0).kind());
         ExitToInterpreterInstruction exit =
             region.instruction_at(1).as<ExitToInterpreterInstruction>();
         EXPECT_EQ(region.instruction_at(0).id(),
@@ -1994,7 +1993,7 @@ constant(a)
             if(plan.kind == AttributeReadPlanKind::BindFunctionReceiver)
                 EXPECT_EQ(cell.id(), self.instruction_id());
             else
-                EXPECT_EQ(InstructionKind::Uninitialized,
+                EXPECT_EQ(InstructionKind::NotPresent,
                           session.storage()
                               ->instruction(self.instruction_id())
                               .kind());
@@ -2478,11 +2477,11 @@ except NotImplementedError: pass
             instructions_of_kind(entry, InstructionKind::Snapshot);
         std::vector<Instruction> resumes =
             instructions_of_kind(entry, InstructionKind::ResumeInInterpreter);
-        std::vector<Instruction> uninitialized =
-            instructions_of_kind(entry, InstructionKind::Uninitialized);
+        std::vector<Instruction> not_present =
+            instructions_of_kind(entry, InstructionKind::NotPresent);
         ASSERT_EQ(1u, snapshots.size());
         ASSERT_EQ(1u, resumes.size());
-        ASSERT_EQ(3u, uninitialized.size());
+        ASSERT_EQ(3u, not_present.size());
 
         SnapshotInstruction snapshot =
             snapshots.front().as<SnapshotInstruction>();

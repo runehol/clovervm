@@ -167,10 +167,10 @@ restores the interpreter state with parallel transfers.
 The function-entry state is initialized differently from an ordinary block:
 
 - parameters receive target-created entry `ProgramValueRef`s;
-- locals receive a target-created `Uninitialized` reference;
-- temporaries receive a target-created `Uninitialized` reference;
-- the accumulator receives the same `Uninitialized` reference as an
-  uninitialized temporary.
+- locals receive a target-created `NotPresent` reference;
+- temporaries receive a target-created `NotPresent` reference;
+- the accumulator receives the incoming function for closures with free
+  variables and a separate `NotPresent` definition otherwise.
 - ABI padding positions receive an unavailable reference;
 - frame-header positions receive typed parameter definitions of their actual
   entry contents.
@@ -398,7 +398,7 @@ the requested state.
 Snapshot construction reads a prefix of the same canonical `BytecodeState`
 sequence used by block parameters and edge arguments. Position zero is always
 present and denotes the accumulator; an unavailable accumulator is represented
-by its `Uninitialized` reference rather than by changing the ordering. A
+by its `NotPresent` reference rather than by changing the ordering. A
 Snapshot may omit an unused trailing suffix, but it cannot omit an interior
 position. Its operand count therefore describes its extent without an
 arbitrary position map.

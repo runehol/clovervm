@@ -148,7 +148,7 @@ namespace cl::jit
         BytecodeDecoder decoder_;
         BytecodeTemporaryLiveness liveness_;
         uint32_t instruction_index_ = 0;
-        std::optional<ProgramValueRef> snapshot_uninitialized_;
+        std::optional<ProgramValueRef> snapshot_not_present_;
         std::vector<BytecodeBlockId> loop_jump_sources_;
         BytecodeStateTracker<ProgramValueRef> state_tracker_;
     };

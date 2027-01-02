@@ -54,9 +54,9 @@ namespace cl::jit
                     Instruction instruction = storage_->instruction(id);
                     switch(instruction.kind())
                     {
-                        case InstructionKind::Uninitialized:
+                        case InstructionKind::NotPresent:
                             value_locations_.emplace(
-                                id, builder_.emplace_uninitialized());
+                                id, builder_.emplace_not_present());
                             break;
                         case InstructionKind::BoxF64:
                             append_box_f64(instruction.as<BoxF64Instruction>());
