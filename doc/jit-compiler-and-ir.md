@@ -322,27 +322,33 @@ metadata. Guard failure resumes before the operation.
 
 ### Multi-step operator calls
 
-Core currently exits before invoking Python in multi-step protocols.
-The planned continuation
-is the paired bytecode, such as `CheckOperatorNotImplemented`.
-Such a call is followed by an explicit `CheckNotImplemented` Core instruction.
-The check consumes the call result and forwards the same tagged value on the
-successful path. If the result is the `NotImplemented` singleton, compiled code
-exits through its own Snapshot to the paired continuation bytecode. That
-Snapshot's `resume_pc_offset` is the check's continuation PC offset, and
-Snapshot position
-zero records the call result required in the accumulator by the interpreter
-continuation. The check owns its recovery state independently of how
-the call preserves live roots.
+Core replays the first cached candidate for binary arithmetic, in-place
+operators, rich comparisons and ternary power. Both operand shapes and both
+lookup validity cells protect the selection. A failed guard resumes at the
+operator, before the call. For an immediate right operand the translator
+checks the literal's shape at compile time and supplies a tagged SMI constant.
+The modulus in ternary power is an argument and does not participate in lookup.
 
-Single-step protocols such as unary operators, membership, subscription, and
-ordinary calls do not add that check. The `NotImplemented` check must not be
-hidden inside the generic call node, because the continuation byte is a semantic
-resume target distinct from ordinary deoptimization retry and from successful
-operator completion.
+Managed calls guard operands in bytecode order, then swap the first two
+arguments for a reflected method. The selected receiver supplies the dispatch
+key even when the method takes no bound receiver. Trusted handlers already
+accept operands in bytecode order and guarantee a result other than
+`NotImplemented` on success.
 
-The call protocol must preserve precise root discovery independently of
-the recovery point selected for the operator.
+The managed call's interpreter return PC points to
+`CheckOperatorNotImplemented` or `CheckTernaryOperatorNotImplemented`.
+Core follows the call with a required `CheckNotImplemented` guard. It forwards
+the result on success, even when the surrounding expression discards it.
+AArch64 compares the full tagged value against the singleton and branches to
+the side exit on equality. Exceptions follow managed call unwinding.
+
+The [retry snapshot](jit-side-exit-lowering.md) resumes at the paired check
+with the call result in the accumulator, the cached resume index as a tagged
+integer and the original accumulator in the saved operand slot. That operand
+is the right operand for register forms, the left operand for immediate forms
+and the modulus for ternary power. The interpreter continues the walk without
+repeating the first call. The suspended caller's reference map keeps values
+needed only by this recovery path live across the call.
 
 ### Exceptions, unsupported operations, and observability
 
@@ -1003,7 +1009,7 @@ Core:    ShapeGuard, ValueGuard, ValidityCellGuard,
          InlineTagGuard, CheckNotImplemented
 MachineSSA: ShapeGuardWithSideExit, ValueGuardWithSideExit,
          ValidityCellGuardWithSideExit,
-         InlineTagGuardWithSideExit
+         InlineTagGuardWithSideExit, CheckNotImplementedWithSideExit
 ```
 
 Future operations such as a receiver-returning `SetExisting` may use the same

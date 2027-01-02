@@ -109,6 +109,18 @@ namespace cl::jit
                 case BinaryArithmeticSMIWithSnapshotSubkind::MulSMI:
                     return BinaryArithmeticSMIWithSideExitSubkind::
                         MulSMIWithSideExit;
+                case BinaryArithmeticSMIWithSnapshotSubkind::RShiftSMI:
+                    return BinaryArithmeticSMIWithSideExitSubkind::
+                        RShiftSMIWithSideExit;
+                case BinaryArithmeticSMIWithSnapshotSubkind::LShiftSMI:
+                    return BinaryArithmeticSMIWithSideExitSubkind::
+                        LShiftSMIWithSideExit;
+                case BinaryArithmeticSMIWithSnapshotSubkind::FloorDivSMI:
+                    return BinaryArithmeticSMIWithSideExitSubkind::
+                        FloorDivSMIWithSideExit;
+                case BinaryArithmeticSMIWithSnapshotSubkind::ModSMI:
+                    return BinaryArithmeticSMIWithSideExitSubkind::
+                        ModSMIWithSideExit;
             }
             __builtin_unreachable();
         }
@@ -231,6 +243,9 @@ namespace cl::jit
             }
             switch(instruction.kind())
             {
+                case InstructionKind::CheckNotImplemented:
+                    return instruction.as<CheckNotImplementedInstruction>()
+                        .snapshot();
                 case InstructionKind::ValueGuard:
                     return instruction.as<ValueGuardInstruction>().snapshot();
                 case InstructionKind::ValidityCellGuard:
@@ -518,6 +533,19 @@ namespace cl::jit
                 }
                 switch(instruction.kind())
                 {
+                    case InstructionKind::CheckNotImplemented:
+                        {
+                            const BuiltSideExitRegion &region =
+                                region_for_snapshot(context, plan);
+                            CheckNotImplementedInstruction guard =
+                                instruction
+                                    .as<CheckNotImplementedInstruction>();
+                            return RewriteResult::replace(
+                                context.make_instruction<
+                                    CheckNotImplementedWithSideExitInstruction>(
+                                    guard.call_result(), region.arguments,
+                                    region.region->id()));
+                        }
                     case InstructionKind::ValueGuard:
                         {
                             const BuiltSideExitRegion &region =

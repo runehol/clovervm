@@ -99,7 +99,7 @@ namespace cl::jit
             {
                 ProgramValueRefRange captured =
                     exit_instruction.captured_values();
-                if(captured.size() != state_order_->size())
+                if(captured.size() != state_order_->snapshot_size())
                 {
                     fatal("transition ExitToInterpreter does not match its "
                           "bytecode state order");
@@ -134,7 +134,7 @@ namespace cl::jit
                     captured[BytecodeStateOrder::AccumulatorPosition],
                     accumulator_result);
                 for(size_t position = BytecodeStateOrder::FirstFramePosition;
-                    position < captured.size(); ++position)
+                    position < state_order_->size(); ++position)
                 {
                     int32_t frame_offset =
                         state_order_->frame_offset_at(position);
@@ -152,6 +152,14 @@ namespace cl::jit
                                       TransitionLocation::stack(
                                           static_cast<int16_t>(frame_offset)));
                 }
+
+                // Both continuation destinations can still hold live spills.
+                append_assignment(
+                    captured[state_order_->continuation_position()],
+                    TransitionLocation::stack(FrameHeaderContinuationOffset));
+                append_assignment(
+                    captured[state_order_->saved_operand_position()],
+                    TransitionLocation::stack(FrameHeaderSavedOperandOffset));
 
                 auto ordered = order_parallel_assignments<TransitionLocation>(
                     assignments,

@@ -181,6 +181,15 @@ namespace cl::jit
     {
         assert(mode_ != UnselectedMode);
         AArch64BufferAssembler assembler(write_pointer);
+        auto emit_zero_branch = [&](AArch64Condition condition,
+                                    int32_t offset) {
+            if(width_ == GPRWidth::Bits64)
+                assembler.emit_compare_and_branch_zero_immediate(
+                    XRegister(register_number_), condition, offset);
+            else
+                assembler.emit_compare_and_branch_zero_immediate(
+                    WRegister(register_number_), condition, offset);
+        };
         int64_t displacement = source.displacement_to(target);
         switch(mode_)
         {
@@ -207,9 +216,7 @@ namespace cl::jit
                             displacement);
                         return;
                     case AArch64RelaxationKind::CompareAndBranchZero:
-                        assembler.emit_compare_and_branch_zero_immediate(
-                            WRegister(register_number_), condition_,
-                            displacement);
+                        emit_zero_branch(condition_, displacement);
                         return;
                     case AArch64RelaxationKind::ConditionalBranch:
                         assembler.emit_b_conditional_immediate(condition_,
@@ -239,9 +246,7 @@ namespace cl::jit
                             invert_condition(condition_), 8);
                     else if(kind_ ==
                             AArch64RelaxationKind::CompareAndBranchZero)
-                        assembler.emit_compare_and_branch_zero_immediate(
-                            WRegister(register_number_),
-                            invert_condition(condition_), 8);
+                        emit_zero_branch(invert_condition(condition_), 8);
                     else
                         assembler.emit_b_conditional_immediate(
                             invert_condition(condition_), 8);
@@ -423,16 +428,18 @@ namespace cl::jit
     void AArch64MacroAssembler::madd(XRegisterOrZero destination,
                                      XRegisterOrZero multiplicand1,
                                      XRegisterOrZero multiplicand2,
-                                     XRegisterOrZero addend)
+                                     XRegisterOrZero accumulator)
     {
-        emit_multiply_add(destination, multiplicand1, multiplicand2, addend);
+        emit_multiply_accumulate(MultiplyAccumulateOp::Madd, destination,
+                                 multiplicand1, multiplicand2, accumulator);
     }
 
     void AArch64MacroAssembler::mul(XRegisterOrZero destination,
                                     XRegisterOrZero multiplicand1,
                                     XRegisterOrZero multiplicand2)
     {
-        emit_multiply_add(destination, multiplicand1, multiplicand2, xzr);
+        emit_multiply_accumulate(MultiplyAccumulateOp::Madd, destination,
+                                 multiplicand1, multiplicand2, xzr);
     }
 
     void AArch64MacroAssembler::smulh(XRegisterOrZero destination,
@@ -617,18 +624,6 @@ namespace cl::jit
     {
         emitter().emit_relaxation(AArch64Relaxation::test_bit_and_branch(
             source, bit, AArch64Condition::NotEqual, target));
-    }
-
-    void AArch64MacroAssembler::cbz(WRegister source, Label target)
-    {
-        emitter().emit_relaxation(AArch64Relaxation::compare_and_branch_zero(
-            source, AArch64Condition::Equal, target));
-    }
-
-    void AArch64MacroAssembler::cbnz(WRegister source, Label target)
-    {
-        emitter().emit_relaxation(AArch64Relaxation::compare_and_branch_zero(
-            source, AArch64Condition::NotEqual, target));
     }
 
     void AArch64MacroAssembler::bl(CodeTarget target, XRegister scratch)

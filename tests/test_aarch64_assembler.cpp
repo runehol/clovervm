@@ -114,10 +114,12 @@ namespace cl::jit
                                    XRegister(16));
         assembler.emit_arithmetic_imm12(ArithmeticOp::Subs, xzr, XRegister(16),
                                         4);
-        assembler.emit_multiply_add(XRegister(5), XRegister(6), XRegister(7),
-                                    XRegister(8));
-        assembler.emit_multiply_add(XRegister(5), XRegister(6), XRegister(7),
-                                    xzr);
+        assembler.emit_multiply_accumulate(MultiplyAccumulateOp::Madd,
+                                           XRegister(5), XRegister(6),
+                                           XRegister(7), XRegister(8));
+        assembler.emit_multiply_accumulate(MultiplyAccumulateOp::Madd,
+                                           XRegister(5), XRegister(6),
+                                           XRegister(7), xzr);
         assembler.emit_multiply_high(MultiplyHighOp::Smulh, XRegister(11),
                                      XRegister(11), XRegister(12));
         assembler.emit_multiply_high(MultiplyHighOp::Umulh, XRegister(11),
@@ -152,6 +154,38 @@ namespace cl::jit
         EXPECT_EQ(0x9b4c7d6b, instructions[24]);
         EXPECT_EQ(0x9bcc7d6b, instructions[25]);
         EXPECT_EQ(0x9345fe8c, instructions[26]);
+    }
+
+    TEST(AArch64Assembler, EncodesVariableShiftsAndCountLeadingSignBits)
+    {
+        uint32_t instructions[3] = {};
+        AArch64BufferAssembler assembler(instructions);
+        assembler.emit_variable_shift(VariableShiftOp::Asrv, XRegister(5),
+                                      XRegister(6), XRegister(7));
+        assembler.emit_variable_shift(VariableShiftOp::Lslv, XRegister(5),
+                                      XRegister(6), XRegister(7));
+        assembler.emit_count_leading_sign_bits(XRegister(17), XRegister(13));
+
+        EXPECT_EQ(0x9ac728c5u, instructions[0]);  // asrv x5, x6, x7
+        EXPECT_EQ(0x9ac720c5u, instructions[1]);  // lslv x5, x6, x7
+        EXPECT_EQ(0xdac015b1u, instructions[2]);  // cls x17, x13
+    }
+
+    TEST(AArch64Assembler, EncodesDivisionAndMultiplySubtract)
+    {
+        uint32_t instructions[3] = {};
+        AArch64BufferAssembler assembler(instructions);
+        assembler.emit_divide(DivideOp::Udiv, XRegister(16), XRegister(19),
+                              XRegister(4));
+        assembler.emit_divide(DivideOp::Sdiv, XRegister(16), XRegister(19),
+                              XRegister(4));
+        assembler.emit_multiply_accumulate(MultiplyAccumulateOp::Msub,
+                                           XRegister(17), XRegister(16),
+                                           XRegister(4), XRegister(19));
+
+        EXPECT_EQ(0x9ac40a70u, instructions[0]);  // udiv x16, x19, x4
+        EXPECT_EQ(0x9ac40e70u, instructions[1]);  // sdiv x16, x19, x4
+        EXPECT_EQ(0x9b04ce11u, instructions[2]);  // msub x17, x16, x4, x19
     }
 
     TEST(AArch64Assembler, EmitsOrdinaryInstructionsIntoMachineCodeEmitter)
@@ -491,12 +525,16 @@ namespace cl::jit
         a.emitter().resolve(resume);
         a.cbz(WRegister(5), start);
         a.cbnz(WRegister(7), start);
+        a.cbz(XRegister(5), start);
+        a.cbnz(XRegister(7), start);
         auto allocation = take_allocation(a.emitter().finalize(*fixture.cache));
         const void *code = allocation.writable_code().data();
         EXPECT_EQ(0x340000d0u, instruction_at(code, 0));  // cbz w16, +24
         EXPECT_EQ(0xd63f0200u, instruction_at(code, 5));  // blr x16
         EXPECT_EQ(0x34ffff45u, instruction_at(code, 6));  // cbz w5, -24
         EXPECT_EQ(0x35ffff27u, instruction_at(code, 7));  // cbnz w7, -28
+        EXPECT_EQ(0xb4ffff05u, instruction_at(code, 8));  // cbz x5, -32
+        EXPECT_EQ(0xb5fffee7u, instruction_at(code, 9));  // cbnz x7, -36
     }
 
     TEST(AArch64Assembler, TestBitBranchesRelaxBeyondSigned14BitRange)
@@ -527,7 +565,7 @@ namespace cl::jit
         AArch64MacroAssembler a(AArch64ValuePoolMode::FarPageRelative);
         Label target = a.emitter().make_label();
         a.cbz(WRegister(7), target);
-        a.cbnz(WRegister(9), target);
+        a.cbnz(XRegister(9), target);
         std::vector<std::byte> padding(PaddingSize);
         a.emitter().emit_bytes(padding.data(), padding.size());
         a.emitter().resolve(target);
@@ -536,7 +574,7 @@ namespace cl::jit
         const void *code = allocation.writable_code().data();
         EXPECT_EQ(0x35000047u, instruction_at(code, 0));  // cbnz w7, +8
         EXPECT_EQ(0x14040003u, instruction_at(code, 1));  // b target
-        EXPECT_EQ(0x34000049u, instruction_at(code, 2));  // cbz w9, +8
+        EXPECT_EQ(0xb4000049u, instruction_at(code, 2));  // cbz x9, +8
         EXPECT_EQ(0x14040001u, instruction_at(code, 3));  // b target
     }
 

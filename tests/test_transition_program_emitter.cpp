@@ -67,10 +67,13 @@ namespace cl::jit
                     captured.emplace_back(parameter);
                     parameter_ids.push_back(parameter.id());
                 }
+                auto empty = builder.make_instruction<NotPresentInstruction>();
+                captured.resize(state_order->snapshot_size(),
+                                ProgramValueRef(empty));
                 auto exit =
                     builder.make_instruction<ExitToInterpreterInstruction>(
                         captured, BytecodePCOffset{0});
-                std::array instructions = {exit.id()};
+                std::array instructions = {empty.id(), exit.id()};
                 region =
                     builder.make_side_exit_region(parameter_ids, instructions);
             }
@@ -125,7 +128,7 @@ namespace cl::jit
         execution.frame_pointer[-8] = Value::from_smi(99);
         execution.frame_pointer[0] = Value::from_smi(17);
         execution.frame_pointer[1] = Value::from_smi(23);
-        EXPECT_EQ(1u, program.front().scratch_slot_count());
+        EXPECT_EQ(2u, program.front().scratch_slot_count());
         TransitionExecutionContext &context =
             fixture.context.thread()->transition_execution_context();
         std::ranges::copy(register_file, context.register_file().begin());
@@ -162,6 +165,8 @@ namespace cl::jit
                                               ProgramValueRef(input));
         captured.back() = ProgramValueRef(empty);
         captured[captured.size() - 2] = ProgramValueRef(empty);
+        captured.resize(fixture.state_order->snapshot_size(),
+                        ProgramValueRef(empty));
         auto exit =
             fixture.builder.make_instruction<ExitToInterpreterInstruction>(
                 captured, BytecodePCOffset{0});
@@ -205,11 +210,13 @@ namespace cl::jit
             builder.make_instruction<BoxF64Instruction>(F64Ref(region_f64));
         std::vector<ProgramValueRef> captured(state_order.size(),
                                               ProgramValueRef(region_box));
+        auto empty = builder.make_instruction<NotPresentInstruction>();
+        captured.resize(state_order.snapshot_size(), ProgramValueRef(empty));
         ExitToInterpreterInstruction exit =
             builder.make_instruction<ExitToInterpreterInstruction>(
                 captured, BytecodePCOffset{0});
         std::array parameter_ids = {region_f64.id()};
-        std::array instruction_ids = {region_box.id(), exit.id()};
+        std::array instruction_ids = {region_box.id(), empty.id(), exit.id()};
         SideExitRegion *region =
             builder.make_side_exit_region(parameter_ids, instruction_ids);
 
@@ -254,16 +261,22 @@ namespace cl::jit
                 *fixture.session.storage(), *fixture.state_order,
                 {fixture.region->id(), std::move(input_locations)});
 
-        ASSERT_EQ(3u, program.size());
+        ASSERT_EQ(6u, program.size());
         EXPECT_EQ(TransitionInstructionKind::BeginTransition,
-                  program[0].kind());
-        EXPECT_EQ(TransitionInstructionKind::Transfer, program[1].kind());
-        EXPECT_EQ(TransitionLocation::scratch(0),
-                  program[1].transfer_destination());
-        EXPECT_EQ(TransitionLocation::register_file(0),
-                  program[1].transfer_source());
+                  program.front().kind());
         EXPECT_EQ(TransitionInstructionKind::ResumeInterpreter,
-                  program[2].kind());
+                  program.back().kind());
+        for(const auto &instruction: program)
+        {
+            if(instruction.kind() != TransitionInstructionKind::Transfer)
+                continue;
+            auto destination = instruction.transfer_destination();
+            EXPECT_TRUE(destination == TransitionLocation::scratch(0) ||
+                        destination == TransitionLocation::stack(
+                                           FrameHeaderContinuationOffset) ||
+                        destination == TransitionLocation::stack(
+                                           FrameHeaderSavedOperandOffset));
+        }
     }
 
     TEST(TransitionProgramEmitter, UsesMoveScratchForAFrameCycle)
@@ -300,7 +313,7 @@ namespace cl::jit
                 *fixture.session.storage(), *fixture.state_order,
                 {fixture.region->id(), std::move(input_locations)});
 
-        EXPECT_EQ(2u, program.front().scratch_slot_count());
+        EXPECT_EQ(3u, program.front().scratch_slot_count());
         TransitionExecutionContext &context =
             fixture.context.thread()->transition_execution_context();
         std::ranges::copy(register_file, context.register_file().begin());
@@ -320,6 +333,53 @@ namespace cl::jit
                 EXPECT_EQ(Value::from_smi(static_cast<int64_t>(position)),
                           execution.frame_pointer[offset]);
         }
+    }
+
+    TEST(TransitionProgramEmitter,
+         RestoresOperatorContinuationAcrossOverlappingSpills)
+    {
+        EmitterFixture fixture;
+        ExecutionStorage execution;
+        BytecodeStateTracker<ProgramValueRef> tracker(*fixture.code_object);
+        auto &builder = fixture.builder;
+        auto operand = builder.make_instruction<ParameterInstruction>();
+        auto result = builder.make_instruction<ParameterInstruction>();
+        auto index = builder.make_instruction<ParameterInstruction>();
+        auto empty = builder.make_instruction<NotPresentInstruction>();
+        std::vector<ProgramValueRef> ordinary(tracker.order().size(),
+                                              ProgramValueRef(empty));
+        ordinary[BytecodeStateOrder::AccumulatorPosition] =
+            ProgramValueRef(operand);
+        auto state = tracker.make_state_from_block_parameters(ordinary);
+        auto captured = tracker.operator_snapshot_values(
+            state, ProgramValueRef(result), ProgramValueRef(index));
+        auto exit = builder.make_instruction<ExitToInterpreterInstruction>(
+            captured, BytecodePCOffset{0});
+        const SideExitRegion *region = builder.make_side_exit_region(
+            std::array{operand.id(), result.id(), index.id()},
+            std::array{empty.id(), exit.id()});
+
+        // Each spill occupies the other value's destination. Either serial
+        // store order would destroy an input.
+        SideExitBinding binding{
+            region->id(),
+            {TransitionLocation::stack(FrameHeaderContinuationOffset),
+             TransitionLocation::register_file(0),
+             TransitionLocation::stack(FrameHeaderSavedOperandOffset)}};
+        const auto program = emit_side_exit_transition_program(
+            *fixture.session.storage(), tracker.order(), binding);
+        Value *fp = execution.frame_pointer;
+        Value saved = Value::from_oop(fixture.code_object);
+        fp[FrameHeaderContinuationOffset] = saved;
+        fp[FrameHeaderSavedOperandOffset] = Value::from_smi(7);
+        ThreadState *thread = fixture.context.thread();
+        thread->transition_execution_context().register_file()[0] =
+            word_for(Value::NotImplemented());
+
+        EXPECT_EQ(Value::NotImplemented(),
+                  cl_execute_transition_program(thread, program.data(), fp));
+        EXPECT_EQ(Value::from_smi(7), fp[FrameHeaderContinuationOffset]);
+        EXPECT_EQ(saved, fp[FrameHeaderSavedOperandOffset]);
     }
 
     TEST(TransitionProgramEmitter, RecoversOverlappingSpillsInPlace)

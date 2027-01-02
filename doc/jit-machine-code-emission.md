@@ -638,6 +638,29 @@ instruction target within the same unit: AArch64 `B` uses a signed 26-bit
 instruction-scaled displacement, and every instruction address in such a unit
 is reachable from every other instruction address.
 
+## AArch64 SMI shifts, floor division and modulo
+
+Each operation stays a single instruction through register allocation. The CFG
+emitter uses the reserved scratch registers `x16` and `x17` and writes the result
+only after the last possible exit. Either input register can hold the result
+when its value dies at the operation. Inputs needed for recovery stay live as
+late side-exit arguments. Every exit resumes at the original operator.
+
+- Right shift checks the untagged count against 63 with an unsigned comparison.
+  This rejects negative counts and prevents `ASRV` from wrapping large counts.
+  After shifting the tagged operand, the emitter clears the low tag bits.
+- Left shift compares the count against `CLS` of the tagged operand. Each
+  redundant sign bit permits one left shift without overflow. The unsigned
+  comparison also rejects negative counts.
+- Floor division and modulo exit on zero divisors. Dividing two tagged SMIs
+  with `SDIV` cancels their common scale, giving an untagged quotient in `x16`.
+  Floor division exits if that quotient exceeds the SMI range (`SMI_MIN // -1`).
+  Modulo can still produce zero in that case.
+- `MSUB` computes the tagged remainder in `x17`. If it is nonzero and its sign
+  differs from the divisor, Python rounding requires decrementing the quotient
+  or adding the divisor to the remainder. The emitter reuses the discarded
+  result register for this correction and retags only the quotient.
+
 ## AArch64 constant-pool loads
 
 The target backend begins an attempt in `NearLiteral` pool mode. It emits each

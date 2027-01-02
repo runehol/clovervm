@@ -13,6 +13,7 @@
 #include "runtime/fatal.h"
 #include "runtime/virtual_machine.h"
 
+#include <algorithm>
 #include <array>
 #include <cassert>
 #include <cstddef>
@@ -20,6 +21,7 @@
 #include <optional>
 #include <ranges>
 #include <span>
+#include <utility>
 #include <vector>
 
 namespace cl::jit
@@ -200,6 +202,14 @@ namespace cl::jit
                                                                      edge);
     }
 
+    static bool is_reflectable_operator(const BytecodeInstruction &instruction)
+    {
+        BytecodeCompoundRole role =
+            bytecode_info(instruction.semantic_opcode()).compound_role;
+        return role == BytecodeCompoundRole::BinaryOperator ||
+               role == BytecodeCompoundRole::TernaryOperator;
+    }
+
     void CoreBytecodeTranslator::translate_sequential_instruction(
         Block *block, const BytecodeInstruction &instruction, State &state)
     {
@@ -327,139 +337,125 @@ namespace cl::jit
             case Bytecode::InPlaceAdd:
             case Bytecode::AddSmi:
             case Bytecode::InPlaceAddSmi:
-                if(!lower_binary_arithmetic(
-                       block, instruction,
-                       BinaryArithmeticSMIWithSnapshotSubkind::AddSMI, inputs,
-                       state, outputs))
-                {
+                if(!lower_operator<binary_smi<emit_add>>(block, instruction, 2,
+                                                         state, outputs))
                     return;
-                }
                 break;
 
             case Bytecode::Sub:
             case Bytecode::InPlaceSub:
             case Bytecode::SubSmi:
             case Bytecode::InPlaceSubSmi:
-                if(!lower_binary_arithmetic(
-                       block, instruction,
-                       BinaryArithmeticSMIWithSnapshotSubkind::SubSMI, inputs,
-                       state, outputs))
-                {
+                if(!lower_operator<binary_smi<emit_sub>>(block, instruction, 2,
+                                                         state, outputs))
                     return;
-                }
                 break;
 
             case Bytecode::Mul:
             case Bytecode::InPlaceMul:
             case Bytecode::MulSmi:
             case Bytecode::InPlaceMulSmi:
-                if(!lower_binary_arithmetic(
-                       block, instruction,
-                       BinaryArithmeticSMIWithSnapshotSubkind::MulSMI, inputs,
-                       state, outputs))
-                {
+                if(!lower_operator<binary_smi<emit_mul>>(block, instruction, 2,
+                                                         state, outputs))
                     return;
-                }
+                break;
+
+            case Bytecode::RShift:
+            case Bytecode::InPlaceRShift:
+            case Bytecode::RShiftSmi:
+            case Bytecode::InPlaceRShiftSmi:
+                if(!lower_operator<binary_smi<emit_rshift>>(block, instruction,
+                                                            2, state, outputs))
+                    return;
+                break;
+
+            case Bytecode::LShift:
+            case Bytecode::InPlaceLShift:
+            case Bytecode::LShiftSmi:
+            case Bytecode::InPlaceLShiftSmi:
+                if(!lower_operator<binary_smi<emit_lshift>>(block, instruction,
+                                                            2, state, outputs))
+                    return;
+                break;
+
+            case Bytecode::FloorDiv:
+            case Bytecode::InPlaceFloorDiv:
+            case Bytecode::FloorDivSmi:
+            case Bytecode::InPlaceFloorDivSmi:
+                if(!lower_operator<binary_smi<emit_floordiv>>(
+                       block, instruction, 2, state, outputs))
+                    return;
+                break;
+
+            case Bytecode::Mod:
+            case Bytecode::InPlaceMod:
+            case Bytecode::ModSmi:
+            case Bytecode::InPlaceModSmi:
+                if(!lower_operator<binary_smi<emit_mod>>(block, instruction, 2,
+                                                         state, outputs))
+                    return;
                 break;
 
             case Bytecode::And:
             case Bytecode::InPlaceAnd:
             case Bytecode::AndSmi:
             case Bytecode::InPlaceAndSmi:
-                if(!lower_binary_logical(block, instruction,
-                                         BinaryLogicalSMISubkind::AndSMI,
-                                         inputs, state, outputs))
-                {
+                if(!lower_operator<binary_smi<emit_and>>(block, instruction, 2,
+                                                         state, outputs))
                     return;
-                }
                 break;
 
             case Bytecode::Or:
             case Bytecode::InPlaceOr:
             case Bytecode::OrSmi:
             case Bytecode::InPlaceOrSmi:
-                if(!lower_binary_logical(block, instruction,
-                                         BinaryLogicalSMISubkind::OrrSMI,
-                                         inputs, state, outputs))
-                {
+                if(!lower_operator<binary_smi<emit_or>>(block, instruction, 2,
+                                                        state, outputs))
                     return;
-                }
                 break;
 
             case Bytecode::Xor:
             case Bytecode::InPlaceXor:
             case Bytecode::XorSmi:
             case Bytecode::InPlaceXorSmi:
-                if(!lower_binary_logical(block, instruction,
-                                         BinaryLogicalSMISubkind::EorSMI,
-                                         inputs, state, outputs))
-                {
+                if(!lower_operator<binary_smi<emit_xor>>(block, instruction, 2,
+                                                         state, outputs))
                     return;
-                }
                 break;
 
             case Bytecode::TestEqual:
-                if(!lower_binary_comparison(
-                       block, instruction, BinaryComparisonSMISubkind::EqualSMI,
-                       inputs, state, outputs))
-                {
+                if(!lower_operator<binary_smi<emit_equal>>(block, instruction,
+                                                           2, state, outputs))
                     return;
-                }
                 break;
 
             case Bytecode::TestNotEqual:
-                if(!lower_binary_comparison(
-                       block, instruction,
-                       BinaryComparisonSMISubkind::NotEqualSMI, inputs, state,
-                       outputs))
-                {
+                if(!lower_operator<binary_smi<emit_not_equal>>(
+                       block, instruction, 2, state, outputs))
                     return;
-                }
                 break;
 
             case Bytecode::TestLess:
-                if(!lower_binary_comparison(block, instruction,
-                                            BinaryComparisonSMISubkind::LessSMI,
-                                            inputs, state, outputs))
-                {
+                if(!lower_operator<binary_smi<emit_less>>(block, instruction, 2,
+                                                          state, outputs))
                     return;
-                }
                 break;
 
             case Bytecode::TestLessEqual:
-                if(!lower_binary_comparison(
-                       block, instruction,
-                       BinaryComparisonSMISubkind::LessEqualSMI, inputs, state,
-                       outputs))
-                {
+                if(!lower_operator<binary_smi<emit_less_equal>>(
+                       block, instruction, 2, state, outputs))
                     return;
-                }
                 break;
 
             case Bytecode::TestGreater:
-                if(!lower_binary_comparison(
-                       block, instruction,
-                       BinaryComparisonSMISubkind::GreaterSMI, inputs, state,
-                       outputs))
-                {
+                if(!lower_operator<binary_smi<emit_greater>>(block, instruction,
+                                                             2, state, outputs))
                     return;
-                }
                 break;
 
             case Bytecode::TestGreaterEqual:
-                if(!lower_binary_comparison(
-                       block, instruction,
-                       BinaryComparisonSMISubkind::GreaterEqualSMI, inputs,
-                       state, outputs))
-                {
-                    return;
-                }
-                break;
-
-            case Bytecode::TernaryPow:
-                if(!lower_operator_trusted_call(block, instruction,
-                                                *instruction.operator_cache(),
-                                                state, outputs))
+                if(!lower_operator<binary_smi<emit_greater_equal>>(
+                       block, instruction, 2, state, outputs))
                     return;
                 break;
 
@@ -468,22 +464,35 @@ namespace cl::jit
             case Bytecode::SetItem:
             case Bytecode::DelItem:
             case Bytecode::Contains:
-                // Receiver and key determine the hit, never the stored value.
-                if(!lower_direct_operator(block, instruction, 2, state,
-                                          outputs))
+                // The stored value is never part of the lookup key.
+                if(!lower_operator(block, instruction, 2, state, outputs))
                     return;
                 break;
 
             case Bytecode::Neg:
+                if(!lower_operator<unary_smi<emit_neg>>(block, instruction, 1,
+                                                        state, outputs))
+                    return;
+                break;
+
             case Bytecode::Pos:
+                if(!lower_operator<unary_smi<emit_pos>>(block, instruction, 1,
+                                                        state, outputs))
+                    return;
+                break;
+
             case Bytecode::Invert:
+                if(!lower_operator<unary_smi<emit_invert>>(block, instruction,
+                                                           1, state, outputs))
+                    return;
+                break;
+
             case Bytecode::CallSpecialMethod0:
             case Bytecode::CallSpecialMethod1:
             case Bytecode::CallSpecialMethod2:
             case Bytecode::CallSpecialMethod3:
                 // Managed special methods resolve solely on the receiver.
-                if(!lower_direct_operator(block, instruction, 1, state,
-                                          outputs))
+                if(!lower_operator(block, instruction, 1, state, outputs))
                     return;
                 break;
 
@@ -498,6 +507,14 @@ namespace cl::jit
                 break;
 
             default:
+                // Operators without an SMI specialization can still replay
+                // either kind of cached call. The modulus is never a key.
+                if(is_reflectable_operator(instruction))
+                {
+                    if(!lower_operator(block, instruction, 2, state, outputs))
+                        return;
+                    break;
+                }
                 emit_unsupported(block, instruction, state);
                 return;
         }
@@ -828,14 +845,142 @@ namespace cl::jit
         }
     }
 
-    bool CoreBytecodeTranslator::lower_direct_operator(
+    static std::optional<Value>
+    operator_immediate(const BytecodeInstruction &instruction)
+    {
+        if(bytecode_info(instruction.semantic_opcode()).format !=
+           BytecodeFormat::SmiOperatorCacheWithContinuation)
+            return std::nullopt;
+        return Value::from_smi(instruction.operands()[0].value);
+    }
+
+    template <auto Specialize>
+    bool CoreBytecodeTranslator::lower_operator(
         Block *block, const BytecodeInstruction &instruction,
         size_t managed_guard_count, State &state,
         std::vector<ProgramValueRef> &outputs)
     {
         const OperatorInlineCache &cache = *instruction.operator_cache();
-        ValidityCell *lookup = cache.operand_lookup_validity_cells[0];
-        if(cache.empty() || !lookup || !lookup->is_valid())
+        if(!cache.empty())
+            return lower_cached_operator(block, instruction, cache,
+                                         managed_guard_count, state, outputs);
+
+        if constexpr(Specialize == nullptr)
+        {
+            emit_unsupported(block, instruction, state);
+            return false;
+        }
+        else
+        {
+            outputs.push_back(Specialize(*this, block, instruction, state));
+            return true;
+        }
+    }
+
+    TaggedValueRef CoreBytecodeTranslator::guard_smi_operand(
+        Block *block, const BytecodeInstruction &instruction, size_t index,
+        SnapshotRef snapshot, State &state)
+    {
+        ProgramValueRef value =
+            state_tracker_.value_at(state, instruction.sources()[index]);
+        return TaggedValueRef(emit_inline_tag_guard(
+            block, value, snapshot, TaggedValueClass::smi(), state));
+    }
+
+    template <auto Emit>
+    ProgramValueRef
+    CoreBytecodeTranslator::unary_smi(CoreBytecodeTranslator &t, Block *block,
+                                      const BytecodeInstruction &instruction,
+                                      State &state)
+    {
+        SnapshotRef snapshot =
+            t.emit_snapshot(block, instruction.pc_offset(), state);
+        TaggedValueRef operand =
+            t.guard_smi_operand(block, instruction, 0, snapshot, state);
+        return Emit(t, block, operand, snapshot);
+    }
+
+    template <auto Emit>
+    ProgramValueRef
+    CoreBytecodeTranslator::binary_smi(CoreBytecodeTranslator &t, Block *block,
+                                       const BytecodeInstruction &instruction,
+                                       State &state)
+    {
+        SnapshotRef snapshot =
+            t.emit_snapshot(block, instruction.pc_offset(), state);
+        TaggedValueRef lhs =
+            t.guard_smi_operand(block, instruction, 0, snapshot, state);
+        std::optional<Value> immediate = operator_immediate(instruction);
+        TaggedValueRef rhs =
+            immediate
+                ? t.tagged(t.emit_constant(block, *immediate))
+                : t.guard_smi_operand(block, instruction, 1, snapshot, state);
+        return Emit(t, block, lhs, rhs, snapshot);
+    }
+
+    ProgramValueRef CoreBytecodeTranslator::emit_pos(CoreBytecodeTranslator &,
+                                                     Block *,
+                                                     TaggedValueRef operand,
+                                                     SnapshotRef)
+    {
+        return ProgramValueRef(operand);
+    }
+
+    ProgramValueRef CoreBytecodeTranslator::emit_neg(CoreBytecodeTranslator &t,
+                                                     Block *block,
+                                                     TaggedValueRef operand,
+                                                     SnapshotRef snapshot)
+    {
+        TaggedValueRef zero =
+            t.tagged(t.emit_constant(block, Value::from_smi(0)));
+        return ProgramValueRef(
+            t.builder_.emplace_instruction<SubSMIInstruction>(
+                block, zero, operand, snapshot));
+    }
+
+    ProgramValueRef
+    CoreBytecodeTranslator::emit_invert(CoreBytecodeTranslator &t, Block *block,
+                                        TaggedValueRef operand, SnapshotRef)
+    {
+        TaggedValueRef mask =
+            t.tagged(t.emit_constant(block, Value::from_smi(-1)));
+        return ProgramValueRef(
+            t.builder_.emplace_instruction<EorSMIInstruction>(block, operand,
+                                                              mask));
+    }
+
+    template <typename Operation>
+    ProgramValueRef
+    CoreBytecodeTranslator::emit_binary(CoreBytecodeTranslator &t, Block *block,
+                                        TaggedValueRef lhs, TaggedValueRef rhs,
+                                        SnapshotRef snapshot)
+    {
+        if constexpr(requires { Operation::snapshot_operand_index; })
+            return ProgramValueRef(t.builder_.emplace_instruction<Operation>(
+                block, lhs, rhs, snapshot));
+        else
+            return ProgramValueRef(
+                t.builder_.emplace_instruction<Operation>(block, lhs, rhs));
+    }
+
+    bool CoreBytecodeTranslator::lower_cached_operator(
+        Block *block, const BytecodeInstruction &instruction,
+        const OperatorInlineCache &cache, size_t managed_guard_count,
+        State &state, std::vector<ProgramValueRef> &outputs)
+    {
+        const bool reflectable = is_reflectable_operator(instruction);
+        const size_t lookup_count = reflectable ? 2 : 1;
+        for(size_t i = 0; i < lookup_count; ++i)
+        {
+            ValidityCell *cell = cache.operand_lookup_validity_cells[i];
+            if(!cell || !cell->is_valid())
+            {
+                emit_unsupported(block, instruction, state);
+                return false;
+            }
+        }
+        if(auto rhs = operator_immediate(instruction);
+           rhs && ShapeKey::from_value(*rhs) != cache.operand_shape_keys[1])
         {
             emit_unsupported(block, instruction, state);
             return false;
@@ -852,7 +997,8 @@ namespace cl::jit
         const OperatorInlineCache &cache, size_t guarded_argument_count,
         State &state, std::vector<ProgramValueRef> &outputs)
     {
-        assert(!cache.reflected_untrusted_call);
+        const bool reflectable = is_reflectable_operator(instruction);
+        assert(!cache.reflected_untrusted_call || reflectable);
         if(!cache.function)
         {
             emit_unsupported(block, instruction, state);
@@ -869,6 +1015,10 @@ namespace cl::jit
 
         auto arguments = guard_operator_operands(block, instruction, cache,
                                                  guarded_argument_count, state);
+        // The IC guards operands in bytecode order. Only the call uses
+        // reflected receiver order.
+        if(cache.reflected_untrusted_call)
+            std::swap(arguments[0], arguments[1]);
         TaggedValueRef receiver = arguments.front();
         // Membership always passes (container, needle), including calls
         // to the VM's iteration and sequence fallback functions.
@@ -877,8 +1027,23 @@ namespace cl::jit
             arguments.erase(arguments.begin());
         assert(arguments.size() == cache.n_args);
         adapt_positional_arguments(block, target, arguments);
-        outputs.push_back(emit_managed_call(block, target, receiver, arguments,
-                                            instruction.next_pc_offset()));
+        BytecodePCOffset return_pc = reflectable
+                                         ? *instruction.continuation_pc_offset()
+                                         : instruction.next_pc_offset();
+        ProgramValueRef result =
+            emit_managed_call(block, target, receiver, arguments, return_pc);
+        if(reflectable)
+        {
+            // The call has already run. Retry at the continuation with its
+            // result and the original accumulator, never at the operator.
+            SnapshotRef retry =
+                emit_snapshot(block, return_pc, state,
+                              OperatorContinuation{result, cache.resume_index});
+            result = ProgramValueRef(
+                builder_.emplace_instruction<CheckNotImplementedInstruction>(
+                    block, tagged(result), retry));
+        }
+        outputs.push_back(result);
         return true;
     }
 
@@ -888,12 +1053,10 @@ namespace cl::jit
         std::vector<ProgramValueRef> &outputs)
     {
         const TrustedHandlerMetadata &metadata = cache.trusted_handler_metadata;
-        // An immediate operand is absent from sources. Bail out before
-        // accessing the typed target if the call would be incomplete.
+        const size_t arity = instruction.sources().size() +
+                             operator_immediate(instruction).has_value();
         // Compiled frames cannot catch locally yet.
-        if(cache.trusted_handler.is_null() ||
-           instruction.sources().size() !=
-               static_cast<size_t>(metadata.arity) ||
+        if(arity != static_cast<size_t>(metadata.arity) ||
            (has_trusted_handler_effects(metadata.effects,
                                         TrustedHandlerEffects::MayRaise) &&
             code_object_.find_exception_handler(instruction.pc_offset())))
@@ -916,7 +1079,9 @@ namespace cl::jit
     {
         SnapshotRef snapshot =
             emit_snapshot(block, instruction.pc_offset(), state);
-        for(size_t index = 0; index < guarded_argument_count; ++index)
+        const size_t dynamic_count =
+            std::min(guarded_argument_count, instruction.sources().size());
+        for(size_t index = 0; index < dynamic_count; ++index)
         {
             BytecodeValueLocation source = instruction.sources()[index];
             ProgramValueRef value = state_tracker_.value_at(state, source);
@@ -941,29 +1106,32 @@ namespace cl::jit
             }
         }
 
-        for(size_t index = 0; index < guarded_argument_count; ++index)
-        {
+        auto guard_lookup = [&](size_t index, ProgramValueRef value) {
             ValidityCell *validity = cache.operand_lookup_validity_cells[index];
-            if(validity == nullptr ||
-               validity->dependency_mutability() ==
-                   ValidityCellDependencyMutability::Immutable)
-            {
-                continue;
-            }
-            BytecodeValueLocation source = instruction.sources()[index];
-            ProgramValueRef value = state_tracker_.value_at(state, source);
-            ValidityCellGuardInstruction guard =
+            if(!validity || validity->dependency_mutability() ==
+                                ValidityCellDependencyMutability::Immutable)
+                return value;
+            return ProgramValueRef(
                 builder_.emplace_instruction<ValidityCellGuardInstruction>(
-                    block, tagged(value), snapshot, validity);
-            state_tracker_.replace_value(state, value, ProgramValueRef(guard));
+                    block, tagged(value), snapshot, validity));
+        };
+        for(size_t index = 0; index < dynamic_count; ++index)
+        {
+            ProgramValueRef value =
+                state_tracker_.value_at(state, instruction.sources()[index]);
+            ProgramValueRef checked = guard_lookup(index, value);
+            if(checked != value)
+                state_tracker_.replace_value(state, value, checked);
         }
 
         std::vector<TaggedValueRef> arguments;
-        arguments.reserve(instruction.sources().size());
+        auto rhs = operator_immediate(instruction);
+        arguments.reserve(instruction.sources().size() + rhs.has_value());
         for(BytecodeValueLocation source: instruction.sources())
-        {
             arguments.push_back(tagged(state_tracker_.value_at(state, source)));
-        }
+        if(rhs)
+            arguments.push_back(
+                tagged(guard_lookup(1, emit_constant(block, *rhs))));
         return arguments;
     }
 
@@ -1096,121 +1264,6 @@ namespace cl::jit
                 block, *comparison, F64Ref(lhs), F64Ref(rhs)));
     }
 
-    bool CoreBytecodeTranslator::lower_binary_arithmetic(
-        Block *block, const BytecodeInstruction &instruction,
-        BinaryArithmeticSMIWithSnapshotSubkind subkind,
-        std::span<const ProgramValueRef> inputs, State &state,
-        std::vector<ProgramValueRef> &outputs)
-    {
-        const OperatorInlineCache *cache = instruction.operator_cache();
-        assert(cache != nullptr);
-        if(!cache->empty())
-        {
-            return lower_operator_trusted_call(block, instruction, *cache,
-                                               state, outputs);
-        }
-
-        assert(inputs.size() == 1 || inputs.size() == 2);
-        const bool has_immediate_rhs = inputs.size() == 1;
-        if(has_immediate_rhs)
-        {
-            assert(instruction.operands().size() == 2);
-        }
-
-        SnapshotRef snapshot =
-            emit_snapshot(block, instruction.pc_offset(), state);
-        InlineTagGuardInstruction lhs = emit_inline_tag_guard(
-            block, state_tracker_.value_at(state, instruction.sources()[0]),
-            snapshot, TaggedValueClass::smi(), state);
-        TaggedValueRef rhs = [&] {
-            if(has_immediate_rhs)
-            {
-                return tagged(emit_constant(
-                    block, Value::from_smi(instruction.operands()[0].value)));
-            }
-            return TaggedValueRef(emit_inline_tag_guard(
-                block, state_tracker_.value_at(state, instruction.sources()[1]),
-                snapshot, TaggedValueClass::smi(), state));
-        }();
-
-        outputs.emplace_back(builder_.emplace_instruction<
-                             BinaryArithmeticSMIWithSnapshotInstruction>(
-            block, subkind, TaggedValueRef(lhs), rhs, snapshot));
-        return true;
-    }
-
-    bool CoreBytecodeTranslator::lower_binary_logical(
-        Block *block, const BytecodeInstruction &instruction,
-        BinaryLogicalSMISubkind subkind,
-        std::span<const ProgramValueRef> inputs, State &state,
-        std::vector<ProgramValueRef> &outputs)
-    {
-        const OperatorInlineCache *cache = instruction.operator_cache();
-        assert(cache != nullptr);
-        if(!cache->empty())
-        {
-            return lower_operator_trusted_call(block, instruction, *cache,
-                                               state, outputs);
-        }
-
-        assert(inputs.size() == 1 || inputs.size() == 2);
-        bool has_immediate_rhs = inputs.size() == 1;
-        if(has_immediate_rhs)
-        {
-            assert(instruction.operands().size() == 2);
-        }
-
-        SnapshotRef snapshot =
-            emit_snapshot(block, instruction.pc_offset(), state);
-        InlineTagGuardInstruction lhs = emit_inline_tag_guard(
-            block, state_tracker_.value_at(state, instruction.sources()[0]),
-            snapshot, TaggedValueClass::smi(), state);
-        TaggedValueRef rhs = [&] {
-            if(has_immediate_rhs)
-            {
-                return tagged(emit_constant(
-                    block, Value::from_smi(instruction.operands()[0].value)));
-            }
-            return TaggedValueRef(emit_inline_tag_guard(
-                block, state_tracker_.value_at(state, instruction.sources()[1]),
-                snapshot, TaggedValueClass::smi(), state));
-        }();
-
-        outputs.emplace_back(
-            builder_.emplace_instruction<BinaryLogicalSMIInstruction>(
-                block, subkind, TaggedValueRef(lhs), rhs));
-        return true;
-    }
-
-    bool CoreBytecodeTranslator::lower_binary_comparison(
-        Block *block, const BytecodeInstruction &instruction,
-        BinaryComparisonSMISubkind subkind,
-        std::span<const ProgramValueRef> inputs, State &state,
-        std::vector<ProgramValueRef> &outputs)
-    {
-        const OperatorInlineCache *cache = instruction.operator_cache();
-        assert(cache != nullptr);
-        if(!cache->empty())
-        {
-            return lower_operator_trusted_call(block, instruction, *cache,
-                                               state, outputs);
-        }
-
-        assert(inputs.size() == 2);
-        SnapshotRef snapshot =
-            emit_snapshot(block, instruction.pc_offset(), state);
-        InlineTagGuardInstruction lhs = emit_inline_tag_guard(
-            block, state_tracker_.value_at(state, instruction.sources()[0]),
-            snapshot, TaggedValueClass::smi(), state);
-        InlineTagGuardInstruction rhs = emit_inline_tag_guard(
-            block, state_tracker_.value_at(state, instruction.sources()[1]),
-            snapshot, TaggedValueClass::smi(), state);
-        outputs.emplace_back(
-            builder_.emplace_instruction<BinaryComparisonSMIInstruction>(
-                block, subkind, TaggedValueRef(lhs), TaggedValueRef(rhs)));
-        return true;
-    }
-
     InlineTagGuardInstruction CoreBytecodeTranslator::emit_inline_tag_guard(
         Block *block, ProgramValueRef value, SnapshotRef snapshot,
         TaggedValueClass expected_class, State &state)
@@ -1308,24 +1361,31 @@ namespace cl::jit
     }
 
     SnapshotRef CoreBytecodeTranslator::emit_snapshot(
-        Block *block, BytecodePCOffset resume_pc_offset, const State &state)
+        Block *block, BytecodePCOffset resume_pc_offset, const State &state,
+        std::optional<OperatorContinuation> continuation)
     {
-        std::span<const ProgramValueRef> values = state_tracker_.values(state);
-        std::vector<ProgramValueRef> captured(values.begin(), values.end());
+        // A block-edge use would prevent sinking. Share a snapshot-only
+        // NotPresent for empty continuation slots and dead temporaries.
+        auto not_present = [&]() {
+            if(!snapshot_not_present_)
+                snapshot_not_present_.emplace(
+                    builder_.emplace_instruction<NotPresentInstruction>(block));
+            return *snapshot_not_present_;
+        };
+        std::vector<ProgramValueRef> captured =
+            continuation
+                ? state_tracker_.operator_snapshot_values(
+                      state, continuation->result,
+                      emit_constant(
+                          block, Value::from_smi(continuation->resume_index)))
+                : state_tracker_.snapshot_values(state, not_present());
         uint32_t count = state_tracker_.n_temporaries();
         size_t first_temporary =
             state_tracker_.order().first_temporary_position();
         for(uint32_t i = 0; i < count; ++i)
         {
-            if(liveness_.live_before(instruction_index_, i))
-                continue;
-
-            // A block argument use would prevent side-exit sinking. Keep this
-            // definition separate from the translation state's NotPresent.
-            if(!snapshot_not_present_)
-                snapshot_not_present_.emplace(
-                    builder_.emplace_instruction<NotPresentInstruction>(block));
-            captured[first_temporary + i] = *snapshot_not_present_;
+            if(!liveness_.live_before(instruction_index_, i))
+                captured[first_temporary + i] = not_present();
         }
 
         return SnapshotRef(builder_.emplace_instruction<SnapshotInstruction>(

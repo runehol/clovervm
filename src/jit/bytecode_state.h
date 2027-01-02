@@ -36,6 +36,11 @@ namespace cl::jit
 
         size_t size() const { return FirstFramePosition + frame_slot_count(); }
 
+        // Only snapshots carry the interpreter continuation pair.
+        size_t continuation_position() const { return size(); }
+        size_t saved_operand_position() const { return size() + 1; }
+        size_t snapshot_size() const { return size() + 2; }
+
         CodeObject *code_object() const
         {
             return const_cast<CodeObject *>(code_object_);
@@ -270,6 +275,22 @@ namespace cl::jit
             return state.values_;
         }
 
+        std::vector<Ref> snapshot_values(const BytecodeState<Ref> &state,
+                                         Ref not_present) const
+        {
+            return capture(state, not_present, not_present);
+        }
+
+        std::vector<Ref>
+        operator_snapshot_values(const BytecodeState<Ref> &state, Ref result,
+                                 Ref resume_index) const
+        {
+            Ref saved = value_at(state, BytecodeValueLocation::accumulator());
+            auto captured = capture(state, resume_index, saved);
+            captured[BytecodeStateOrder::AccumulatorPosition] = result;
+            return captured;
+        }
+
         std::span<const Ref> prefix(const BytecodeState<Ref> &state,
                                     size_t size) const
         {
@@ -295,6 +316,18 @@ namespace cl::jit
         uint32_t n_temporaries() const { return order_.n_temporaries(); }
 
     private:
+        std::vector<Ref> capture(const BytecodeState<Ref> &state,
+                                 Ref continuation, Ref saved_operand) const
+        {
+            auto ordinary = values(state);
+            std::vector<Ref> captured;
+            captured.reserve(order_.snapshot_size());
+            captured.insert(captured.end(), ordinary.begin(), ordinary.end());
+            captured.push_back(continuation);
+            captured.push_back(saved_operand);
+            return captured;
+        }
+
         void require_compatible_state(const BytecodeState<Ref> &state) const
         {
             if(state.values_.size() != order_.size())

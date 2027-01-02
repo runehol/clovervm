@@ -407,6 +407,15 @@ namespace cl::jit
                     CL_JIT_MACHINE_SSA_INSTRUCTION_KIND_CASE(AddSMIWithSideExit)
                     CL_JIT_MACHINE_SSA_INSTRUCTION_KIND_CASE(SubSMIWithSideExit)
                     CL_JIT_MACHINE_SSA_INSTRUCTION_KIND_CASE(
+                        FloorDivSMIWithSideExit)
+                    CL_JIT_MACHINE_SSA_INSTRUCTION_KIND_CASE(ModSMIWithSideExit)
+                    CL_JIT_MACHINE_SSA_INSTRUCTION_KIND_CASE(
+                        LShiftSMIWithSideExit)
+                    CL_JIT_MACHINE_SSA_INSTRUCTION_KIND_CASE(
+                        RShiftSMIWithSideExit)
+                    CL_JIT_MACHINE_SSA_INSTRUCTION_KIND_CASE(
+                        CheckNotImplementedWithSideExit)
+                    CL_JIT_MACHINE_SSA_INSTRUCTION_KIND_CASE(
                         ValueGuardWithSideExit)
                     CL_JIT_MACHINE_SSA_INSTRUCTION_KIND_CASE(
                         ValidityCellGuardWithSideExit)

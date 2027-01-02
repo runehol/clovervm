@@ -112,8 +112,61 @@ namespace cl::jit
                           TaggedValueRef dispatch_key,
                           std::span<const TaggedValueRef> arguments,
                           BytecodePCOffset return_pc);
-        bool lower_direct_operator(Block *block,
+        template <auto Specialize = nullptr>
+        bool lower_operator(Block *block,
+                            const BytecodeInstruction &instruction,
+                            size_t managed_guard_count, State &state,
+                            std::vector<ProgramValueRef> &outputs);
+        TaggedValueRef guard_smi_operand(Block *block,
+                                         const BytecodeInstruction &instruction,
+                                         size_t index, SnapshotRef snapshot,
+                                         State &state);
+        template <auto Emit>
+        static ProgramValueRef
+        unary_smi(CoreBytecodeTranslator &t, Block *block,
+                  const BytecodeInstruction &instruction, State &state);
+        template <auto Emit>
+        static ProgramValueRef
+        binary_smi(CoreBytecodeTranslator &t, Block *block,
+                   const BytecodeInstruction &instruction, State &state);
+
+        static ProgramValueRef emit_pos(CoreBytecodeTranslator &, Block *,
+                                        TaggedValueRef operand, SnapshotRef);
+        static ProgramValueRef emit_neg(CoreBytecodeTranslator &t, Block *block,
+                                        TaggedValueRef operand,
+                                        SnapshotRef snapshot);
+        static ProgramValueRef emit_invert(CoreBytecodeTranslator &t,
+                                           Block *block, TaggedValueRef operand,
+                                           SnapshotRef);
+        template <typename Operation>
+        static ProgramValueRef
+        emit_binary(CoreBytecodeTranslator &t, Block *block, TaggedValueRef lhs,
+                    TaggedValueRef rhs, SnapshotRef snapshot);
+
+        static constexpr auto emit_add = emit_binary<AddSMIInstruction>;
+        static constexpr auto emit_sub = emit_binary<SubSMIInstruction>;
+        static constexpr auto emit_mul = emit_binary<MulSMIInstruction>;
+        static constexpr auto emit_rshift = emit_binary<RShiftSMIInstruction>;
+        static constexpr auto emit_lshift = emit_binary<LShiftSMIInstruction>;
+        static constexpr auto emit_floordiv =
+            emit_binary<FloorDivSMIInstruction>;
+        static constexpr auto emit_mod = emit_binary<ModSMIInstruction>;
+        static constexpr auto emit_and = emit_binary<AndSMIInstruction>;
+        static constexpr auto emit_or = emit_binary<OrrSMIInstruction>;
+        static constexpr auto emit_xor = emit_binary<EorSMIInstruction>;
+        static constexpr auto emit_equal = emit_binary<EqualSMIInstruction>;
+        static constexpr auto emit_not_equal =
+            emit_binary<NotEqualSMIInstruction>;
+        static constexpr auto emit_less = emit_binary<LessSMIInstruction>;
+        static constexpr auto emit_less_equal =
+            emit_binary<LessEqualSMIInstruction>;
+        static constexpr auto emit_greater = emit_binary<GreaterSMIInstruction>;
+        static constexpr auto emit_greater_equal =
+            emit_binary<GreaterEqualSMIInstruction>;
+
+        bool lower_cached_operator(Block *block,
                                    const BytecodeInstruction &instruction,
+                                   const OperatorInlineCache &cache,
                                    size_t managed_guard_count, State &state,
                                    std::vector<ProgramValueRef> &outputs);
         bool lower_operator_managed_call(Block *block,
@@ -142,30 +195,19 @@ namespace cl::jit
             Block *block, const OperatorInlineCache &cache,
             const TrustedHandlerMetadata &metadata,
             std::span<const TaggedValueRef> arguments);
-        bool lower_binary_arithmetic(
-            Block *block, const BytecodeInstruction &instruction,
-            BinaryArithmeticSMIWithSnapshotSubkind subkind,
-            std::span<const ProgramValueRef> inputs, State &state,
-            std::vector<ProgramValueRef> &outputs);
-        bool lower_binary_logical(Block *block,
-                                  const BytecodeInstruction &instruction,
-                                  BinaryLogicalSMISubkind subkind,
-                                  std::span<const ProgramValueRef> inputs,
-                                  State &state,
-                                  std::vector<ProgramValueRef> &outputs);
-        bool lower_binary_comparison(Block *block,
-                                     const BytecodeInstruction &instruction,
-                                     BinaryComparisonSMISubkind subkind,
-                                     std::span<const ProgramValueRef> inputs,
-                                     State &state,
-                                     std::vector<ProgramValueRef> &outputs);
         InlineTagGuardInstruction
         emit_inline_tag_guard(Block *block, ProgramValueRef value,
                               SnapshotRef snapshot,
                               TaggedValueClass expected_class, State &state);
-        SnapshotRef emit_snapshot(Block *block,
-                                  BytecodePCOffset resume_pc_offset,
-                                  const State &state);
+        struct OperatorContinuation
+        {
+            ProgramValueRef result;
+            uint32_t resume_index;
+        };
+
+        SnapshotRef emit_snapshot(
+            Block *block, BytecodePCOffset resume_pc_offset, const State &state,
+            std::optional<OperatorContinuation> continuation = std::nullopt);
 
         TaggedValueRef guard_attribute_receiver(
             Block *block, const BytecodeInstruction &instruction, State &state,

@@ -191,6 +191,59 @@ namespace cl::jit
             assembler.emitter().resolve(success);
         }
 
+        void emit_smi_divmod(
+            AArch64MacroAssembler &a, const EffectiveAssignments &assignments,
+            BinaryArithmeticSMIWithSideExitInstruction operation, Label exit)
+        {
+            const bool floor_div =
+                operation.subkind() ==
+                BinaryArithmeticSMIWithSideExitSubkind::FloorDivSMIWithSideExit;
+            XRegister lhs =
+                gpr(assignments.input(operation, operation.lhs_operand_index));
+            XRegister rhs =
+                gpr(assignments.input(operation, operation.rhs_operand_index));
+            XRegister result = gpr(assignments.result(operation.id()));
+            constexpr XRegister quotient = Scratch0;
+            constexpr XRegister remainder = Scratch1;
+
+            // The scale cancels in the quotient. MSUB then produces a
+            // tagged remainder. Keep both inputs intact until the last use.
+            a.cbz(rhs, exit);
+            a.emit_divide(DivideOp::Sdiv, quotient, lhs, rhs);
+            if(floor_div)
+            {
+                // Only SMI_MIN // -1 exceeds the SMI range.
+                a.mov(Scratch1, static_cast<uint64_t>(-value_smi_min));
+                a.cmp(quotient, Scratch1);
+                a.b(AArch64Condition::Equal, exit);
+            }
+            a.emit_multiply_accumulate(MultiplyAccumulateOp::Msub, remainder,
+                                       quotient, rhs, lhs);
+
+            // Reuse the discarded half of divmod. Its sign bit selects
+            // correction only for a nonzero remainder opposite in sign to rhs.
+            XRegister correction = floor_div ? remainder : quotient;
+            a.cmp(remainder, 0);
+            a.emit_logical_reg(LogicalOp::Eor, correction, remainder, rhs);
+            a.emit_conditional_select(AArch64Condition::Equal, correction, xzr,
+                                      correction);
+            if(floor_div)
+            {
+                a.emit_arithmetic_reg(ArithmeticOp::Add, quotient, quotient,
+                                      correction, ArithmeticShift::Asr, 63);
+                a.emit_logical_reg(LogicalOp::Orr, result, xzr, quotient,
+                                   InvertMode::Normal, LogicalShift::Lsl,
+                                   value_tag_bits);
+            }
+            else
+            {
+                a.emit_logical_reg(LogicalOp::And, correction, rhs, correction,
+                                   InvertMode::Normal, LogicalShift::Asr, 63);
+                a.emit_arithmetic_reg(ArithmeticOp::Add, result, remainder,
+                                      correction);
+            }
+        }
+
         void emit_binary_logical_smi(AArch64MacroAssembler &assembler,
                                      const EffectiveAssignments &assignments,
                                      BinaryLogicalSMIInstruction logical)
@@ -1026,6 +1079,60 @@ namespace cl::jit
                     break;
                 }
 
+                CL_JIT_MACHINE_INSTRUCTION_CASE(RShiftSMIWithSideExit, shift)
+                {
+                    XRegister lhs =
+                        gpr(assignments.input(shift, shift.lhs_operand_index));
+                    XRegister rhs =
+                        gpr(assignments.input(shift, shift.rhs_operand_index));
+                    XRegister result = gpr(assignments.result(shift.id()));
+                    assembler.asr(Scratch0, rhs, value_tag_bits);
+                    // ASRV masks the count. Exit for negative counts and counts
+                    // >= 64.
+                    assembler.cmp(Scratch0, 63);
+                    assembler.b(AArch64Condition::UnsignedHigher,
+                                side_exit_target(shift));
+                    assembler.emit_variable_shift(VariableShiftOp::Asrv, result,
+                                                  lhs, Scratch0);
+                    assembler.emit_logical_imm(LogicalOp::And, result, result,
+                                               ~value_tag_mask);
+                    break;
+                }
+
+                CL_JIT_MACHINE_INSTRUCTION_CASE(LShiftSMIWithSideExit, shift)
+                {
+                    XRegister lhs =
+                        gpr(assignments.input(shift, shift.lhs_operand_index));
+                    XRegister rhs =
+                        gpr(assignments.input(shift, shift.rhs_operand_index));
+                    assembler.asr(Scratch0, rhs, value_tag_bits);
+                    // The tagged value already occupies the full register.
+                    // An unsigned comparison also rejects negative counts.
+                    assembler.emit_count_leading_sign_bits(Scratch1, lhs);
+                    assembler.cmp(Scratch0, Scratch1);
+                    assembler.b(AArch64Condition::UnsignedHigher,
+                                side_exit_target(shift));
+                    assembler.emit_variable_shift(
+                        VariableShiftOp::Lslv,
+                        gpr(assignments.result(shift.id())), lhs, Scratch0);
+                    break;
+                }
+
+                CL_JIT_MACHINE_INSTRUCTION_CASE(FloorDivSMIWithSideExit,
+                                                division)
+                {
+                    emit_smi_divmod(assembler, assignments, division,
+                                    side_exit_target(division));
+                    break;
+                }
+
+                CL_JIT_MACHINE_INSTRUCTION_CASE(ModSMIWithSideExit, modulo)
+                {
+                    emit_smi_divmod(assembler, assignments, modulo,
+                                    side_exit_target(modulo));
+                    break;
+                }
+
                 CL_JIT_MACHINE_INSTRUCTION_FAMILY_CASE(ShapeGuardWithSideExit,
                                                        guard_instruction)
                 {
@@ -1050,6 +1157,17 @@ namespace cl::jit
                                   guard_instruction.expected_shape());
                     assembler.cmp(XRegister(16), XRegister(17));
                     assembler.b(AArch64Condition::NotEqual, target);
+                    break;
+                }
+
+                CL_JIT_MACHINE_INSTRUCTION_CASE(CheckNotImplementedWithSideExit,
+                                                check)
+                {
+                    assembler.cmp(gpr(assignments.input(
+                                      check, check.call_result_operand_index)),
+                                  value_not_implemented);
+                    assembler.b(AArch64Condition::Equal,
+                                side_exit_target(check));
                     break;
                 }
 

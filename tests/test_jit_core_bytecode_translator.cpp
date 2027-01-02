@@ -65,6 +65,14 @@ namespace cl::jit
             {
             }
 
+            ValidityCell *numeric_lookup(ShapeKey key)
+            {
+                auto cls = key.is_inline() ? context.vm().int_class()
+                                           : context.vm().float_class();
+                return cls->get_or_create_mro_shape_and_contents_validity_cell(
+                    context.thread());
+            }
+
             ControlFlowGraph *translate()
             {
                 CodeObject *code_object = code_builder.finalize().value();
@@ -100,8 +108,10 @@ namespace cl::jit
             EXPECT_EQ(
                 1u, instructions_of_kind(block, InstructionKind::Poll).size());
             const size_t end = block->instructions().size();
-            ASSERT_GE(end, 4u);
+            ASSERT_GE(end, 5u);
             EXPECT_EQ(InstructionKind::Poll,
+                      block->instruction_at(end - 5).kind());
+            EXPECT_EQ(InstructionKind::NotPresent,
                       block->instruction_at(end - 4).kind());
             EXPECT_EQ(InstructionKind::Snapshot,
                       block->instruction_at(end - 3).kind());
@@ -217,7 +227,14 @@ namespace cl::jit
             const BytecodeStateOrder &order =
                 graph->bytecode_state_order().value();
             ProgramValueRefRange captured = snapshot.captured_values();
-            ASSERT_EQ(order.size(), captured.size());
+            ASSERT_EQ(order.snapshot_size(), captured.size());
+            auto empty =
+                captured[order.continuation_position()].instruction_id();
+            EXPECT_EQ(InstructionKind::NotPresent,
+                      graph->storage()->instruction(empty).kind());
+            EXPECT_EQ(
+                empty,
+                captured[order.saved_operand_position()].instruction_id());
             EXPECT_EQ(constants[0].id(),
                       captured[BytecodeStateOrder::AccumulatorPosition]
                           .instruction_id());
@@ -419,7 +436,7 @@ namespace cl::jit
         EXPECT_EQ(constants[1].id(), is_not.rhs().instruction_id());
     }
 
-    TEST(JitCoreBytecodeTranslator, AugmentedSMIPathsRetainGuardsAndResumePC)
+    TEST(JitCoreBytecodeTranslator, BinarySMIPathsRetainGuardsAndResumePC)
     {
         struct Case
         {
@@ -434,6 +451,19 @@ namespace cl::jit
              InstructionKind::SubSMI},
             {Bytecode::InPlaceMul, Bytecode::InPlaceMulSmi,
              InstructionKind::MulSMI},
+            {Bytecode::RShift, Bytecode::RShiftSmi, InstructionKind::RShiftSMI},
+            {Bytecode::InPlaceRShift, Bytecode::InPlaceRShiftSmi,
+             InstructionKind::RShiftSMI},
+            {Bytecode::LShift, Bytecode::LShiftSmi, InstructionKind::LShiftSMI},
+            {Bytecode::InPlaceLShift, Bytecode::InPlaceLShiftSmi,
+             InstructionKind::LShiftSMI},
+            {Bytecode::FloorDiv, Bytecode::FloorDivSmi,
+             InstructionKind::FloorDivSMI},
+            {Bytecode::InPlaceFloorDiv, Bytecode::InPlaceFloorDivSmi,
+             InstructionKind::FloorDivSMI},
+            {Bytecode::Mod, Bytecode::ModSmi, InstructionKind::ModSMI},
+            {Bytecode::InPlaceMod, Bytecode::InPlaceModSmi,
+             InstructionKind::ModSMI},
             {Bytecode::InPlaceAnd, Bytecode::InPlaceAndSmi,
              InstructionKind::AndSMI},
             {Bytecode::InPlaceOr, Bytecode::InPlaceOrSmi,
@@ -682,7 +712,7 @@ namespace cl::jit
                     test_translated_trusted_handler,
                     TrustedHandlerEffects::Allocate,
                     TrustedHandlerSemantics::Add>::resolution(),
-                immutable_validity, nullptr);
+                immutable_validity, fixture.numeric_lookup(operand1_shape_key));
 
         CoreBytecodeTranslator translator(fixture.context.vm(), *code_object,
                                           fixture.graph_builder);
@@ -762,7 +792,9 @@ namespace cl::jit
                     test_translated_trusted_handler,
                     TrustedHandlerEffects::Allocate,
                     TrustedHandlerSemantics::Add>::resolution(),
-                mutable_validity, nullptr);
+                mutable_validity,
+                fixture.numeric_lookup(
+                    ShapeKey::from_value(Value::from_smi(23))));
 
         CoreBytecodeTranslator translator(fixture.context.vm(), *code_object,
                                           fixture.graph_builder);
@@ -850,7 +882,8 @@ namespace cl::jit
             code_object->inline_caches.operator_caches[0] =
                 OperatorInlineCache::trusted_handler_call(
                     float_shape_key, float_shape_key, test_case.resolution,
-                    nullptr, nullptr);
+                    fixture.numeric_lookup(float_shape_key),
+                    fixture.numeric_lookup(float_shape_key));
 
             CoreBytecodeTranslator translator(
                 fixture.context.vm(), *code_object, fixture.graph_builder);
@@ -939,7 +972,9 @@ namespace cl::jit
                     ASSERT_TRUE(resolution.has_trusted_handler());
                     code->inline_caches.operator_caches[0] =
                         OperatorInlineCache::trusted_handler_call(
-                            left, right, resolution, nullptr, nullptr);
+                            left, right, resolution,
+                            fixture.numeric_lookup(left),
+                            fixture.numeric_lookup(right));
                     CoreBytecodeTranslator translator(
                         fixture.context.vm(), *code, fixture.graph_builder);
                     Block *entry = translator.translate()->normal_entry_block();
@@ -1023,7 +1058,9 @@ namespace cl::jit
                     ASSERT_TRUE(resolution.has_trusted_handler());
                     code->inline_caches.operator_caches[0] =
                         OperatorInlineCache::trusted_handler_call(
-                            left, right, resolution, nullptr, nullptr);
+                            left, right, resolution,
+                            fixture.numeric_lookup(left),
+                            fixture.numeric_lookup(right));
                     CoreBytecodeTranslator translator(
                         fixture.context.vm(), *code, fixture.graph_builder);
                     Block *entry = translator.translate()->normal_entry_block();
@@ -1155,7 +1192,8 @@ namespace cl::jit
                       .instruction_id());
     }
 
-    TEST(JitCoreBytecodeTranslator, EmptyUnaryCachesResumeBeforeOperator)
+    TEST(JitCoreBytecodeTranslator,
+         EmptyUnaryCachesGuardSMIsAndResumeAtOperator)
     {
         for(Bytecode opcode: {Bytecode::Neg, Bytecode::Pos, Bytecode::Invert})
         {
@@ -1170,32 +1208,50 @@ namespace cl::jit
             Block *entry = graph->normal_entry_block();
             auto snapshots =
                 instructions_of_kind(entry, InstructionKind::Snapshot);
-            auto resumes = instructions_of_kind(
-                entry, InstructionKind::ResumeInInterpreter);
-            auto constants =
-                instructions_of_kind(entry, InstructionKind::Const);
+            auto guards =
+                instructions_of_kind(entry, InstructionKind::InlineTagGuard);
             ASSERT_EQ(1u, snapshots.size());
-            ASSERT_EQ(1u, resumes.size());
-            ASSERT_EQ(1u, constants.size());
-            SnapshotInstruction snapshot =
-                snapshots.front().as<SnapshotInstruction>();
+            ASSERT_EQ(1u, guards.size());
+            auto snapshot = snapshots.front().as<SnapshotInstruction>();
+            auto guard = guards.front().as<InlineTagGuardInstruction>();
+            EXPECT_EQ(TaggedValueClass::smi(), guard.expected_class());
             EXPECT_EQ(operator_pc, snapshot.resume_pc_offset());
-            EXPECT_EQ(bytecode_state_size(*graph),
-                      snapshot.captured_values().size());
+            EXPECT_EQ(snapshot.id(), guard.snapshot().instruction_id());
             EXPECT_EQ(
-                constants.front().id(),
+                guard.value().instruction_id(),
                 snapshot
                     .captured_values()[BytecodeStateOrder::AccumulatorPosition]
                     .instruction_id());
-            EXPECT_EQ(snapshot.id(), resumes.front()
-                                         .as<ResumeInInterpreterInstruction>()
-                                         .snapshot()
-                                         .instruction_id());
-            EXPECT_EQ(
-                resumes.front().id(),
-                entry->instruction_at(entry->instructions().size() - 1).id());
-            EXPECT_TRUE(instructions_of_kind(entry, InstructionKind::NativeCall)
-                            .empty());
+
+            auto result =
+                entry->instruction_at(entry->instructions().size() - 1)
+                    .as<ReturnInstruction>()
+                    .return_value();
+            Instruction value =
+                fixture.session.storage()->instruction(result.instruction_id());
+            if(opcode == Bytecode::Pos)
+                EXPECT_EQ(guard.id(), value.id());
+            else if(opcode == Bytecode::Neg)
+            {
+                auto sub = value.as<SubSMIInstruction>();
+                EXPECT_EQ(guard.id(), sub.rhs().instruction_id());
+                EXPECT_EQ(snapshot.id(), sub.snapshot().instruction_id());
+                EXPECT_EQ(Value::from_smi(0),
+                          fixture.session.storage()
+                              ->instruction(sub.lhs().instruction_id())
+                              .as<ConstInstruction>()
+                              .constant());
+            }
+            else
+            {
+                auto invert = value.as<EorSMIInstruction>();
+                EXPECT_EQ(guard.id(), invert.lhs().instruction_id());
+                EXPECT_EQ(Value::from_smi(-1),
+                          fixture.session.storage()
+                              ->instruction(invert.rhs().instruction_id())
+                              .as<ConstInstruction>()
+                              .constant());
+            }
         }
     }
 
@@ -1235,7 +1291,7 @@ namespace cl::jit
         SnapshotInstruction snapshot =
             snapshots.front().as<SnapshotInstruction>();
         EXPECT_EQ(operator_pc, snapshot.resume_pc_offset());
-        EXPECT_EQ(bytecode_state_size(*graph),
+        EXPECT_EQ(graph->bytecode_state_order()->snapshot_size(),
                   snapshot.captured_values().size());
         const BytecodeStateOrder &order = *graph->bytecode_state_order();
         EXPECT_EQ(constants[0].id(),
@@ -1326,15 +1382,16 @@ namespace cl::jit
                 ->get_or_create_mro_shape_and_contents_validity_cell(
                     fixture.context.thread()),
             nullptr);
-        code_object->inline_caches.operator_caches[1] =
-            OperatorInlineCache::trusted_handler_call(
-                ShapeKey::from_value(Value::from_smi(3)),
-                ShapeKey::from_value(Value::from_smi(4)),
-                TrustedHandlerDefinition<
-                    test_translated_ternary_handler,
-                    TrustedHandlerEffects::Allocate,
-                    TrustedHandlerSemantics::Generic>::resolution(),
-                nullptr, nullptr);
+        code_object->inline_caches
+            .operator_caches[1] = OperatorInlineCache::trusted_handler_call(
+            ShapeKey::from_value(Value::from_smi(3)),
+            ShapeKey::from_value(Value::from_smi(4)),
+            TrustedHandlerDefinition<
+                test_translated_ternary_handler,
+                TrustedHandlerEffects::Allocate,
+                TrustedHandlerSemantics::Generic>::resolution(),
+            fixture.numeric_lookup(ShapeKey::from_value(Value::from_smi(3))),
+            fixture.numeric_lookup(ShapeKey::from_value(Value::from_smi(4))));
 
         CoreBytecodeTranslator translator(fixture.context.vm(), *code_object,
                                           fixture.graph_builder);
@@ -2247,7 +2304,8 @@ contains(a, 1)
         }
     }
 
-    TEST_F(WarmCacheTranslationTest, ResumesBeforeMultiStepPythonOperators)
+    TEST_F(WarmCacheTranslationTest,
+           OperatorRetryCapturesResultAndOriginalAccumulator)
     {
         ASSERT_NO_FATAL_FAILURE(execute(LR"(
 class A:
@@ -2257,20 +2315,134 @@ class B:
 def add(x, y): return x + y
 add(A(), B())
 )"));
+        ControlFlowGraph *graph = translate(L"add");
+        Block *entry = graph->normal_entry_block();
+        auto calls =
+            instructions_of_kind(entry, InstructionKind::IndirectManagedCall);
+        auto checks =
+            instructions_of_kind(entry, InstructionKind::CheckNotImplemented);
+        ASSERT_EQ(1u, calls.size());
+        ASSERT_EQ(1u, checks.size());
+        auto call = calls.front().as<IndirectManagedCallInstruction>();
+        auto check = checks.front().as<CheckNotImplementedInstruction>();
+        EXPECT_EQ(call.id(), check.call_result().instruction_id());
+        auto retry = session.storage()
+                         ->instruction(check.snapshot().instruction_id())
+                         .as<SnapshotInstruction>();
+        auto captured = retry.captured_values();
+        const auto &order = *graph->bytecode_state_order();
+        EXPECT_EQ(
+            call.id(),
+            captured[BytecodeStateOrder::AccumulatorPosition].instruction_id());
+        EXPECT_EQ(call.arguments()[1].instruction_id(),
+                  captured[order.saved_operand_position()].instruction_id());
+        auto index =
+            session.storage()
+                ->instruction(
+                    captured[order.continuation_position()].instruction_id())
+                .as<ConstInstruction>();
+        CodeObject *code = code_for(L"add");
+        EXPECT_EQ(Value::from_smi(
+                      code->inline_caches.operator_caches[0].resume_index),
+                  index.constant());
+        EXPECT_EQ(call.interpreter_return_pc_offset(),
+                  retry.resume_pc_offset());
+        EXPECT_EQ(Bytecode::CheckOperatorNotImplemented,
+                  decode_instruction(*code, retry.resume_pc_offset())
+                      .semantic_opcode());
+        auto guards =
+            instructions_of_kind(entry, InstructionKind::ValidityCellGuard);
+        ASSERT_EQ(2u, guards.size());
+        for(Instruction guard: guards)
+        {
+            auto before =
+                session.storage()
+                    ->instruction(guard.as<ValidityCellGuardInstruction>()
+                                      .snapshot()
+                                      .instruction_id())
+                    .as<SnapshotInstruction>();
+            EXPECT_EQ(Bytecode::Add,
+                      decode_instruction(*code, before.resume_pc_offset())
+                          .semantic_opcode());
+        }
+    }
+
+    TEST_F(WarmCacheTranslationTest,
+           ReflectedCallGuardsBeforeReorderingArguments)
+    {
+        ASSERT_NO_FATAL_FAILURE(execute(LR"(
+class A:
+    def __add__(self, other): return 1
+class B(A):
+    def __radd__(self, other): return 2
+def add(x, y): return x + y
+assert add(A(), B()) == 2
+)"));
         Block *entry = translate(L"add")->normal_entry_block();
-        EXPECT_TRUE(
-            instructions_of_kind(entry, InstructionKind::IndirectManagedCall)
-                .empty());
-        auto exits =
-            instructions_of_kind(entry, InstructionKind::ResumeInInterpreter);
-        ASSERT_EQ(1u, exits.size());
-        auto resume = exits.front().as<ResumeInInterpreterInstruction>();
-        auto snapshot = session.storage()
-                            ->instruction(resume.snapshot().instruction_id())
-                            .as<SnapshotInstruction>();
-        EXPECT_EQ(Bytecode::Add, decode_instruction(*code_for(L"add"),
-                                                    snapshot.resume_pc_offset())
-                                     .semantic_opcode());
+        auto guards =
+            instructions_of_kind(entry, InstructionKind::ValidityCellGuard);
+        auto calls =
+            instructions_of_kind(entry, InstructionKind::IndirectManagedCall);
+        ASSERT_EQ(2u, guards.size());
+        ASSERT_EQ(1u, calls.size());
+        auto call = calls.front().as<IndirectManagedCallInstruction>();
+        EXPECT_EQ(guards[1].id(), call.dispatch_key().instruction_id());
+        EXPECT_EQ(guards[1].id(), call.arguments()[0].instruction_id());
+        EXPECT_EQ(guards[0].id(), call.arguments()[1].instruction_id());
+    }
+
+    TEST_F(WarmCacheTranslationTest,
+           ReflectingOperatorsWithImmediateInPlaceAndTernaryOperands)
+    {
+        ASSERT_NO_FATAL_FAILURE(execute_trusted(LR"(
+class A:
+    def __floordiv__(self, other): return other
+    def __imatmul__(self, other): return self
+    def __pow__(self, other, modulus): return NotImplemented
+class B:
+    def __rpow__(self, other, modulus): return modulus
+def divide(x): return x // 3
+def inplace(x, y):
+    x @= y
+    return x
+def modular(x, y, z): return __clover_ternary_pow__(x, y, z)
+divide(A())
+inplace(A(), B())
+modular(A(), B(), 7)
+)"));
+        for(const wchar_t *name: {L"divide", L"inplace", L"modular"})
+        {
+            SCOPED_TRACE(name);
+            const bool ternary = std::wstring_view(name) == L"modular";
+            ControlFlowGraph *graph = translate(name);
+            Block *entry = graph->normal_entry_block();
+            auto calls = instructions_of_kind(
+                entry, InstructionKind::IndirectManagedCall);
+            auto checks = instructions_of_kind(
+                entry, InstructionKind::CheckNotImplemented);
+            ASSERT_EQ(1u, calls.size());
+            ASSERT_EQ(1u, checks.size());
+            auto args =
+                calls.front().as<IndirectManagedCallInstruction>().arguments();
+            ASSERT_EQ(ternary ? 3u : 2u, args.size());
+            auto check = checks.front().as<CheckNotImplementedInstruction>();
+            auto snapshot = session.storage()
+                                ->instruction(check.snapshot().instruction_id())
+                                .as<SnapshotInstruction>();
+            EXPECT_EQ(
+                ternary ? Bytecode::CheckTernaryOperatorNotImplemented
+                        : Bytecode::CheckOperatorNotImplemented,
+                decode_instruction(*code_for(name), snapshot.resume_pc_offset())
+                    .semantic_opcode());
+            auto saved =
+                snapshot.captured_values()[graph->bytecode_state_order()
+                                               ->saved_operand_position()];
+            size_t operand =
+                std::wstring_view(name) == L"divide" ? 0 : args.size() - 1;
+            EXPECT_EQ(args[operand].instruction_id(), saved.instruction_id());
+            if(ternary)
+                EXPECT_EQ(entry->parameter_at(2).id(), saved.instruction_id());
+        }
     }
 
     TEST_F(WarmCacheTranslationTest,
@@ -2310,13 +2482,18 @@ immediate(2 ** 80)
         check(L"put", E::MutateExistingObjects | E::Allocate);
         check(L"big_add", E::Allocate | E::MayRaise);
 
-        // The binary target needs the literal as well as the decoded source.
         Block *entry = translate(L"immediate")->normal_entry_block();
-        EXPECT_TRUE(
-            instructions_of_kind(entry, InstructionKind::NativeCall).empty());
-        EXPECT_EQ(1u, instructions_of_kind(entry,
-                                           InstructionKind::ResumeInInterpreter)
-                          .size());
+        auto calls = instructions_of_kind(entry, InstructionKind::NativeCall);
+        ASSERT_EQ(1u, calls.size());
+        auto args = calls.front().as<NativeCallInstruction>().arguments();
+        ASSERT_EQ(2u, args.size());
+        EXPECT_EQ(Value::from_smi(2),
+                  session.storage()
+                      ->instruction(args[1].instruction_id())
+                      .as<ConstInstruction>()
+                      .constant());
+        EXPECT_TRUE(instructions_of_kind(entry, InstructionKind::InlineTagGuard)
+                        .empty());
     }
 
     TEST_F(WarmCacheTranslationTest, FoldsDefaultsFromConstructorThunk)
@@ -2821,7 +2998,7 @@ except NotImplementedError: pass
             EXPECT_EQ(
                 call_pc,
                 snapshots.front().as<SnapshotInstruction>().resume_pc_offset());
-            EXPECT_EQ(bytecode_state_size(*graph),
+            EXPECT_EQ(graph->bytecode_state_order()->snapshot_size(),
                       snapshots.front()
                           .as<SnapshotInstruction>()
                           .captured_values()
@@ -2848,12 +3025,12 @@ except NotImplementedError: pass
             instructions_of_kind(entry, InstructionKind::NotPresent);
         ASSERT_EQ(1u, snapshots.size());
         ASSERT_EQ(1u, resumes.size());
-        ASSERT_EQ(3u, not_present.size());
+        ASSERT_EQ(4u, not_present.size());
 
         SnapshotInstruction snapshot =
             snapshots.front().as<SnapshotInstruction>();
         EXPECT_EQ(5u, snapshot.resume_pc_offset());
-        ASSERT_EQ(bytecode_state_size(*graph),
+        ASSERT_EQ(graph->bytecode_state_order()->snapshot_size(),
                   snapshot.captured_values().size());
         std::vector<Instruction> constants =
             instructions_of_kind(entry, InstructionKind::Const);
@@ -2894,7 +3071,8 @@ except NotImplementedError: pass
         ASSERT_EQ(1u, snapshots.size());
         ProgramValueRefRange captured =
             snapshots.front().as<SnapshotInstruction>().captured_values();
-        ASSERT_EQ(bytecode_state_size(*graph), captured.size());
+        ASSERT_EQ(graph->bytecode_state_order()->snapshot_size(),
+                  captured.size());
         EXPECT_EQ(parameter.id(), captured[0].instruction_id());
         EXPECT_EQ(parameter.id(), captured[1].instruction_id());
         const BytecodeStateOrder &state_order =

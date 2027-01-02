@@ -67,6 +67,23 @@ namespace cl::jit
     {
         using test_support::HandAssignedLocations;
 
+        SideExitRegionId make_single_value_exit(GraphBuilder &builder,
+                                                const BytecodeStateOrder &order,
+                                                BytecodePCOffset offset)
+        {
+            auto parameter = builder.make_instruction<ParameterInstruction>();
+            std::vector<ProgramValueRef> captured(order.size(),
+                                                  ProgramValueRef(parameter));
+            auto empty = builder.make_instruction<NotPresentInstruction>();
+            captured.resize(order.snapshot_size(), ProgramValueRef(empty));
+            auto exit = builder.make_instruction<ExitToInterpreterInstruction>(
+                captured, offset);
+            return builder
+                .make_side_exit_region(std::array{parameter.id()},
+                                       std::array{empty.id(), exit.id()})
+                ->id();
+        }
+
         constexpr PhysicalRegister x0(RegisterClass::GPR, 0);
         constexpr PhysicalRegister x1(RegisterClass::GPR, 1);
         constexpr PhysicalRegister x2(RegisterClass::GPR, 2);
@@ -1880,11 +1897,13 @@ def delete_equality():
             ProgramValueRef(caller);
         state[order.position_for_frame_offset(
             FrameHeaderCompiledReturnPcOffset)] = ProgramValueRef(link);
+        auto empty = builder.make_instruction<NotPresentInstruction>();
+        state.resize(order.snapshot_size(), ProgramValueRef(empty));
         auto exit = builder.make_instruction<ExitToInterpreterInstruction>(
             state, bytecode_length(Bytecode::Enter));
         auto region = builder.make_side_exit_region(
             std::array{value.id(), caller.id(), link.id(), accumulator.id()},
-            std::array{exit.id()});
+            std::array{empty.id(), exit.id()});
         auto resume = builder.emplace_instruction<
             ResumeInInterpreterWithSideExitInstruction>(
             entry,
@@ -1983,19 +2002,8 @@ def delete_equality():
                 builder.emplace_parameter<ParameterInstruction>(entry);
             std::array<ProgramValueRef, 1> inputs = {
                 ProgramValueRef(parameter)};
-            ParameterInstruction region_parameter =
-                builder.make_instruction<ParameterInstruction>();
-            std::vector<ProgramValueRef> region_captured(
-                state_order.size(), ProgramValueRef(region_parameter));
-            ExitToInterpreterInstruction region_exit =
-                builder.make_instruction<ExitToInterpreterInstruction>(
-                    region_captured, BytecodePCOffset{13});
-            std::array<InstructionId, 1> parameter_ids = {
-                region_parameter.id()};
-            std::array<InstructionId, 1> instructions = {region_exit.id()};
-            SideExitRegionId side_exit_region =
-                builder.make_side_exit_region(parameter_ids, instructions)
-                    ->id();
+            SideExitRegionId side_exit_region = make_single_value_exit(
+                builder, state_order, BytecodePCOffset{13});
             InlineTagGuardWithSideExitInstruction guard =
                 builder
                     .emplace_instruction<InlineTagGuardWithSideExitInstruction>(
@@ -2078,19 +2086,8 @@ def delete_equality():
                 builder.emplace_parameter<ParameterInstruction>(entry);
             std::array<ProgramValueRef, 1> inputs = {
                 ProgramValueRef(parameter)};
-            ParameterInstruction region_parameter =
-                builder.make_instruction<ParameterInstruction>();
-            std::vector<ProgramValueRef> region_captured(
-                state_order.size(), ProgramValueRef(region_parameter));
-            ExitToInterpreterInstruction region_exit =
-                builder.make_instruction<ExitToInterpreterInstruction>(
-                    region_captured, BytecodePCOffset{13});
-            std::array<InstructionId, 1> parameter_ids = {
-                region_parameter.id()};
-            std::array<InstructionId, 1> instructions = {region_exit.id()};
-            SideExitRegionId side_exit_region =
-                builder.make_side_exit_region(parameter_ids, instructions)
-                    ->id();
+            SideExitRegionId side_exit_region = make_single_value_exit(
+                builder, state_order, BytecodePCOffset{13});
             ShapeGuardWithSideExitInstruction guard =
                 builder.emplace_instruction<ShapeGuardWithSideExitInstruction>(
                     entry, subkind, TaggedValueRef(parameter), inputs,
@@ -2163,17 +2160,8 @@ def delete_equality():
         ParameterInstruction parameter =
             builder.emplace_parameter<ParameterInstruction>(entry);
         std::array<ProgramValueRef, 1> inputs = {ProgramValueRef(parameter)};
-        ParameterInstruction region_parameter =
-            builder.make_instruction<ParameterInstruction>();
-        std::vector<ProgramValueRef> region_captured(
-            state_order.size(), ProgramValueRef(region_parameter));
-        ExitToInterpreterInstruction region_exit =
-            builder.make_instruction<ExitToInterpreterInstruction>(
-                region_captured, BytecodePCOffset{13});
-        std::array<InstructionId, 1> parameter_ids = {region_parameter.id()};
-        std::array<InstructionId, 1> instructions = {region_exit.id()};
         SideExitRegionId side_exit_region =
-            builder.make_side_exit_region(parameter_ids, instructions)->id();
+            make_single_value_exit(builder, state_order, BytecodePCOffset{13});
         ValidityCellGuardWithSideExitInstruction guard =
             builder
                 .emplace_instruction<ValidityCellGuardWithSideExitInstruction>(
@@ -2231,19 +2219,8 @@ def delete_equality():
                 builder.emplace_parameter<ParameterInstruction>(entry);
             std::array<ProgramValueRef, 1> side_exit_arguments = {
                 ProgramValueRef(lhs)};
-            ParameterInstruction region_parameter =
-                builder.make_instruction<ParameterInstruction>();
-            std::vector<ProgramValueRef> region_captured(
-                state_order.size(), ProgramValueRef(region_parameter));
-            ExitToInterpreterInstruction region_exit =
-                builder.make_instruction<ExitToInterpreterInstruction>(
-                    region_captured, BytecodePCOffset{19});
-            std::array<InstructionId, 1> parameter_ids = {
-                region_parameter.id()};
-            std::array<InstructionId, 1> instructions = {region_exit.id()};
-            SideExitRegionId side_exit_region =
-                builder.make_side_exit_region(parameter_ids, instructions)
-                    ->id();
+            SideExitRegionId side_exit_region = make_single_value_exit(
+                builder, state_order, BytecodePCOffset{19});
             InlineTagGuardWithSideExitInstruction lhs_guard =
                 builder
                     .emplace_instruction<InlineTagGuardWithSideExitInstruction>(
@@ -2354,17 +2331,8 @@ def delete_equality():
         ParameterInstruction rhs =
             builder.emplace_parameter<ParameterInstruction>(entry);
         std::array<ProgramValueRef, 1> inputs = {ProgramValueRef(lhs)};
-        ParameterInstruction region_parameter =
-            builder.make_instruction<ParameterInstruction>();
-        std::vector<ProgramValueRef> region_captured(
-            state_order.size(), ProgramValueRef(region_parameter));
-        ExitToInterpreterInstruction region_exit =
-            builder.make_instruction<ExitToInterpreterInstruction>(
-                region_captured, BytecodePCOffset{17});
-        std::array<InstructionId, 1> parameter_ids = {region_parameter.id()};
-        std::array<InstructionId, 1> instructions = {region_exit.id()};
         SideExitRegionId side_exit_region =
-            builder.make_side_exit_region(parameter_ids, instructions)->id();
+            make_single_value_exit(builder, state_order, BytecodePCOffset{17});
         AddSMIWithSideExitInstruction add =
             builder.emplace_instruction<AddSMIWithSideExitInstruction>(
                 entry, TaggedValueRef(lhs), TaggedValueRef(rhs), inputs,
@@ -2422,17 +2390,8 @@ def delete_equality():
         ParameterInstruction rhs =
             builder.emplace_parameter<ParameterInstruction>(entry);
         std::array<ProgramValueRef, 1> inputs = {ProgramValueRef(lhs)};
-        ParameterInstruction region_parameter =
-            builder.make_instruction<ParameterInstruction>();
-        std::vector<ProgramValueRef> region_captured(
-            state_order.size(), ProgramValueRef(region_parameter));
-        ExitToInterpreterInstruction region_exit =
-            builder.make_instruction<ExitToInterpreterInstruction>(
-                region_captured, BytecodePCOffset{17});
-        std::array<InstructionId, 1> parameter_ids = {region_parameter.id()};
-        std::array<InstructionId, 1> instructions = {region_exit.id()};
         SideExitRegionId side_exit_region =
-            builder.make_side_exit_region(parameter_ids, instructions)->id();
+            make_single_value_exit(builder, state_order, BytecodePCOffset{17});
         SubSMIWithSideExitInstruction sub =
             builder.emplace_instruction<SubSMIWithSideExitInstruction>(
                 entry, TaggedValueRef(lhs), TaggedValueRef(rhs), inputs,
@@ -2490,17 +2449,8 @@ def delete_equality():
         ParameterInstruction rhs =
             builder.emplace_parameter<ParameterInstruction>(entry);
         std::array<ProgramValueRef, 1> inputs = {ProgramValueRef(lhs)};
-        ParameterInstruction region_parameter =
-            builder.make_instruction<ParameterInstruction>();
-        std::vector<ProgramValueRef> region_captured(
-            state_order.size(), ProgramValueRef(region_parameter));
-        ExitToInterpreterInstruction region_exit =
-            builder.make_instruction<ExitToInterpreterInstruction>(
-                region_captured, BytecodePCOffset{17});
-        std::array<InstructionId, 1> parameter_ids = {region_parameter.id()};
-        std::array<InstructionId, 1> instructions = {region_exit.id()};
         SideExitRegionId side_exit_region =
-            builder.make_side_exit_region(parameter_ids, instructions)->id();
+            make_single_value_exit(builder, state_order, BytecodePCOffset{17});
         MulSMIWithSideExitInstruction multiply =
             builder.emplace_instruction<MulSMIWithSideExitInstruction>(
                 entry, TaggedValueRef(lhs), TaggedValueRef(rhs), inputs,
@@ -2759,9 +2709,12 @@ def augmented_xor_immediate(a):
     {
         cl::test::VmTestContext context;
         CodeObject *code = context.compile_file(L"pass\n");
-        // Both FP displacements fit, but a binary exit needs two more inputs.
-        code->function_signature.n_parameters = 16382;
-        code->n_temporaries = 16382;
+        // Ordinary state fits alongside two fixed operands. The continuation
+        // pair consumes the remaining capacity before any fixed operands.
+        code->function_signature.n_parameters = 16381;
+        code->n_temporaries = 16381;
+        ASSERT_EQ(Instruction::OperandCountMask,
+                  BytecodeStateOrder(*code).snapshot_size());
         auto result = compile_jit_code(*context.thread(), *code);
         ASSERT_FALSE(result);
         EXPECT_EQ(RegisterAllocationError::UnsupportedRecoveryFrame,
@@ -4201,6 +4154,196 @@ def check_errors():
         EXPECT_FALSE(fixture.thread()->has_pending_exception());
     }
 
+    TEST(AArch64Execution, SMIShiftsAndDivmodCanReuseEitherInput)
+    {
+        test::VmTestContext vm;
+        ThreadState::ActivationScope activation_scope(vm.thread());
+        CodeObject *code_object = vm.compile_file(L"pass\n");
+        code_object->function_signature.n_parameters = 2;
+        BytecodeStateOrder order(*code_object);
+        using Op = BinaryArithmeticSMIWithSideExitSubkind;
+        struct Case
+        {
+            Op op;
+            int64_t lhs, rhs, expected, exit_rhs;
+        };
+        constexpr Case cases[] = {
+            {Op::RShiftSMIWithSideExit, -7, 1, -4, 64},
+            {Op::LShiftSMIWithSideExit, -1, 58, value_smi_min, 59},
+            {Op::FloorDivSMIWithSideExit, 7, -3, -3, 0},
+            {Op::ModSMIWithSideExit, 7, -3, -2, 0},
+            // The tagged divisor has zero in its low 32 bits.
+            {Op::FloorDivSMIWithSideExit, 7, 1LL << 27, 0, 0},
+            {Op::ModSMIWithSideExit, 7, 1LL << 27, 7, 0},
+        };
+        CodeCache cache;
+        MachineAddress thunk = cl::detail::MachineAddressAccess::from_pointer(
+            reinterpret_cast<const void *>(&cl_test_guard_exit));
+        for(const Case &test: cases)
+        {
+            SCOPED_TRACE(static_cast<int>(test.op));
+            for(PhysicalRegister dst: {x0, x1})
+            {
+                SCOPED_TRACE(dst == x0 ? "lhs" : "rhs");
+                CompilationSession session{test::compiler_thread()};
+                auto builder = GraphBuilder::machine(session, {});
+                builder.set_bytecode_state_order(order);
+                Block *entry = builder.emplace_block();
+                ParameterInstruction lhs =
+                    builder.emplace_parameter<ParameterInstruction>(entry);
+                ParameterInstruction rhs =
+                    builder.emplace_parameter<ParameterInstruction>(entry);
+                // Only the other input remains live for side-exit recovery.
+                std::array inputs = {ProgramValueRef(dst == x0 ? rhs : lhs)};
+                SideExitRegionId region = make_single_value_exit(
+                    builder, order, BytecodePCOffset{17});
+                auto op = builder.emplace_instruction<
+                    BinaryArithmeticSMIWithSideExitInstruction>(
+                    entry, test.op, TaggedValueRef(lhs), TaggedValueRef(rhs),
+                    inputs, region);
+                MovInstruction move =
+                    builder.emplace_instruction<MovInstruction>(
+                        entry, TaggedValueRef(op));
+                builder.emplace_instruction<BareReturnInstruction>(
+                    entry, TaggedValueRef(move));
+                ControlFlowGraph *graph = builder.finalize();
+                HandAssignedLocations locations;
+                locations.assign_result(lhs.id(), PhysicalLocation::reg(x0));
+                locations.assign_result(rhs.id(), PhysicalLocation::reg(x1));
+                locations.assign_result(op.id(), PhysicalLocation::reg(dst));
+                locations.assign_result(move.id(), PhysicalLocation::reg(x0));
+                auto emission = emit_aarch64_from_cfg(
+                    *graph, std::move(locations).finish(*graph), cache,
+                    side_exit_targets(thunk));
+                ASSERT_TRUE(emission);
+                PublishedCode code = std::move(emission).value();
+                auto run = [&](int64_t right) {
+                    return execute_published_jit(
+                        code, {static_cast<uint64_t>(
+                                   Value::from_smi(test.lhs).as.integer),
+                               static_cast<uint64_t>(
+                                   Value::from_smi(right).as.integer)});
+                };
+                EXPECT_EQ(static_cast<uint64_t>(
+                              Value::from_smi(test.expected).as.integer),
+                          run(test.rhs));
+                EXPECT_EQ(static_cast<uint64_t>(Value::Ellipsis().as.integer),
+                          run(test.exit_rhs));
+            }
+        }
+    }
+
+    TEST(AArch64Execution, SMIShiftsAndDivmodRoundAndRecoverAtBoundaries)
+    {
+        PythonJitExecutionFixture fixture;
+        fixture.execute_module(LR"(
+def left(x, y): return x << y
+def right(x, y): return x >> y
+def divide(x, y): return x // y
+def modulo(x, y): return x % y
+def promoted(x):
+    return left(1, 58) == divide(x, -1) == -x
+def catches(operation, count, error):
+    try:
+        operation(7, count)
+    except error:
+        return True
+    return False
+def errors():
+    return (catches(left, -1, ValueError) and catches(right, -1, ValueError)
+            and catches(divide, 0, ZeroDivisionError)
+            and catches(modulo, 0, ZeroDivisionError))
+)");
+        ASSERT_FALSE(fixture.thread()->has_pending_exception());
+        for(const wchar_t *name: {L"left", L"right", L"divide", L"modulo"})
+        {
+            SCOPED_TRACE(name);
+            ManagedCallObserver observer;
+            ASSERT_TRUE(
+                fixture.jit_compile(name, JitCompilerOptions{&observer}));
+        }
+        auto check = [&](const wchar_t *name, int64_t x, int64_t y,
+                         int64_t expected) {
+            SCOPED_TRACE(name);
+            SCOPED_TRACE(x);
+            SCOPED_TRACE(y);
+            EXPECT_EQ(
+                Value::from_smi(expected),
+                fixture.call(name, Value::from_smi(x), Value::from_smi(y)));
+        };
+        check(L"right", -7, 1, -4);
+        check(L"right", value_smi_min, 63, -1);
+        check(L"right", value_smi_max, 64, 0);
+        check(L"right", -7, 64, -1);
+        check(L"left", value_smi_min, 0, value_smi_min);
+        check(L"left", -1, 58, value_smi_min);
+        check(L"left", 0, 63, 0);
+        check(L"left", 0, 64, 0);
+        for(int64_t a: {-1, 1})
+            for(int64_t b: {-1, 1})
+            {
+                check(L"divide", a * 7, b * 3, a == b ? 2 : -3);
+                check(L"modulo", a * 7, b * 3, a == b ? b : 2 * b);
+                check(L"divide", a * 6, b * 3, a * b * 2);
+                check(L"modulo", a * 6, b * 3, 0);
+            }
+        check(L"divide", value_smi_min, 1, value_smi_min);
+        check(L"modulo", value_smi_min, -1, 0);
+        check(L"divide", value_smi_max, value_smi_min, -1);
+        check(L"modulo", value_smi_max, value_smi_min, -1);
+        EXPECT_EQ(Value::True(),
+                  fixture.call(L"promoted", Value::from_smi(value_smi_min)));
+        EXPECT_EQ(Value::True(), fixture.call(L"errors"));
+        EXPECT_FALSE(fixture.thread()->has_pending_exception());
+    }
+
+    TEST(AArch64Execution, UnarySMIExitsPreserveTheOriginalOperand)
+    {
+        PythonJitExecutionFixture fixture;
+        fixture.execute_module(LR"(
+def negate(x): return -x
+def positive(x): return +x
+def invert(x): return ~x
+def promoted(x): return negate(x) == 1 << 58
+
+calls = []
+class Operand:
+    def __neg__(self):
+        calls.append("neg")
+        return self
+    def __pos__(self):
+        calls.append("pos")
+        return self
+    def __invert__(self):
+        calls.append("invert")
+        return self
+def fallback():
+    x = Operand()
+    return (negate(x) is x and positive(x) is x and invert(x) is x
+            and calls == ["neg", "pos", "invert"])
+)");
+        ASSERT_FALSE(fixture.thread()->has_pending_exception());
+        for(const wchar_t *name: {L"negate", L"positive", L"invert"})
+        {
+            SCOPED_TRACE(name);
+            // Reject an unconditional interpreter exit at the unary opcode.
+            ManagedCallObserver observer;
+            ASSERT_TRUE(
+                fixture.jit_compile(name, JitCompilerOptions{&observer}));
+        }
+
+        const Value minimum = Value::from_smi(value_smi_min);
+        const Value maximum = Value::from_smi(value_smi_max);
+        EXPECT_EQ(minimum, fixture.call(L"positive", minimum));
+        EXPECT_EQ(maximum, fixture.call(L"invert", minimum));
+        EXPECT_EQ(minimum, fixture.call(L"invert", maximum));
+        EXPECT_EQ(Value::from_smi(-value_smi_max),
+                  fixture.call(L"negate", maximum));
+        EXPECT_EQ(Value::True(), fixture.call(L"promoted", minimum));
+        EXPECT_EQ(Value::True(), fixture.call(L"fallback"));
+        EXPECT_FALSE(fixture.thread()->has_pending_exception());
+    }
+
     TEST(AArch64Execution, PublishedCodeResumesUntakenTernaryPower)
     {
         PythonJitExecutionFixture fixture;
@@ -4776,6 +4919,178 @@ def run():
         EXPECT_TRUE(state.saw_tuple);
         EXPECT_EQ(Value::True(), result);
         EXPECT_FALSE(thread->has_pending_exception());
+    }
+
+    TEST(AArch64Execution, ManagedOperatorContinuesOnceAfterNotImplemented)
+    {
+        PythonJitExecutionFixture fixture;
+        fixture.execute_module(LR"(
+calls = []
+error = ValueError("comparison")
+class A:
+    def __iadd__(self, other):
+        calls.append(1)
+        if accept: return 99
+        return NotImplemented
+    def __add__(self, other):
+        calls.append(2)
+        return NotImplemented
+    def __lt__(self, other):
+        calls.append(4)
+        raise error
+    def __floordiv__(self, other):
+        calls.append(other)
+        return NotImplemented
+class B:
+    def __radd__(self, other):
+        calls.append(3)
+        return 42
+a = A()
+b = B()
+def inplace(x, y):
+    x += y
+    return x
+def compare(x, y): return x < y
+def divide(x): return x // 5
+accept = False
+def fast():
+    global accept
+    accept = True
+    calls.clear()
+    return inplace(a, b) == 99 and calls == [1]
+def run():
+    calls.clear()
+    if inplace(a, b) != 42: return False
+    try: compare(a, b)
+    except ValueError as caught:
+        if caught is not error: return False
+    else: return False
+    try: divide(a)
+    except TypeError: pass
+    else: return False
+    return calls == [1, 2, 3, 4, 5]
+assert run()
+)");
+        ASSERT_FALSE(fixture.thread()->has_pending_exception());
+        for(const wchar_t *name: {L"inplace", L"compare", L"divide"})
+        {
+            SCOPED_TRACE(name);
+            ManagedCallObserver observer;
+            ASSERT_TRUE(
+                fixture.jit_compile(name, JitCompilerOptions{&observer}));
+            EXPECT_EQ(1u, observer.indirect_calls);
+        }
+        EXPECT_EQ(Value::True(), fixture.call(L"run"));
+        EXPECT_EQ(Value::True(), fixture.call(L"fast"));
+        EXPECT_FALSE(fixture.thread()->has_pending_exception());
+    }
+
+    TEST(AArch64Execution, ReflectedMethodRepairsSavedOperandAcrossCollection)
+    {
+        PythonJitExecutionFixture fixture;
+        fixture.execute_module(LR"(
+import gc
+calls = []
+class A:
+    def __add__(self, other):
+        calls.append(2)
+        return other
+class B(A):
+    def __radd__(self, other):
+        calls.append(1)
+        self = None
+        if collect: gc.collect()
+        return NotImplemented
+collect = False
+left = A()
+right = B()
+def add(): return left + right
+def operand(): return right
+def once(): return calls == [1, 2]
+assert add() is right
+calls.clear()
+collect = True
+)");
+        ThreadState *thread = fixture.thread();
+        ASSERT_FALSE(thread->has_pending_exception());
+        const auto &ic =
+            fixture.code_object(L"add")->inline_caches.operator_caches[0];
+        ASSERT_TRUE(ic.reflected_untrusted_call);
+        ManagedCallObserver observer;
+        ASSERT_TRUE(fixture.jit_compile(L"add", JitCompilerOptions{&observer}));
+        ASSERT_EQ(1u, observer.indirect_calls);
+        // The caller needs right after the call solely to reconstruct
+        // the saved accumulator on the retry path.
+        StackRoot<> right(thread, fixture.call(L"operand"));
+        const int64_t before = right.raw_value().as.integer;
+        auto maps = fixture.code_object(L"add")
+                        ->get_jit_code()
+                        ->reference_maps()
+                        .entries();
+        ASSERT_EQ(2u, maps.size());
+        struct Observation
+        {
+            ThreadState *thread;
+            MachineAddress call;
+            bool suspended = false;
+        } state{thread, maps.back().pc};
+        VirtualMachine &vm = *thread->get_machine();
+        vm.set_safepoint_trace_observer_for_testing(
+            [](void *opaque, const gc::CloverHeapAdapter &) {
+                auto &seen = *static_cast<Observation *>(opaque);
+                const NativeStackWalk *walk = seen.thread->published_walk();
+                ASSERT_NE(nullptr, walk);
+                walk->visit_frames([&](Value *, const char *pc, const Value *,
+                                       const Value *) {
+                    seen.suspended |=
+                        cl::detail::MachineAddressAccess::from_pointer(pc) ==
+                        seen.call;
+                });
+            },
+            &state);
+        Value result = fixture.call(L"add");
+        vm.set_safepoint_trace_observer_for_testing(nullptr, nullptr);
+        EXPECT_TRUE(state.suspended);
+        EXPECT_NE(before, right.raw_value().as.integer);
+        EXPECT_EQ(right.raw_value(), result);
+        EXPECT_EQ(Value::True(), fixture.call(L"once"));
+        EXPECT_FALSE(thread->has_pending_exception());
+    }
+
+    TEST(AArch64Execution, ModularPowerRetryPreservesTheModulus)
+    {
+        PythonJitExecutionFixture fixture;
+        fixture.execute_module(LR"(
+power = pow
+class Base:
+    def __pow__(self, exponent, modulus): return NotImplemented
+class Exponent:
+    def __rpow__(self, base, modulus): return modulus
+base = Base()
+exponent = Exponent()
+def run(m): return power(base, exponent, m)
+assert run(17) == 17
+)");
+        ASSERT_FALSE(fixture.thread()->has_pending_exception());
+        struct Observer : JitCompilationObserver
+        {
+            bool saw_check = false;
+            void on_machine_ssa_ir(const ControlFlowGraph &graph) override
+            {
+                for(const Block *block: graph.blocks())
+                    for(Instruction instruction: block->instructions())
+                        saw_check |=
+                            instruction.kind() ==
+                            InstructionKind::CheckNotImplementedWithSideExit;
+            }
+        } observer;
+        ASSERT_TRUE(
+            fixture.jit_compile(L"power", JitCompilerOptions{&observer}));
+        ASSERT_TRUE(observer.saw_check);
+        EXPECT_EQ(Value::from_smi(23),
+                  fixture.call(L"run", Value::from_smi(23)));
+        EXPECT_EQ(Value::Ellipsis(), fixture.call(L"run", Value::Ellipsis()));
+        EXPECT_FALSE(fixture.thread()->has_pending_exception());
     }
 
     TEST(AArch64Execution, CompilesAllPythonSMIComparisons)
@@ -5880,6 +6195,44 @@ def missing():
         fixture.thread()->clear_pending_exception();
     }
 
+    TEST(AArch64Execution, CheckNotImplementedExitsOnlyForSingleton)
+    {
+        PythonJitExecutionFixture fixture;
+        fixture.execute_module(L"def guarded(actual): return 73\n");
+        CompilationSession session{*fixture.thread()};
+        auto builder = GraphBuilder::core(session);
+        BytecodeStateTracker<ProgramValueRef> tracker(
+            *fixture.code_object(L"guarded"));
+        builder.set_bytecode_state_order(tracker.order());
+        Block *entry = builder.emplace_block();
+        auto actual = builder.emplace_parameter<ParameterInstruction>(entry);
+        auto fp = builder.emplace_parameter<ParameterPointerInstruction>(entry);
+        auto lr = builder.emplace_parameter<ParameterPointerInstruction>(entry);
+        ProgramValueRef empty(
+            builder.emplace_instruction<NotPresentInstruction>(entry));
+        auto state = tracker.make_entry_state(
+            std::array{ProgramValueRef(actual)},
+            std::array{ProgramValueRef(fp), ProgramValueRef(lr)}, empty, empty,
+            empty);
+        auto snapshot = builder.emplace_instruction<SnapshotInstruction>(
+            entry, tracker.snapshot_values(state, empty),
+            bytecode_length(Bytecode::Enter));
+        auto check =
+            builder.emplace_instruction<CheckNotImplementedInstruction>(
+                entry, TaggedValueRef(actual), SnapshotRef(snapshot));
+        builder.emplace_instruction<ReturnInstruction>(
+            entry, TaggedValueRef(check), PointerRef(fp));
+        ASSERT_NO_FATAL_FAILURE(publish_managed_caller(
+            fixture, L"guarded", session, *builder.finalize()));
+
+        EXPECT_EQ(Value::Ellipsis(),
+                  fixture.call(L"guarded", Value::Ellipsis()));
+        EXPECT_EQ(Value::from_smi(42),
+                  fixture.call(L"guarded", Value::from_smi(42)));
+        EXPECT_EQ(Value::from_smi(73),
+                  fixture.call(L"guarded", Value::NotImplemented()));
+    }
+
     TEST(AArch64Execution, ValueGuardChecksTaggedIdentityAcrossCollection)
     {
         PythonJitExecutionFixture fixture;
@@ -5916,7 +6269,8 @@ def missing():
                 std::array{ProgramValueRef(fp), ProgramValueRef(lr)}, empty,
                 empty, empty);
             auto snapshot = builder.emplace_instruction<SnapshotInstruction>(
-                entry, tracker.values(state), bytecode_length(Bytecode::Enter));
+                entry, tracker.snapshot_values(state, empty),
+                bytecode_length(Bytecode::Enter));
 
             // Both guards recover the same interpreter body on a mismatch.
             auto first = builder.emplace_instruction<ValueGuardInstruction>(
@@ -7982,6 +8336,10 @@ def collect(): pass
                                                   ProgramValueRef(input));
             captured[BytecodeStateOrder::AccumulatorPosition] =
                 ProgramValueRef(box);
+            auto empty =
+                builder.emplace_instruction<NotPresentInstruction>(entry);
+            captured.resize(state_order.snapshot_size(),
+                            ProgramValueRef(empty));
             SnapshotInstruction snapshot =
                 builder.emplace_instruction<SnapshotInstruction>(
                     entry, captured, BytecodePCOffset{0});
@@ -8033,7 +8391,9 @@ def collect(): pass
                 instruction.as<InlineTagGuardWithSideExitInstruction>();
             const SideExitRegion &region =
                 session.storage()->side_exit_region(guard.side_exit_region());
-            ASSERT_EQ(2u, region.instruction_ids().size());
+            ASSERT_EQ(3u, region.instruction_ids().size());
+            ASSERT_EQ(InstructionKind::NotPresent,
+                      region.instruction_at(1).kind());
             ASSERT_EQ(InstructionKind::BoxF64, region.instruction_at(0).kind());
             auto box = region.instruction_at(0).as<BoxF64Instruction>();
             ASSERT_EQ(2u, region.parameter_ids().size());
