@@ -2709,9 +2709,12 @@ def augmented_xor_immediate(a):
     {
         cl::test::VmTestContext context;
         CodeObject *code = context.compile_file(L"pass\n");
-        // Both FP displacements fit, but a binary exit needs two more inputs.
-        code->function_signature.n_parameters = 16382;
-        code->n_temporaries = 16382;
+        // Ordinary state fits alongside two fixed operands. The continuation
+        // pair consumes the remaining capacity before any fixed operands.
+        code->function_signature.n_parameters = 16381;
+        code->n_temporaries = 16381;
+        ASSERT_EQ(Instruction::OperandCountMask,
+                  BytecodeStateOrder(*code).snapshot_size());
         auto result = compile_jit_code(*context.thread(), *code);
         ASSERT_FALSE(result);
         EXPECT_EQ(RegisterAllocationError::UnsupportedRecoveryFrame,

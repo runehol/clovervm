@@ -27,12 +27,12 @@ namespace cl::jit
             return Result<JitCodeObject *, JitCompilationError>::error(
                 JitCodeError::NoBytecode);
 
-        // A binary side exit can carry the entire bytecode state after its
-        // two inputs.
+        // Reserve room for all snapshot values, including the continuation
+        // pair, alongside the two fixed inputs of a binary side exit.
         constexpr size_t max_state =
             Instruction::OperandCountMask -
             AddSMIWithSideExitInstruction::side_exit_arguments_operand_index;
-        if(BytecodeStateOrder(code_object).size() > max_state)
+        if(BytecodeStateOrder(code_object).snapshot_size() > max_state)
         {
             return Result<JitCodeObject *, JitCompilationError>::error(
                 RegisterAllocationError::UnsupportedRecoveryFrame);
