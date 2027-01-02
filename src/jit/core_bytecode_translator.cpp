@@ -319,6 +319,22 @@ namespace cl::jit
                 outputs.push_back(inputs.front());
                 break;
 
+            case Bytecode::ToBool:
+            case Bytecode::ToBoolNot:
+                {
+                    TaggedValueRef value = lower_truthiness(
+                        block, instruction, inputs.front(), state);
+                    InlineTruthinessSubkind kind =
+                        instruction.semantic_opcode() == Bytecode::ToBool
+                            ? InlineTruthinessSubkind::InlineTruthy
+                            : InlineTruthinessSubkind::InlineFalsy;
+                    outputs.emplace_back(
+                        builder_
+                            .emplace_instruction<InlineTruthinessInstruction>(
+                                block, kind, value));
+                    break;
+                }
+
             case Bytecode::TestIs:
                 assert(inputs.size() == 2);
                 outputs.emplace_back(
@@ -1275,6 +1291,16 @@ namespace cl::jit
         return guard;
     }
 
+    TaggedValueRef CoreBytecodeTranslator::lower_truthiness(
+        Block *block, const BytecodeInstruction &instruction,
+        ProgramValueRef value, State &state)
+    {
+        SnapshotRef snapshot =
+            emit_snapshot(block, instruction.pc_offset(), state);
+        return TaggedValueRef(emit_inline_tag_guard(
+            block, value, snapshot, TaggedValueClass::any_inline(), state));
+    }
+
     void CoreBytecodeTranslator::translate_control_instruction(
         Block *block, const BytecodeBlock &bytecode_block,
         const BytecodeInstruction &instruction, State &state)
@@ -1319,11 +1345,8 @@ namespace cl::jit
                     assert(inputs.size() == 1);
                     assert(bytecode_block.successors().size() == 2);
 
-                    SnapshotRef snapshot =
-                        emit_snapshot(block, instruction.pc_offset(), state);
-                    InlineTagGuardInstruction condition = emit_inline_tag_guard(
-                        block, inputs.front(), snapshot,
-                        TaggedValueClass::any_inline(), state);
+                    TaggedValueRef condition = lower_truthiness(
+                        block, instruction, inputs.front(), state);
 
                     bool jump_if_true =
                         instruction.semantic_opcode() == Bytecode::JumpIfTrue ||
@@ -1338,8 +1361,7 @@ namespace cl::jit
                         block, bytecode_block.successors()[false_successor],
                         state);
                     builder_.emplace_instruction<ConditionalBranchInstruction>(
-                        block, TaggedValueRef(condition), true_edge,
-                        false_edge);
+                        block, condition, true_edge, false_edge);
                     return;
                 }
 

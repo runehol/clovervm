@@ -8,6 +8,7 @@
 #include "jit/control_flow_graph.h"
 #include "jit/core_ir_optimization.h"
 #include "jit/dead_code_elimination.h"
+#include "jit/graph_queries.h"
 #include "jit/instruction.h"
 #include "jit/machine_ssa_lowering.h"
 #include "jit_managed_call_test_support.h"
@@ -1888,7 +1889,48 @@ namespace cl::jit
         EXPECT_EQ(loop_branch.true_edge(), loop_block->predecessor_edges()[1]);
     }
 
-    TEST(JitCoreBytecodeTranslator, PopulatedTruthinessCacheExitsAtMainOpcode)
+    TEST(JitCoreBytecodeTranslator,
+         InlineTruthinessGuardsTheInputAndProducesABoolean)
+    {
+        for(Bytecode op: {Bytecode::ToBool, Bytecode::ToBoolNot})
+        {
+            SCOPED_TRACE(bytecode_name(op));
+            TranslatorFixture fixture;
+            fixture.code_builder.n_parameters() = 1;
+            fixture.code_builder.n_positional_parameters() = 1;
+            fixture.code_builder.emit_ldar(0, parameter_register(0)).value();
+            uint32_t pc =
+                op == Bytecode::ToBool
+                    ? fixture.code_builder.emit_to_bool(0).value()
+                    : fixture.code_builder.emit_to_bool_not(0).value();
+            fixture.code_builder.emit_return(0).value();
+            ControlFlowGraph *graph = fixture.translate();
+            Block *entry = graph->normal_entry_block();
+            auto guards =
+                instructions_of_kind(entry, InstructionKind::InlineTagGuard);
+            ASSERT_EQ(1u, guards.size());
+            auto guard = guards.front().as<InlineTagGuardInstruction>();
+            EXPECT_EQ(TaggedValueClass::any_inline(), guard.expected_class());
+            EXPECT_EQ(pc, graph->storage()
+                              ->instruction(guard.snapshot().instruction_id())
+                              .as<SnapshotInstruction>()
+                              .resume_pc_offset());
+            auto conversions = instructions_of_kind(
+                entry, op == Bytecode::ToBool ? InstructionKind::InlineTruthy
+                                              : InstructionKind::InlineFalsy);
+            ASSERT_EQ(1u, conversions.size());
+            auto conversion =
+                conversions.front().as<InlineTruthinessInstruction>();
+            EXPECT_EQ(guard.id(), conversion.source().instruction_id());
+            GraphQueries queries =
+                graph->prepare_queries(GraphQuery::TaggedValueFacts);
+            EXPECT_EQ(
+                TaggedValueSet::boolean(),
+                queries.tagged_value_facts_of(ProgramValueRef(conversion)));
+        }
+    }
+
+    TEST(JitCoreBytecodeTranslator, HeapTruthinessGuardResumesAtMainOpcode)
     {
         TranslatorFixture fixture;
         StackRoot<Value> value(fixture.context.thread(),
@@ -1911,14 +1953,17 @@ namespace cl::jit
         ControlFlowGraph *graph = translator.translate();
         Block *entry = graph->normal_entry_block();
         auto snapshots = instructions_of_kind(entry, InstructionKind::Snapshot);
-        auto resumes =
-            instructions_of_kind(entry, InstructionKind::ResumeInInterpreter);
+        auto guards =
+            instructions_of_kind(entry, InstructionKind::InlineTagGuard);
         ASSERT_EQ(1u, snapshots.size());
-        ASSERT_EQ(1u, resumes.size());
+        ASSERT_EQ(1u, guards.size());
         EXPECT_EQ(
             conversion_pc,
             snapshots.front().as<SnapshotInstruction>().resume_pc_offset());
-        EXPECT_TRUE(resumes.front().is_block_terminator());
+        EXPECT_EQ(snapshots.front().id(), guards.front()
+                                              .as<InlineTagGuardInstruction>()
+                                              .snapshot()
+                                              .instruction_id());
     }
 
     struct WarmCacheTranslationTest : testing::Test
@@ -3012,7 +3057,7 @@ except NotImplementedError: pass
     {
         TranslatorFixture fixture;
         fixture.code_builder.emit_lda_smi(0, 7).value();
-        fixture.code_builder.emit_to_bool(0).value();
+        fixture.code_builder.emit_check_init_returned_none(0).value();
         fixture.code_builder.emit_return(0).value();
 
         ControlFlowGraph *graph = fixture.translate();
