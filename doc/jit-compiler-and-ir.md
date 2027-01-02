@@ -202,10 +202,10 @@ Exit state must therefore distinguish:
 [Exception search](single-stack-interpreter.md#exception-unwinding) crosses
 compiled callers. Local handlers still run in interpreted frames.
 A replayable operation that would raise exits before taking the exception
-and retries the bytecode in the interpreter. Compiled trusted-handler
-calls are restricted to non-raising handlers. Supporting a handler that
-can install a pending exception would require a handoff that preserves
-the exception without replaying the operation.
+and retries the bytecode in the interpreter. For a trusted handler that
+may raise, the JIT exits before the operation if a local handler covers it.
+Otherwise the compiled call propagates a pending exception to the caller
+without replaying the operation.
 
 Every deoptimizing check retains a bytecode origin and consumes a Snapshot of
 its logical resume state. Moving or commoning checks must preserve a legal
@@ -235,8 +235,9 @@ discipline, re-entry, native result transport, and root publication across C or
 C++ calls are defined by
 [Native/Managed Boundary Contracts](native-managed-boundaries.md).
 
-AArch64 also emits [restricted native calls](aarch64-jit-calling-convention.md#restricted-trusted-handler-calls).
-Live values can survive them in registers or ordinary spill slots.
+AArch64 also emits [trusted-handler calls](aarch64-jit-calling-convention.md#trusted-handler-calls).
+Live references can survive a non-collecting call in registers or spill
+slots. A potentially safepointing call requires stack roots.
 
 ### Cached global reads
 

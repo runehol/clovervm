@@ -1255,12 +1255,11 @@ namespace cl::jit
             instructions_of_kind(entry, InstructionKind::NativeCall).empty());
     }
 
-    TEST(JitCoreBytecodeTranslator, RaiseOnlyHandlerResumesAtOperator)
+    TEST(JitCoreBytecodeTranslator, LowersRaisingHandlerWithoutLocalCatch)
     {
         TranslatorFixture fixture;
         fixture.code_builder.emit_lda_smi(0, 2).value();
-        const uint32_t pc =
-            fixture.code_builder.emit_unary_op(0, Bytecode::Neg).value();
+        fixture.code_builder.emit_unary_op(0, Bytecode::Neg).value();
         fixture.code_builder.emit_return(0).value();
         CodeObject *code = fixture.code_builder.finalize().value();
         fixture.context.vm().register_trusted_handler(
@@ -1275,21 +1274,13 @@ namespace cl::jit
         CoreBytecodeTranslator translator(fixture.context.vm(), *code,
                                           fixture.graph_builder);
         Block *entry = translator.translate()->normal_entry_block();
+        const auto calls =
+            instructions_of_kind(entry, InstructionKind::NativeCall);
+        ASSERT_EQ(1u, calls.size());
+        EXPECT_EQ(EffectProfile::MayRaise, calls.front().effects());
         EXPECT_TRUE(
-            instructions_of_kind(entry, InstructionKind::NativeCall).empty());
-        const auto snapshots =
-            instructions_of_kind(entry, InstructionKind::Snapshot);
-        const auto resumes =
-            instructions_of_kind(entry, InstructionKind::ResumeInInterpreter);
-        ASSERT_EQ(1u, snapshots.size());
-        ASSERT_EQ(1u, resumes.size());
-        EXPECT_EQ(
-            pc, snapshots.front().as<SnapshotInstruction>().resume_pc_offset());
-        EXPECT_EQ(snapshots.front().id(),
-                  resumes.front()
-                      .as<ResumeInInterpreterInstruction>()
-                      .snapshot()
-                      .instruction_id());
+            instructions_of_kind(entry, InstructionKind::ResumeInInterpreter)
+                .empty());
     }
 
     TEST(JitCoreBytecodeTranslator, LowersUnaryAndTernaryNativeCalls)
@@ -2109,6 +2100,33 @@ caller(C)
         EXPECT_EQ(1u, instructions_of_kind(
                           entry, InstructionKind::ValidityCellGuardWithSideExit)
                           .size());
+    }
+
+    TEST_F(WarmCacheTranslationTest,
+           RaisingComparisonWithLocalCatchResumesBeforeOperator)
+    {
+        ASSERT_NO_FATAL_FAILURE(execute(LR"(
+def compare(a, b):
+    try: return a < b
+    except ValueError: return False
+compare([1], [2])
+)"));
+        Block *entry = translate(L"compare")->normal_entry_block();
+        EXPECT_TRUE(
+            instructions_of_kind(entry, InstructionKind::NativeCall).empty());
+        const auto resumes =
+            instructions_of_kind(entry, InstructionKind::ResumeInInterpreter);
+        ASSERT_EQ(1u, resumes.size());
+        const auto resume =
+            resumes.front().as<ResumeInInterpreterInstruction>();
+        const auto snapshot =
+            session.storage()
+                ->instruction(resume.snapshot().instruction_id())
+                .as<SnapshotInstruction>();
+        EXPECT_EQ(Bytecode::TestLess,
+                  decode_instruction(*code_for(L"compare"),
+                                     snapshot.resume_pc_offset())
+                      .semantic_opcode());
     }
 
     TEST_F(WarmCacheTranslationTest,

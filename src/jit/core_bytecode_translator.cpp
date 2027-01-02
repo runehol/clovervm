@@ -593,12 +593,12 @@ namespace cl::jit
         TrustedHandlerTarget handler = cache->trusted_handler.target(arity);
         std::optional<TrustedHandlerMetadata> metadata =
             vm_.trusted_handler_metadata(handler);
-        constexpr EffectProfile unsupported_effects =
-            EffectProfile::MayEnterSafepoint | EffectProfile::MayRaise |
-            EffectProfile::CallPython;
+        // Compiled frames cannot catch locally yet. Exit before the handler
+        // can commit a mutation or call back into Python.
         if(!metadata.has_value() || metadata->arity != arity ||
-           has_any_effects(to_effect_profile(metadata->effects),
-                           unsupported_effects))
+           (has_trusted_handler_effects(metadata->effects,
+                                        TrustedHandlerEffects::MayRaise) &&
+            code_object_.find_exception_handler(instruction.pc_offset())))
         {
             emit_unsupported(block, instruction, state);
             return false;

@@ -90,9 +90,7 @@ The pipeline accepts translated loop polls and fixed-arity positional
 calls. Lowering inserts entry polls for graphs that can call managed code.
 The Machine IR dump shows the transfers, map ID
 and writable locations at each stop. The [integration tests](../tests/test_aarch64_execution.cpp)
-execute polls and managed calls. AArch64 also supports potentially
-safepointing native calls from constructed Core graphs. Bytecode
-translation still restricts trusted handlers to non-safepointing targets.
+execute polls, managed calls and potentially safepointing trusted handlers.
 
 | Stage | Responsibility |
 |---|---|
@@ -168,7 +166,7 @@ For example, the current `BoxF64` helper allocates without collecting.
 between `NativeCallWithRefMap` and `NoSafepointCall` depends only on whether execution
 can reach a safepoint. Neither opcode guarantees that the helper cannot
 raise. [Production translation](../src/jit/core_bytecode_translator.cpp)
-rejects raising helpers independently of the safepoint check. An exception
+exits before a raising helper when a local handler covers the operator. An exception
 from a managed callee can [cross a compiled caller](single-stack-interpreter.md#exception-unwinding).
 
 [Dead-code elimination](../src/jit/dead_code_elimination.cpp) can drop
@@ -381,8 +379,8 @@ arguments before allocation. Only managed calls pass arguments in
 `OutgoingCallArgument`. A materialized store can therefore select its
 base from the area alone, even when separated from the call.
 
-The current [restricted trusted-handler calls](aarch64-jit-calling-convention.md#restricted-trusted-handler-calls)
-fit `NoSafepointCall`. It uses platform clobbers and has no map.
+For [trusted-handler calls](aarch64-jit-calling-convention.md#trusted-handler-calls),
+`NoSafepointCall` uses platform clobbers and has no map.
 `NativeCallWithRefMap` follows the same stack-only map and register
 reservation rules as both managed call forms. The emitter binds the
 map immediately after the native branch with link, before any reloads.

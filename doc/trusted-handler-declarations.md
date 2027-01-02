@@ -60,15 +60,9 @@ operation may differ if an adapter itself adds behavior. Reusing effects from a
 semantic operator is valid only when every participating adapter adds no effects
 of its own.
 
-The first direct JIT call accepts only handlers proven not to raise, safepoint,
-or call Python. That eligibility is derived from registered effects rather than
-stored as an independent allow-list bit. Precise optimization effects may extend
-the metadata later without changing handler identity or resolver installation.
-
-The initial registry metadata is therefore a call-boundary capability summary,
-not a complete memory-effect model. Trusted calls retain the conservative JIT
-effect envelope: handlers may read or mutate Python-visible state unless later
-metadata proves otherwise.
+The JIT uses these effects to retain observable calls, select reference
+maps and emit exception checks. They do not describe which objects a
+handler reads, so they alone cannot justify moving calls across writes.
 
 ## Semantic Identity
 
@@ -515,9 +509,10 @@ handler alias.
 The bytecode-to-Core frontend consumes warmed unary, binary, and ternary
 operator-cache entries without rerunning their resolver. It obtains the cached
 concrete target, queries registry metadata by that target, and requires the
-registered arity to match the bytecode operation. The current native-call
-boundary excludes targets with any of `MayEnterSafepoint`, `MayRaise`
-or `CallPython`. Allocation alone is permitted.
+registered arity to match the bytecode operation. When `MayRaise` is set
+and a local exception handler covers the operator, translation resumes
+the interpreter before executing the operator. This preserves local
+exception handling without replaying any effects.
 
 Eligible lowering emits one pre-operation Snapshot, then the cached shape and
 lookup-validity guards in cache-match order. Unary calls guard operand zero;
@@ -541,7 +536,8 @@ known semantics directly. For example, `Add` plus float/SMI-or-Boolean
 inline-cache shapes expands to a float unbox, inline-integer conversion,
 floating-point addition, and result boxing. When no specialization applies,
 Core emits a `NativeCall` carrying the target and its effects. MachineSSA
-lowering selects `NoSafepointCall` for the currently eligible targets.
+lowering selects `NativeCallWithRefMap` when `MayEnterSafepoint` is set
+and `NoSafepointCall` otherwise.
 
 This enables a deliberate optimization chain:
 

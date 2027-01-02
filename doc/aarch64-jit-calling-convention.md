@@ -165,12 +165,12 @@ traced constant pool retains that exact version. An indirect call loads
 before `blr x16`. Both forms bind a reference map at the instruction
 immediately following the call. Neither needs a fixed `x24` input.
 
-## Restricted Trusted-Handler Calls
+## Trusted-Handler Calls
 
-The bytecode translator emits `NativeCall` for registered trusted
-handlers with one to three arguments that do not safepoint, raise, or call
-Python. Allocation alone is permitted. MachineSSA lowering selects
-`NoSafepointCall` for these targets. AArch64 uses this register convention.
+The bytecode translator emits `NativeCall` for eligible registered
+handlers with one to three arguments. MachineSSA lowering selects
+`NativeCallWithRefMap` if the handler may reach a safepoint and
+`NoSafepointCall` otherwise. Both use the same register convention.
 
 ```text
 x0      = ThreadState * copied from fixed x25
@@ -183,7 +183,7 @@ constraint construction returns `UnsupportedNativeCallArity` before
 allocation because native stack arguments are not yet supported.
 
 Each argument is an Early use with a `FixedLocation` requirement in its
-ABI register. The result is a Late definition in `x0`. The call clobbers
+ABI register. The result is a Late definition in `x0`. `NoSafepointCall` clobbers
 every other allocatable caller-saved register. The requirement applies to
 the argument occurrence. The register allocator can preserve the same
 value across the call in a surviving register or an ordinary JIT spill slot.
