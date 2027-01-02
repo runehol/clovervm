@@ -202,6 +202,14 @@ namespace cl::jit
                                                                      edge);
     }
 
+    static bool is_reflectable_operator(const BytecodeInstruction &instruction)
+    {
+        BytecodeCompoundRole role =
+            bytecode_info(instruction.semantic_opcode()).compound_role;
+        return role == BytecodeCompoundRole::BinaryOperator ||
+               role == BytecodeCompoundRole::TernaryOperator;
+    }
+
     void CoreBytecodeTranslator::translate_sequential_instruction(
         Block *block, const BytecodeInstruction &instruction, State &state)
     {
@@ -458,13 +466,12 @@ namespace cl::jit
                 }
                 break;
 
-            case Bytecode::TernaryPow:
             case Bytecode::GetItem:
             case Bytecode::GetItemFrom:
             case Bytecode::SetItem:
             case Bytecode::DelItem:
             case Bytecode::Contains:
-                // The stored value or modulus is never part of the lookup key.
+                // The stored value is never part of the lookup key.
                 if(!lower_operator(block, instruction, 2, state, outputs))
                     return;
                 break;
@@ -492,6 +499,14 @@ namespace cl::jit
                 break;
 
             default:
+                // Operators without an SMI specialization can still replay
+                // either kind of cached call. The modulus is never a key.
+                if(is_reflectable_operator(instruction))
+                {
+                    if(!lower_operator(block, instruction, 2, state, outputs))
+                        return;
+                    break;
+                }
                 emit_unsupported(block, instruction, state);
                 return;
         }
@@ -822,14 +837,6 @@ namespace cl::jit
         }
     }
 
-    static bool is_reflectable_operator(const BytecodeInstruction &instruction)
-    {
-        BytecodeCompoundRole role =
-            bytecode_info(instruction.semantic_opcode()).compound_role;
-        return role == BytecodeCompoundRole::BinaryOperator ||
-               role == BytecodeCompoundRole::TernaryOperator;
-    }
-
     static std::optional<Value>
     operator_immediate(const BytecodeInstruction &instruction)
     {
@@ -862,9 +869,7 @@ namespace cl::jit
             emit_unsupported(block, instruction, state);
             return false;
         }
-        if(cache.empty() ||
-           (instruction.semantic_opcode() == Bytecode::TernaryPow &&
-            cache.trusted_handler.is_null()))
+        if(cache.empty())
         {
             emit_unsupported(block, instruction, state);
             return false;

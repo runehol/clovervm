@@ -2360,6 +2360,60 @@ assert add(A(), B()) == 2
     }
 
     TEST_F(WarmCacheTranslationTest,
+           ReflectingOperatorsWithoutSmiSpecializations)
+    {
+        ASSERT_NO_FATAL_FAILURE(execute_trusted(LR"(
+class A:
+    def __floordiv__(self, other): return other
+    def __imatmul__(self, other): return self
+    def __pow__(self, other, modulus): return NotImplemented
+class B:
+    def __rpow__(self, other, modulus): return modulus
+def divide(x): return x // 3
+def inplace(x, y):
+    x @= y
+    return x
+def modular(x, y, z): return __clover_ternary_pow__(x, y, z)
+divide(A())
+inplace(A(), B())
+modular(A(), B(), 7)
+)"));
+        for(const wchar_t *name: {L"divide", L"inplace", L"modular"})
+        {
+            SCOPED_TRACE(name);
+            const bool ternary = std::wstring_view(name) == L"modular";
+            ControlFlowGraph *graph = translate(name);
+            Block *entry = graph->normal_entry_block();
+            auto calls = instructions_of_kind(
+                entry, InstructionKind::IndirectManagedCall);
+            auto checks = instructions_of_kind(
+                entry, InstructionKind::CheckNotImplemented);
+            ASSERT_EQ(1u, calls.size());
+            ASSERT_EQ(1u, checks.size());
+            auto args =
+                calls.front().as<IndirectManagedCallInstruction>().arguments();
+            ASSERT_EQ(ternary ? 3u : 2u, args.size());
+            auto check = checks.front().as<CheckNotImplementedInstruction>();
+            auto snapshot = session.storage()
+                                ->instruction(check.snapshot().instruction_id())
+                                .as<SnapshotInstruction>();
+            EXPECT_EQ(
+                ternary ? Bytecode::CheckTernaryOperatorNotImplemented
+                        : Bytecode::CheckOperatorNotImplemented,
+                decode_instruction(*code_for(name), snapshot.resume_pc_offset())
+                    .semantic_opcode());
+            auto saved =
+                snapshot.captured_values()[graph->bytecode_state_order()
+                                               ->saved_operand_position()];
+            size_t operand =
+                std::wstring_view(name) == L"divide" ? 0 : args.size() - 1;
+            EXPECT_EQ(args[operand].instruction_id(), saved.instruction_id());
+            if(ternary)
+                EXPECT_EQ(entry->parameter_at(2).id(), saved.instruction_id());
+        }
+    }
+
+    TEST_F(WarmCacheTranslationTest,
            TrustedCallUsesResolvedEffectsWithoutRegistration)
     {
         ASSERT_NO_FATAL_FAILURE(execute(LR"(
