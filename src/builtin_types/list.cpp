@@ -651,33 +651,30 @@ namespace cl
                                      L"Return str(self)."),
             builtin_intrinsic_method(L"__repr__", native_list_repr,
                                      L"Return repr(self)."),
-            with_trusted_handler_resolver<ListOrderResolver<OrderingOp::Less>>(
-                vm,
+            with_trusted_handler_resolver(
                 builtin_intrinsic_method(
                     L"__lt__",
                     native_list_order<OrderingOp::Less,
-                                      L"list.__lt__ expects a list receiver">)),
-            with_trusted_handler_resolver<
-                ListOrderResolver<OrderingOp::LessEqual>>(
-                vm,
+                                      L"list.__lt__ expects a list receiver">),
+                ListOrderResolver<OrderingOp::Less>::resolve),
+            with_trusted_handler_resolver(
                 builtin_intrinsic_method(
                     L"__le__",
                     native_list_order<OrderingOp::LessEqual,
-                                      L"list.__le__ expects a list receiver">)),
-            with_trusted_handler_resolver<
-                ListOrderResolver<OrderingOp::Greater>>(
-                vm,
+                                      L"list.__le__ expects a list receiver">),
+                ListOrderResolver<OrderingOp::LessEqual>::resolve),
+            with_trusted_handler_resolver(
                 builtin_intrinsic_method(
                     L"__gt__",
                     native_list_order<OrderingOp::Greater,
-                                      L"list.__gt__ expects a list receiver">)),
-            with_trusted_handler_resolver<
-                ListOrderResolver<OrderingOp::GreaterEqual>>(
-                vm,
+                                      L"list.__gt__ expects a list receiver">),
+                ListOrderResolver<OrderingOp::Greater>::resolve),
+            with_trusted_handler_resolver(
                 builtin_intrinsic_method(
                     L"__ge__",
                     native_list_order<OrderingOp::GreaterEqual,
-                                      L"list.__ge__ expects a list receiver">)),
+                                      L"list.__ge__ expects a list receiver">),
+                ListOrderResolver<OrderingOp::GreaterEqual>::resolve),
             builtin_intrinsic_method(L"__len__", native_list_len,
                                      L"Return len(self)."),
             with_trusted_handler_resolver(
@@ -692,24 +689,26 @@ namespace cl
                 builtin_intrinsic_method(L"__delitem__", native_list_delitem,
                                          L"Delete self[index]."),
                 resolve_trusted_list_delitem_handler),
-            with_trusted_handler_resolver<ListContainsResolver>(
-                vm,
+            with_trusted_handler_resolver(
                 builtin_intrinsic_method(L"__contains__", native_list_contains,
-                                         L"Return key in self.")),
+                                         L"Return key in self."),
+                ListContainsResolver::resolve),
             builtin_intrinsic_method(L"__iter__", native_list_iter,
                                      L"Implement iter(self)."),
-            with_trusted_handler_resolver<RepeatResolver<List>>(
-                vm, builtin_intrinsic_method(
-                        L"__mul__",
-                        native_sequence_repeat<
-                            List, L"list.__mul__ expects a list receiver">,
-                        L"Return a repeated list.")),
-            with_trusted_handler_resolver<RepeatResolver<List>>(
-                vm, builtin_intrinsic_method(
-                        L"__rmul__",
-                        native_sequence_repeat<
-                            List, L"list.__rmul__ expects a list receiver">,
-                        L"Return a repeated list.")),
+            with_trusted_handler_resolver(
+                builtin_intrinsic_method(
+                    L"__mul__",
+                    native_sequence_repeat<
+                        List, L"list.__mul__ expects a list receiver">,
+                    L"Return a repeated list."),
+                RepeatResolver<List>::resolve),
+            with_trusted_handler_resolver(
+                builtin_intrinsic_method(
+                    L"__rmul__",
+                    native_sequence_repeat<
+                        List, L"list.__rmul__ expects a list receiver">,
+                    L"Return a repeated list."),
+                RepeatResolver<List>::resolve),
             builtin_intrinsic_method(L"__add__", native_list_add,
                                      L"Return self+value."),
             builtin_intrinsic_method(L"append", native_list_append,

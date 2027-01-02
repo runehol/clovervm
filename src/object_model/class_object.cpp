@@ -629,9 +629,10 @@ namespace cl
     void install_type_class_methods(VirtualMachine *vm)
     {
         const BuiltinIntrinsicMethod methods[] = {
-            with_trusted_handler_resolver<TypeHashResolver>(
-                vm, builtin_intrinsic_method(L"__hash__", native_type_hash,
-                                             L"Return hash(self).")),
+            with_trusted_handler_resolver(
+                builtin_intrinsic_method(L"__hash__", native_type_hash,
+                                         L"Return hash(self)."),
+                TypeHashResolver::resolve),
         };
         unwrap_bootstrap_expected(
             vm,

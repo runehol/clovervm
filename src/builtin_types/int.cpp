@@ -2533,9 +2533,10 @@ namespace cl
             builtin_intrinsic_method(
                 L"bit_count", native_int_bit_count,
                 L"Return the number of set bits in abs(self)."),
-            with_trusted_handler_resolver<IntBoolResolver>(
-                vm, builtin_intrinsic_method(L"__bool__", native_int_bool,
-                                             L"Return self != 0.")),
+            with_trusted_handler_resolver(
+                builtin_intrinsic_method(L"__bool__", native_int_bool,
+                                         L"Return self != 0."),
+                IntBoolResolver::resolve),
             with_trusted_handler_resolver(
                 builtin_intrinsic_method(L"__hash__", native_int_hash,
                                          L"Return hash(self)."),
@@ -2612,18 +2613,20 @@ namespace cl
                                   L"Return pow(value, self, mod)."),
                               int_pow_defaults.value()),
                 resolve_trusted_int_rpow_resolver),
-            with_trusted_handler_resolver<IntTrueDivResolver<false>>(
-                vm, builtin_intrinsic_method(
-                        L"__truediv__",
-                        native_int_true_divide<SMITrueDivOperator,
-                                               IntTrueDivOperator>,
-                        L"Return self / value.")),
-            with_trusted_handler_resolver<IntTrueDivResolver<true>>(
-                vm, builtin_intrinsic_method(
-                        L"__rtruediv__",
-                        native_int_true_divide<SMIRTrueDivOperator,
-                                               IntRTrueDivOperator>,
-                        L"Return value / self.")),
+            with_trusted_handler_resolver(
+                builtin_intrinsic_method(
+                    L"__truediv__",
+                    native_int_true_divide<SMITrueDivOperator,
+                                           IntTrueDivOperator>,
+                    L"Return self / value."),
+                IntTrueDivResolver<false>::resolve),
+            with_trusted_handler_resolver(
+                builtin_intrinsic_method(
+                    L"__rtruediv__",
+                    native_int_true_divide<SMIRTrueDivOperator,
+                                           IntRTrueDivOperator>,
+                    L"Return value / self."),
+                IntTrueDivResolver<true>::resolve),
             with_trusted_handler_resolver(
                 builtin_intrinsic_method(
                     L"__floordiv__",
