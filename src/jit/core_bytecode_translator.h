@@ -5,6 +5,7 @@
 #include "jit/bytecode_state.h"
 #include "jit/bytecode_temporary_liveness.h"
 #include "jit/graph_builder.h"
+#include "object_model/typed_value.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -17,6 +18,7 @@ namespace cl
     enum class BarrierStrategy;
     class AttributeReadPlan;
     struct CallTargetGuard;
+    class Function;
     class VirtualMachine;
 }  // namespace cl
 
@@ -87,6 +89,8 @@ namespace cl::jit
                                      const FunctionCallInlineCache &cache,
                                      std::span<const ProgramValueRef> inputs,
                                      SnapshotRef snapshot, State &state);
+        void append_default_arguments(Block *block, TValue<Function> function,
+                                      std::vector<TaggedValueRef> &arguments);
         ProgramValueRef
         emit_managed_call(Block *block, const FunctionCallInlineCache &cache,
                           TaggedValueRef checked,

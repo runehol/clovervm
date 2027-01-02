@@ -925,9 +925,9 @@ identity function still emits a single `ret`.
 ### Specialization before Core
 
 The [Core translator](jit-compiler-and-ir.md#guarded-positional-calls)
-uses the inline cache at `CallPositional` when arguments already match
-the target signature. A guard failure recovers the original call operands
-at the call bytecode. Once the call starts, its continuation map describes
+uses the inline cache at `CallPositional` and `CallMethodPositional` to
+select the target and fold missing defaults. A guard failure recovers the
+original operands at the call bytecode. Once the call starts, its map describes
 the caller's live roots. Resuming the call bytecode at that point would
 repeat the invocation.
 

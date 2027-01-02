@@ -276,11 +276,16 @@ and replacement of overflow storage.
 
 ### Guarded positional calls
 
-[`CallPositional`](../src/jit/core_bytecode_translator.cpp) accepts a
-warm exact-callable cache with fixed arity and no receiver insertion.
-The instruction fixes the argument count. The interpreter handles cold
-sites, other binding or adaptation modes, calls covered by a local
-exception handler, and the builtin functions `globals` and `locals`.
+[`CallPositional` and `CallMethodPositional`](../src/jit/core_bytecode_translator.cpp)
+share lowering for exact callables with `FixedArity` or `Defaultable` adaptation.
+The cached arity counts a supplied method receiver. Core guards the receiver
+slot and includes it only when present. It then appends missing arguments as
+constants from the target function’s defaults tuple, preserving object identity.
+Replacing the tuple would require invalidating this specialization.
+
+The interpreter handles cold sites, callable objects requiring receiver
+insertion, `Full` adaptation, calls covered by a local exception handler,
+and the builtin functions `globals` and `locals`.
 These cases exit before invocation with the original callable and arguments.
 
 `ValueGuard(actual, expected, snapshot)` compares two tagged values by

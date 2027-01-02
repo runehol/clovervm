@@ -1,6 +1,7 @@
 #include "jit/core_bytecode_translator.h"
 
 #include "builtin_types/module_object.h"
+#include "builtin_types/tuple.h"
 #include "gc/write_barrier.h"
 #include "import_system/module_global_cache.h"
 #include "object_model/attribute_cache.h"
@@ -652,8 +653,8 @@ namespace cl::jit
         switch(adaptation)
         {
             case FunctionCallAdaptation::FixedArity:
-                return true;
             case FunctionCallAdaptation::Defaultable:
+                return true;
             case FunctionCallAdaptation::Full:
                 return false;
         }
@@ -694,6 +695,18 @@ namespace cl::jit
             guard_callable(block, cache->guard, inputs.front(), snapshot);
         std::vector<TaggedValueRef> arguments = collect_positional_arguments(
             block, instruction, *cache, inputs, snapshot, state);
+        switch(adaptation)
+        {
+            case FunctionCallAdaptation::FixedArity:
+                break;
+            case FunctionCallAdaptation::Defaultable:
+                append_default_arguments(
+                    block, TValue<Function>::from_oop(cache->function),
+                    arguments);
+                break;
+            case FunctionCallAdaptation::Full:
+                __builtin_unreachable();
+        }
         outputs.push_back(emit_managed_call(block, *cache, checked, arguments,
                                             instruction.next_pc_offset()));
         return true;
@@ -726,7 +739,7 @@ namespace cl::jit
         State &state)
     {
         std::vector<TaggedValueRef> arguments;
-        arguments.reserve(cache.n_args);
+        arguments.reserve(cache.function->call_signature.function.n_parameters);
         auto remaining = inputs.subspan(1);
         if(instruction.semantic_opcode() == Bytecode::CallMethodPositional)
         {
@@ -749,6 +762,26 @@ namespace cl::jit
         for(ProgramValueRef argument: remaining)
             arguments.push_back(tagged(argument));
         return arguments;
+    }
+
+    void CoreBytecodeTranslator::append_default_arguments(
+        Block *block, TValue<Function> function,
+        std::vector<TaggedValueRef> &arguments)
+    {
+        // The guarded target's defaults tuple is fixed for its lifetime.
+        // Replacing it would require invalidating this specialization.
+        const FunctionSignature &signature =
+            function.extract()->call_signature.function;
+        TValue<Tuple> defaults =
+            function.extract()->default_parameters.value().value();
+        for(size_t slot = arguments.size(); slot < signature.n_parameters;
+            ++slot)
+        {
+            assert(function.extract()->has_default_for_parameter(slot));
+            Value value = defaults.extract()->item_unchecked(
+                slot - signature.first_default_slot);
+            arguments.push_back(tagged(emit_constant(block, value)));
+        }
     }
 
     ProgramValueRef CoreBytecodeTranslator::emit_managed_call(

@@ -2066,17 +2066,17 @@ own(a, 1, 2)
     {
         ASSERT_NO_FATAL_FAILURE(execute(LR"(
 class A:
-    def defaulted(self, x=1): return x
+    def variadic(self, *args): return args
     def plain(self): return 2
-def defaulted(obj): return obj.defaulted()
+def variadic(obj): return obj.variadic()
 def protected(obj):
     try: return obj.plain()
     except ValueError: return 3
 a = A()
-defaulted(a)
+variadic(a)
 protected(a)
 )"));
-        for(const wchar_t *name: {L"defaulted", L"protected"})
+        for(const wchar_t *name: {L"variadic", L"protected"})
         {
             SCOPED_TRACE(name);
             Block *entry = translate(name)->normal_entry_block();
@@ -2464,17 +2464,17 @@ compare([1], [2])
     {
         ASSERT_NO_FATAL_FAILURE(execute(LR"(
 def cold(f): return f()
-def defaulted(f): return f()
+def variadic(f): return f()
 def shape(f): return f()
 def protected(f):
     try: return f()
     except ValueError: return 0
 def get_globals(f): return f()
 def get_locals(f): return f()
-def default(x=1): return x
+def collect(*args): return args
 class Callable:
     def __call__(self): return 1
-defaulted(default)
+variadic(collect)
 shape(Callable())
 def plain(): return 1
 protected(plain)
@@ -2482,7 +2482,7 @@ get_globals(globals)
 try: get_locals(locals)
 except NotImplementedError: pass
 )"));
-        for(const wchar_t *name: {L"cold", L"defaulted", L"shape", L"protected",
+        for(const wchar_t *name: {L"cold", L"variadic", L"shape", L"protected",
                                   L"get_globals", L"get_locals"})
         {
             SCOPED_TRACE(name);
