@@ -76,7 +76,6 @@ namespace cl
                                      TrustedHandlerEffects::CallPython>;
 
     class TupleHashResolver final
-        : public TrustedHandlerResolverBase<TupleHashHandler>
     {
     public:
         static TrustedResolution resolve(VirtualMachine *vm, ShapeKey receiver,
@@ -202,7 +201,6 @@ namespace cl
                                      TrustedHandlerEffects::CallPython>;
 
     class TupleContainsResolver final
-        : public TrustedHandlerResolverBase<TupleContainsHandler>
     {
     public:
         static TrustedResolution resolve(VirtualMachine *vm, ShapeKey receiver,
@@ -305,10 +303,7 @@ namespace cl
                                      TrustedHandlerEffects::MayRaise |
                                      TrustedHandlerEffects::CallPython>;
 
-    template <OrderingOp Operation>
-    class TupleOrderResolver final
-        : public TrustedHandlerResolverBase<TupleOrderHandler<Operation, false>,
-                                            TupleOrderHandler<Operation, true>>
+    template <OrderingOp Operation> class TupleOrderResolver final
     {
     public:
         static TrustedResolution resolve(VirtualMachine *vm, ShapeKey left,

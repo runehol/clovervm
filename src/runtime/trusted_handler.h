@@ -5,12 +5,10 @@
 
 #include <cstddef>
 #include <cstdint>
-#include <tuple>
 
 namespace cl
 {
     class ThreadState;
-    class VirtualMachine;
 
     using UnaryHandler = Value (*)(ThreadState *, Value);
     using BinaryHandler = Value (*)(ThreadState *, Value, Value);
@@ -220,25 +218,9 @@ namespace cl
             normalize_trusted_handler_effects(Effects);
         static constexpr TrustedHandlerSemantics semantics = Semantics;
 
-        static void register_with(VirtualMachine &vm);
-
         static TrustedResolution resolution()
         {
             return TrustedResolution(Target, effects, semantics);
-        }
-    };
-
-    template <typename... HandlerDefinitions> class TrustedHandlerResolverBase
-    {
-    protected:
-        template <size_t Index>
-        using Handler =
-            std::tuple_element_t<Index, std::tuple<HandlerDefinitions...>>;
-
-    public:
-        static void register_handlers(VirtualMachine &vm)
-        {
-            (HandlerDefinitions::register_with(vm), ...);
         }
     };
 

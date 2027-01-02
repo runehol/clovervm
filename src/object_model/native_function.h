@@ -75,7 +75,6 @@ namespace cl
         static_assert(std::is_same_v<decltype(&Resolver::resolve),
                                      TrustedHandlerResolver>);
         assert(vm != nullptr);
-        Resolver::register_handlers(*vm);
         method.trusted_handler_resolver = &Resolver::resolve;
         return method;
     }

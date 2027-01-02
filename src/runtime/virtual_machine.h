@@ -41,7 +41,6 @@
 #include "runtime/ordering_op.h"
 #include "runtime/reference_map_table.h"
 #include "runtime/thread_state.h"
-#include "runtime/trusted_handler.h"
 #include "util/result.h"
 
 namespace cl
@@ -149,21 +148,6 @@ namespace cl
         // slots synchronously.
         template <typename Visitor>
         void visit_persistent_root_slots(Visitor &&visitor);
-
-        template <TrustedHandlerFunction Target>
-        void register_trusted_handler(Target target,
-                                      TrustedHandlerEffects effects,
-                                      TrustedHandlerSemantics semantics =
-                                          TrustedHandlerSemantics::Generic)
-        {
-            assert(target != nullptr);
-            register_trusted_handler_metadata(
-                erase_trusted_handler_target(target),
-                {trusted_handler_arity(target), effects, semantics});
-        }
-
-        std::optional<TrustedHandlerMetadata>
-        trusted_handler_metadata(TrustedHandlerTarget target) const;
 
         SafepointRequests &safepoint_requests() { return *safepoint_requests_; }
         void request_collection(CollectionKind kind);
@@ -574,9 +558,6 @@ namespace cl
         void run_full_collection(gc::CollectionSample &sample,
                                  CollectionClock::time_point &start);
 
-        void register_trusted_handler_metadata(TrustedHandlerTarget target,
-                                               TrustedHandlerMetadata metadata);
-
         static constexpr size_t NativeLayoutCount =
             static_cast<size_t>(NativeLayoutId::Count);
 
@@ -669,9 +650,6 @@ namespace cl
         std::array<OperatorDispatchTable,
                    static_cast<size_t>(OperatorDispatchTableId::Count)>
             operator_dispatch_tables_ = {};
-        mutable std::mutex trusted_handler_registry_mutex_;
-        absl::flat_hash_map<TrustedHandlerTarget, TrustedHandlerMetadata>
-            trusted_handler_registry_;
         Shape *smi_shape_ = nullptr;
         Shape *bool_shape_ = nullptr;
         Shape *none_shape_ = nullptr;
@@ -789,14 +767,6 @@ namespace cl
         visitor(HeapReferenceSlot(&builtin_implementation_module_));
         visitor(HeapReferenceSlot(&sys_module_));
         visitor(HeapReferenceSlot(&imported_modules_));
-    }
-
-    template <auto Target, TrustedHandlerEffects Effects,
-              TrustedHandlerSemantics Semantics>
-    void TrustedHandlerDefinition<Target, Effects, Semantics>::register_with(
-        VirtualMachine &vm)
-    {
-        vm.register_trusted_handler(Target, Effects, Semantics);
     }
 
     [[noreturn]] void fatal_bootstrap_python_exception(ThreadState *thread,

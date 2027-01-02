@@ -35,7 +35,6 @@ namespace cl
                                  TrustedHandlerEffects::None>;
 
     class NoneHashResolver final
-        : public TrustedHandlerResolverBase<NoneHashHandler>
     {
     public:
         static TrustedResolution resolve(VirtualMachine *vm,

@@ -608,7 +608,6 @@ namespace cl
                                  TrustedHandlerEffects::None>;
 
     class TypeHashResolver final
-        : public TrustedHandlerResolverBase<TypeHashHandler>
     {
     public:
         static TrustedResolution resolve(VirtualMachine *vm, ShapeKey receiver,

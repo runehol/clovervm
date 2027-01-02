@@ -2229,8 +2229,6 @@ namespace cl
     }
 
     class IntBoolResolver final
-        : public TrustedHandlerResolverBase<IntInlineBoolHandler,
-                                            IntBigIntBoolHandler>
     {
     public:
         static TrustedResolution resolve(VirtualMachine *vm,
@@ -2372,29 +2370,7 @@ namespace cl
                                                      operand1_key);
     }
 
-    template <bool Reflected>
-    class IntTrueDivResolver final
-        : public TrustedHandlerResolverBase<
-              TrustedHandlerDefinition<
-                  trusted_intlike_intlike_operator<SMITrueDivOperator>,
-                  TrustedHandlerEffects::Allocate |
-                      TrustedHandlerEffects::MayRaise,
-                  TrustedHandlerSemantics::TrueDiv>,
-              TrustedHandlerDefinition<
-                  trusted_intlike_intlike_operator<SMIRTrueDivOperator>,
-                  TrustedHandlerEffects::Allocate |
-                      TrustedHandlerEffects::MayRaise,
-                  TrustedHandlerSemantics::RTrueDiv>,
-              TrustedHandlerDefinition<
-                  trusted_intlike_bigint_operator<IntTrueDivOperator>,
-                  TrustedHandlerEffects::Allocate |
-                      TrustedHandlerEffects::MayRaise,
-                  TrustedHandlerSemantics::TrueDiv>,
-              TrustedHandlerDefinition<
-                  trusted_intlike_bigint_operator<IntRTrueDivOperator>,
-                  TrustedHandlerEffects::Allocate |
-                      TrustedHandlerEffects::MayRaise,
-                  TrustedHandlerSemantics::RTrueDiv>>
+    template <bool Reflected> class IntTrueDivResolver final
     {
     public:
         static TrustedResolution resolve(VirtualMachine *vm,
@@ -2518,8 +2494,6 @@ namespace cl
     void install_int_class_methods(VirtualMachine *vm)
     {
         ThreadState *thread = vm->get_default_thread();
-        SMIAbsHandler::register_with(*vm);
-        BigIntAbsHandler::register_with(*vm);
         StackRoot<TValue<Tuple>> int_new_defaults(
             thread, thread->make_object_value<Tuple>(1));
         int_new_defaults.extract()->initialize_item_unchecked(

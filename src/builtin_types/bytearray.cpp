@@ -1385,18 +1385,6 @@ namespace cl
         split_defaults.extract()->initialize_item_unchecked(
             thread, 1, Value::from_smi(-1));
         static constexpr const wchar_t *split_names[] = {L"sep", L"maxsplit"};
-        CompareHandler<ByteArrayEqOperator>::register_with(*vm);
-        CompareHandler<ByteArrayNeOperator>::register_with(*vm);
-        CompareHandler<ByteArrayLtOperator>::register_with(*vm);
-        CompareHandler<ByteArrayLeOperator>::register_with(*vm);
-        CompareHandler<ByteArrayGtOperator>::register_with(*vm);
-        CompareHandler<ByteArrayGeOperator>::register_with(*vm);
-        GetItemSMIHandler::register_with(*vm);
-        GetItemSliceHandler::register_with(*vm);
-        SetItemSMIHandler::register_with(*vm);
-        SetItemSliceHandler::register_with(*vm);
-        DelItemSMIHandler::register_with(*vm);
-        DelItemSliceHandler::register_with(*vm);
         StackRoot<TValue<Tuple>> strip_defaults(
             thread, thread->make_object_value<Tuple>(1));
         strip_defaults.extract()->initialize_item_unchecked(thread, 0,

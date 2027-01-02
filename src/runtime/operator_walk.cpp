@@ -23,11 +23,6 @@ namespace cl
         TrustedHandlerDefinition<trusted_truth_default_true,
                                  TrustedHandlerEffects::None>;
 
-    void register_truthiness_dispatch_handlers(VirtualMachine &vm)
-    {
-        TruthDefaultTrueHandler::register_with(vm);
-    }
-
     OperatorWalkDescriptor OperatorWalkDescriptor::native_result(Value result)
     {
         OperatorWalkDescriptor descriptor;

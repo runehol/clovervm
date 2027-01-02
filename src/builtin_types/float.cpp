@@ -1293,17 +1293,6 @@ namespace cl
 
     template <typename NormalHandlers, typename ReflectedHandlers>
     class FloatBinaryResolver final
-        : public TrustedHandlerResolverBase<
-              typename NormalHandlers::FloatFloat,
-              typename NormalHandlers::FloatIntlike,
-              typename NormalHandlers::IntlikeFloat,
-              typename NormalHandlers::FloatBigInt,
-              typename NormalHandlers::BigIntFloat,
-              typename ReflectedHandlers::FloatFloat,
-              typename ReflectedHandlers::FloatIntlike,
-              typename ReflectedHandlers::IntlikeFloat,
-              typename ReflectedHandlers::FloatBigInt,
-              typename ReflectedHandlers::BigIntFloat>
     {
         template <typename Handlers>
         static TrustedResolution resolve_handlers(VirtualMachine *vm,
@@ -1866,13 +1855,8 @@ namespace cl
         FloatPosOperation::Handler<TrustedHandlerEffects::None,
                                    TrustedHandlerSemantics::Pos>;
 
-    template <typename HandlerDefinition>
-    class FloatUnaryResolver final
-        : public TrustedHandlerResolverBase<HandlerDefinition>
+    template <typename HandlerDefinition> class FloatUnaryResolver final
     {
-        using Base = TrustedHandlerResolverBase<HandlerDefinition>;
-        using Handler = typename Base::template Handler<0>;
-
     public:
         static TrustedResolution resolve(VirtualMachine *vm,
                                          ShapeKey operand0_key,
@@ -1891,7 +1875,7 @@ namespace cl
                 vm->float_class()->get_instance_root_shape());
             if(operand0_key == float_key)
             {
-                return Handler::resolution();
+                return HandlerDefinition::resolution();
             }
             return TrustedResolution::no_trusted_handler_call_untrusted();
         }

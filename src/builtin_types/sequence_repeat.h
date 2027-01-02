@@ -69,11 +69,7 @@ namespace cl
                                      TrustedHandlerEffects::MayEnterSafepoint |
                                      TrustedHandlerEffects::MayRaise>;
 
-    template <class Sequence>
-    class RepeatResolver final
-        : public TrustedHandlerResolverBase<
-              RepeatHandler<Sequence, TrustedHandlerOperandOrder::Normal>,
-              RepeatHandler<Sequence, TrustedHandlerOperandOrder::Reflected>>
+    template <class Sequence> class RepeatResolver final
     {
     public:
         static TrustedResolution resolve(VirtualMachine *vm, ShapeKey left,

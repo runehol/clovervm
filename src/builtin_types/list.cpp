@@ -142,7 +142,6 @@ namespace cl
                                      TrustedHandlerEffects::CallPython>;
 
     class ListContainsResolver final
-        : public TrustedHandlerResolverBase<ListContainsHandler>
     {
     public:
         static TrustedResolution resolve(VirtualMachine *vm, ShapeKey receiver,
@@ -244,10 +243,7 @@ namespace cl
                                      TrustedHandlerEffects::MayRaise |
                                      TrustedHandlerEffects::CallPython>;
 
-    template <OrderingOp Operation>
-    class ListOrderResolver final
-        : public TrustedHandlerResolverBase<ListOrderHandler<Operation, false>,
-                                            ListOrderHandler<Operation, true>>
+    template <OrderingOp Operation> class ListOrderResolver final
     {
     public:
         static TrustedResolution resolve(VirtualMachine *vm, ShapeKey left,
@@ -646,13 +642,6 @@ namespace cl
 
     void install_list_class_methods(VirtualMachine *vm)
     {
-        ListGetItemSMIHandler::register_with(*vm);
-        ListGetItemNonstridedSliceHandler::register_with(*vm);
-        ListGetItemGeneralSliceHandler::register_with(*vm);
-        ListSetItemSMIHandler::register_with(*vm);
-        ListSetItemNonstridedSliceHandler::register_with(*vm);
-        ListSetItemGeneralSliceHandler::register_with(*vm);
-        ListDelItemSMIHandler::register_with(*vm);
 
         ThreadState *thread = vm->get_default_thread();
         StackRoot<TValue<Tuple>> pop_defaults(
