@@ -3,6 +3,7 @@
 
 #include "builtin_types/module_object.h"
 #include "bytecode/code_object_builder.h"
+#include "compiler/codegen.h"
 #include "jit/compilation_session.h"
 #include "jit/control_flow_graph.h"
 #include "jit/core_ir_optimization.h"
@@ -1868,6 +1869,19 @@ namespace cl::jit
                 thread->run_clovervm_code_object(code).is_exception_marker());
         }
 
+        void execute_trusted(const wchar_t *source)
+        {
+            module = context.make_test_module_object(
+                context.vm().get_or_create_interned_string_value(L"<special>"),
+                context.vm().global_builtins_module().raw_value());
+            auto code = thread->compile_in_module(
+                source, StartRule::File, module.get(),
+                LanguageMode::TrustedCloverExtensions);
+            ASSERT_TRUE(code.has_value());
+            ASSERT_FALSE(thread->run_clovervm_code_object(code.value())
+                             .is_exception_marker());
+        }
+
         CodeObject *code_for(const wchar_t *name)
         {
             Value function = module->get_own_property(
@@ -2102,6 +2116,76 @@ static_call(A(), 1, 2)
             };
             EXPECT_EQ(Value::from_smi(20), constant(first + 2));
             EXPECT_EQ(Value::from_smi(30), constant(first + 3));
+        }
+    }
+
+    TEST_F(WarmCacheTranslationTest, SpecialMethodsGuardOnlyManagedReceiver)
+    {
+        ASSERT_NO_FATAL_FAILURE(execute_trusted(LR"(
+class A:
+    def f(self, x=1, y=2, z=3): return z
+def zero(o): return __clover_call_special__(o, "f", TypeError, "missing")
+def one(o, x): return __clover_call_special__(o, "f", TypeError, "missing", x)
+def two(o, x, y): return __clover_call_special__(o, "f", TypeError, "missing", x, y)
+def three(o, x, y, z): return __clover_call_special__(o, "f", TypeError, "missing", x, y, z)
+a = A()
+zero(a)
+one(a, 4)
+two(a, 4, 5)
+three(a, 4, 5, 6)
+)"));
+        constexpr std::array names{L"zero", L"one", L"two", L"three"};
+        for(size_t count = 0; count < names.size(); ++count)
+        {
+            SCOPED_TRACE(count);
+            Block *entry = translate(names[count])->normal_entry_block();
+            auto calls = instructions_of_kind(
+                entry, InstructionKind::IndirectManagedCall);
+            ASSERT_EQ(1u, calls.size());
+            auto call = calls.front().as<IndirectManagedCallInstruction>();
+            EXPECT_EQ(InstructionKind::ValidityCellGuard,
+                      session.storage()
+                          ->instruction(call.dispatch_key().instruction_id())
+                          .kind());
+            ASSERT_EQ(4u, call.arguments().size());
+            EXPECT_EQ(call.dispatch_key().instruction_id(),
+                      call.arguments()[0].instruction_id());
+            for(size_t i = 1; i <= count; ++i)
+                EXPECT_EQ(entry->parameter_at(i).id(),
+                          call.arguments()[i].instruction_id());
+            for(size_t i = count + 1; i < 4; ++i)
+                EXPECT_EQ(
+                    Value::from_smi(i),
+                    session.storage()
+                        ->instruction(call.arguments()[i].instruction_id())
+                        .as<ConstInstruction>()
+                        .constant());
+        }
+    }
+
+    TEST_F(WarmCacheTranslationTest, SpecialMethodsSelectTrustedHandlerByArity)
+    {
+        ASSERT_NO_FATAL_FAILURE(execute_trusted(LR"(
+def unary(o): return __clover_call_special__(o, "__neg__", TypeError, "missing")
+def binary(o, k): return __clover_call_special__(o, "__getitem__", TypeError, "missing", k)
+def ternary(o, k, v): return __clover_call_special__(o, "__setitem__", TypeError, "missing", k, v)
+unary(1.5)
+binary(bytearray(1), 0)
+ternary(bytearray(1), 0, 42)
+)"));
+        EXPECT_EQ(
+            1u, instructions_of_kind(translate(L"unary")->normal_entry_block(),
+                                     InstructionKind::NegF64)
+                    .size());
+        for(const wchar_t *name: {L"binary", L"ternary"})
+        {
+            auto calls =
+                instructions_of_kind(translate(name)->normal_entry_block(),
+                                     InstructionKind::NativeCall);
+            ASSERT_EQ(1u, calls.size());
+            EXPECT_EQ(
+                std::wstring_view(name) == L"binary" ? 2u : 3u,
+                calls.front().as<NativeCallInstruction>().arguments().size());
         }
     }
 

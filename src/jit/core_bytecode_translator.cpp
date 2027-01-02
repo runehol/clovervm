@@ -477,6 +477,16 @@ namespace cl::jit
                     break;
                 }
 
+            case Bytecode::CallSpecialMethod0:
+            case Bytecode::CallSpecialMethod1:
+            case Bytecode::CallSpecialMethod2:
+            case Bytecode::CallSpecialMethod3:
+                // Managed special methods resolve solely on the receiver.
+                if(!lower_direct_operator(block, instruction, 1, state,
+                                          outputs))
+                    return;
+                break;
+
             case Bytecode::CallPositional:
             case Bytecode::CallMethodPositional:
                 if(!lower_call_positional(block, instruction, inputs, state,
@@ -816,6 +826,56 @@ namespace cl::jit
                 builder_.emplace_instruction<IndirectManagedCallInstruction>(
                     block, dispatch_key, function, arguments, return_pc));
         }
+    }
+
+    bool CoreBytecodeTranslator::lower_direct_operator(
+        Block *block, const BytecodeInstruction &instruction,
+        size_t managed_guard_count, State &state,
+        std::vector<ProgramValueRef> &outputs)
+    {
+        const OperatorInlineCache &cache = *instruction.operator_cache();
+        ValidityCell *lookup = cache.operand_lookup_validity_cells[0];
+        if(cache.empty() || !lookup || !lookup->is_valid())
+        {
+            emit_unsupported(block, instruction, state);
+            return false;
+        }
+        if(!cache.trusted_handler.is_null())
+            return lower_operator_trusted_call(block, instruction, cache, state,
+                                               outputs);
+        return lower_operator_managed_call(block, instruction, cache,
+                                           managed_guard_count, state, outputs);
+    }
+
+    bool CoreBytecodeTranslator::lower_operator_managed_call(
+        Block *block, const BytecodeInstruction &instruction,
+        const OperatorInlineCache &cache, size_t guarded_argument_count,
+        State &state, std::vector<ProgramValueRef> &outputs)
+    {
+        if(!cache.function)
+        {
+            emit_unsupported(block, instruction, state);
+            return false;
+        }
+        ManagedCallTarget target{TValue<Function>::from_oop(cache.function),
+                                 cache.adaptation,
+                                 FunctionSource::CachedFunction};
+        if(!supports_managed_call(instruction, target))
+        {
+            emit_unsupported(block, instruction, state);
+            return false;
+        }
+
+        auto arguments = guard_operator_operands(block, instruction, cache,
+                                                 guarded_argument_count, state);
+        TaggedValueRef receiver = arguments.front();
+        if(!cache.has_self)
+            arguments.erase(arguments.begin());
+        assert(arguments.size() == cache.n_args);
+        adapt_positional_arguments(block, target, arguments);
+        outputs.push_back(emit_managed_call(block, target, receiver, arguments,
+                                            instruction.next_pc_offset()));
+        return true;
     }
 
     bool CoreBytecodeTranslator::lower_non_fastpathed_operator(
