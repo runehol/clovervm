@@ -4154,6 +4154,53 @@ def check_errors():
         EXPECT_FALSE(fixture.thread()->has_pending_exception());
     }
 
+    TEST(AArch64Execution, UnarySMIExitsPreserveTheOriginalOperand)
+    {
+        PythonJitExecutionFixture fixture;
+        fixture.execute_module(LR"(
+def negate(x): return -x
+def positive(x): return +x
+def invert(x): return ~x
+def promoted(x): return negate(x) == 1 << 58
+
+calls = []
+class Operand:
+    def __neg__(self):
+        calls.append("neg")
+        return self
+    def __pos__(self):
+        calls.append("pos")
+        return self
+    def __invert__(self):
+        calls.append("invert")
+        return self
+def fallback():
+    x = Operand()
+    return (negate(x) is x and positive(x) is x and invert(x) is x
+            and calls == ["neg", "pos", "invert"])
+)");
+        ASSERT_FALSE(fixture.thread()->has_pending_exception());
+        for(const wchar_t *name: {L"negate", L"positive", L"invert"})
+        {
+            SCOPED_TRACE(name);
+            // Reject an unconditional interpreter exit at the unary opcode.
+            ManagedCallObserver observer;
+            ASSERT_TRUE(
+                fixture.jit_compile(name, JitCompilerOptions{&observer}));
+        }
+
+        const Value minimum = Value::from_smi(value_smi_min);
+        const Value maximum = Value::from_smi(value_smi_max);
+        EXPECT_EQ(minimum, fixture.call(L"positive", minimum));
+        EXPECT_EQ(maximum, fixture.call(L"invert", minimum));
+        EXPECT_EQ(minimum, fixture.call(L"invert", maximum));
+        EXPECT_EQ(Value::from_smi(-value_smi_max),
+                  fixture.call(L"negate", maximum));
+        EXPECT_EQ(Value::True(), fixture.call(L"promoted", minimum));
+        EXPECT_EQ(Value::True(), fixture.call(L"fallback"));
+        EXPECT_FALSE(fixture.thread()->has_pending_exception());
+    }
+
     TEST(AArch64Execution, PublishedCodeResumesUntakenTernaryPower)
     {
         PythonJitExecutionFixture fixture;
