@@ -160,6 +160,7 @@ namespace cl::jit
         ControlFlow = 1 << 9,
         TerminateBlock = 1 << 10,
         MachineState = 1 << 11,
+        GCState = 1 << 12,
     };
 
     constexpr EffectProfile to_effect_profile(TrustedHandlerEffects effects)

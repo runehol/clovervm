@@ -253,6 +253,32 @@ CL_JIT_INSTRUCTION(BoxF64, CL_JIT_IR_LEVELS(CoreMachineSSAMachineTransition),
 #undef CL_JIT_BoxF64_ATTRIBUTES
 #undef CL_JIT_BoxF64_OPERANDS
 
+// Forward the physical owner to the protected store. A safepoint can
+// invalidate the guarantee even though the owner's identity is unchanged.
+#define CL_JIT_WriteBarrier_OPERANDS(fixed, variadic, snapshot_values)         \
+    fixed(owner, ProgramValue, TaggedValue)                                    \
+    fixed(child, ProgramValue, TaggedValue)
+#define CL_JIT_WriteBarrier_ATTRIBUTES(attribute)
+#define CL_JIT_WriteBarrier_SUBKINDS(each, ...)                               \
+    each(WriteBarrierChildFirst, __VA_ARGS__)                                 \
+    each(WriteBarrierOwnerFirst, __VA_ARGS__)
+CL_JIT_INSTRUCTION_FAMILY(
+    WriteBarrier, CL_JIT_IR_LEVELS(Core),
+    CL_JIT_RESULT(ProgramValue, TaggedValue, ForwardingDef),
+    CL_JIT_EFFECT_BOUNDS(None, GCState), CL_JIT_WriteBarrier_OPERANDS,
+    CL_JIT_WriteBarrier_ATTRIBUTES, CL_JIT_WriteBarrier_SUBKINDS)
+#undef CL_JIT_WriteBarrier_OPERANDS
+
+#define CL_JIT_WriteBarrierOwnerOnly_OPERANDS(fixed, variadic, snapshot_values) \
+    fixed(owner, ProgramValue, TaggedValue)
+CL_JIT_INSTRUCTION(WriteBarrierOwnerOnly, CL_JIT_IR_LEVELS(Core),
+                   CL_JIT_RESULT(ProgramValue, TaggedValue, ForwardingDef),
+                   CL_JIT_EFFECT_BOUNDS(None, GCState),
+                   CL_JIT_WriteBarrierOwnerOnly_OPERANDS,
+                   CL_JIT_WriteBarrier_ATTRIBUTES)
+#undef CL_JIT_WriteBarrierOwnerOnly_OPERANDS
+#undef CL_JIT_WriteBarrier_ATTRIBUTES
+
 // Slot reads depend on mutable storage. Do not move or common them across
 // writes or storage replacement without tracking memory dependencies.
 #define CL_JIT_LoadSlot_OPERANDS(fixed, variadic, snapshot_values)            \

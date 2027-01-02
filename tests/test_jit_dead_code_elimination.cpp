@@ -41,6 +41,37 @@ namespace cl::jit
         EXPECT_TRUE(unused_copy.is_poisoned());
     }
 
+    TEST(JitDeadCodeElimination, KeepsOnlyConsumedWriteBarriers)
+    {
+        CompilationSession session{test::compiler_thread()};
+        auto builder = GraphBuilder::core(session);
+        Block *entry = builder.emplace_block();
+        TaggedValueRef owner(
+            builder.emplace_parameter<ParameterInstruction>(entry));
+        TaggedValueRef child(
+            builder.emplace_parameter<ParameterInstruction>(entry));
+        auto unused =
+            builder.emplace_instruction<WriteBarrierChildFirstInstruction>(
+                entry, owner, child);
+        auto unused_owner =
+            builder.emplace_instruction<WriteBarrierOwnerOnlyInstruction>(
+                entry, owner);
+        auto live =
+            builder.emplace_instruction<WriteBarrierOwnerFirstInstruction>(
+                entry, owner, child);
+        builder.emplace_instruction<BareReturnInstruction>(
+            entry, TaggedValueRef(live));
+        ControlFlowGraph *graph = builder.finalize();
+
+        for(Instruction barrier:
+            std::array<Instruction, 3>{unused, unused_owner, live})
+            EXPECT_EQ(EffectProfile::GCState, barrier.effects());
+        ASSERT_TRUE(eliminate_dead_code(session, *graph));
+        EXPECT_TRUE(unused.is_poisoned());
+        EXPECT_TRUE(unused_owner.is_poisoned());
+        EXPECT_EQ(live, entry->instruction_at(0));
+    }
+
     TEST(JitDeadCodeElimination, RetainsValuesPassedAcrossBlockEdges)
     {
         CompilationSession session{test::compiler_thread()};

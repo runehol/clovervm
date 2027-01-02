@@ -1143,7 +1143,7 @@ Each instruction kind declares two immutable effect bounds in
 byte takes its flag values from the runtime's eight-bit
 [`TrustedHandlerEffects`](../src/runtime/trusted_handler.h). The JIT
 converts a handler mask with `to_effect_profile`. The upper byte is
-reserved for `SideExit`, `ControlFlow`, `TerminateBlock` and `MachineState`.
+reserved for `SideExit`, `ControlFlow`, `TerminateBlock`, `MachineState` and `GCState`.
 The runtime can declare a handler’s effects without depending on the JIT.
 
 `has_all_effects(profile, mask)` requires every bit in the mask.
@@ -1167,6 +1167,15 @@ instruction with `MutateExistingObjects`, `MayRaise`, `CallPython`,
 It also keeps instructions without a result. `MachineState` covers
 physical register moves, spills and reloads. The allocator models
 native call clobbers through register constraints.
+
+`GCState` covers remembered-set updates. A write barrier forwards its
+physical storage owner to the protected store. The child-first and
+owner-first variants protect only that owner and child. The owner-only
+variant protects any child stored into that owner. DCE can remove a barrier
+when its result has no uses. Code motion must preserve the order of
+`GCState` and `MayEnterSafepoint`. No safepoint or re-entry may separate
+a barrier from a store that relies on it. Sinking a store into a side exit
+must preserve or reconstruct its barrier.
 
 Examples of must-effects include a return terminating its block or an operation
 performing an inherently visible write. A generic call's may-effects include
