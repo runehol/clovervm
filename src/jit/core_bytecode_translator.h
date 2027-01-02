@@ -112,10 +112,10 @@ namespace cl::jit
                           TaggedValueRef dispatch_key,
                           std::span<const TaggedValueRef> arguments,
                           BytecodePCOffset return_pc);
-        bool lower_direct_operator(Block *block,
-                                   const BytecodeInstruction &instruction,
-                                   size_t managed_guard_count, State &state,
-                                   std::vector<ProgramValueRef> &outputs);
+        bool lower_operator(Block *block,
+                            const BytecodeInstruction &instruction,
+                            size_t managed_guard_count, State &state,
+                            std::vector<ProgramValueRef> &outputs);
         bool lower_operator_managed_call(Block *block,
                                          const BytecodeInstruction &instruction,
                                          const OperatorInlineCache &cache,

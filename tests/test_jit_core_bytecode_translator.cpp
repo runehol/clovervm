@@ -65,6 +65,14 @@ namespace cl::jit
             {
             }
 
+            ValidityCell *numeric_lookup(ShapeKey key)
+            {
+                auto cls = key.is_inline() ? context.vm().int_class()
+                                           : context.vm().float_class();
+                return cls->get_or_create_mro_shape_and_contents_validity_cell(
+                    context.thread());
+            }
+
             ControlFlowGraph *translate()
             {
                 CodeObject *code_object = code_builder.finalize().value();
@@ -691,7 +699,7 @@ namespace cl::jit
                     test_translated_trusted_handler,
                     TrustedHandlerEffects::Allocate,
                     TrustedHandlerSemantics::Add>::resolution(),
-                immutable_validity, nullptr);
+                immutable_validity, fixture.numeric_lookup(operand1_shape_key));
 
         CoreBytecodeTranslator translator(fixture.context.vm(), *code_object,
                                           fixture.graph_builder);
@@ -771,7 +779,9 @@ namespace cl::jit
                     test_translated_trusted_handler,
                     TrustedHandlerEffects::Allocate,
                     TrustedHandlerSemantics::Add>::resolution(),
-                mutable_validity, nullptr);
+                mutable_validity,
+                fixture.numeric_lookup(
+                    ShapeKey::from_value(Value::from_smi(23))));
 
         CoreBytecodeTranslator translator(fixture.context.vm(), *code_object,
                                           fixture.graph_builder);
@@ -859,7 +869,8 @@ namespace cl::jit
             code_object->inline_caches.operator_caches[0] =
                 OperatorInlineCache::trusted_handler_call(
                     float_shape_key, float_shape_key, test_case.resolution,
-                    nullptr, nullptr);
+                    fixture.numeric_lookup(float_shape_key),
+                    fixture.numeric_lookup(float_shape_key));
 
             CoreBytecodeTranslator translator(
                 fixture.context.vm(), *code_object, fixture.graph_builder);
@@ -948,7 +959,9 @@ namespace cl::jit
                     ASSERT_TRUE(resolution.has_trusted_handler());
                     code->inline_caches.operator_caches[0] =
                         OperatorInlineCache::trusted_handler_call(
-                            left, right, resolution, nullptr, nullptr);
+                            left, right, resolution,
+                            fixture.numeric_lookup(left),
+                            fixture.numeric_lookup(right));
                     CoreBytecodeTranslator translator(
                         fixture.context.vm(), *code, fixture.graph_builder);
                     Block *entry = translator.translate()->normal_entry_block();
@@ -1032,7 +1045,9 @@ namespace cl::jit
                     ASSERT_TRUE(resolution.has_trusted_handler());
                     code->inline_caches.operator_caches[0] =
                         OperatorInlineCache::trusted_handler_call(
-                            left, right, resolution, nullptr, nullptr);
+                            left, right, resolution,
+                            fixture.numeric_lookup(left),
+                            fixture.numeric_lookup(right));
                     CoreBytecodeTranslator translator(
                         fixture.context.vm(), *code, fixture.graph_builder);
                     Block *entry = translator.translate()->normal_entry_block();
@@ -1335,15 +1350,16 @@ namespace cl::jit
                 ->get_or_create_mro_shape_and_contents_validity_cell(
                     fixture.context.thread()),
             nullptr);
-        code_object->inline_caches.operator_caches[1] =
-            OperatorInlineCache::trusted_handler_call(
-                ShapeKey::from_value(Value::from_smi(3)),
-                ShapeKey::from_value(Value::from_smi(4)),
-                TrustedHandlerDefinition<
-                    test_translated_ternary_handler,
-                    TrustedHandlerEffects::Allocate,
-                    TrustedHandlerSemantics::Generic>::resolution(),
-                nullptr, nullptr);
+        code_object->inline_caches
+            .operator_caches[1] = OperatorInlineCache::trusted_handler_call(
+            ShapeKey::from_value(Value::from_smi(3)),
+            ShapeKey::from_value(Value::from_smi(4)),
+            TrustedHandlerDefinition<
+                test_translated_ternary_handler,
+                TrustedHandlerEffects::Allocate,
+                TrustedHandlerSemantics::Generic>::resolution(),
+            fixture.numeric_lookup(ShapeKey::from_value(Value::from_smi(3))),
+            fixture.numeric_lookup(ShapeKey::from_value(Value::from_smi(4))));
 
         CoreBytecodeTranslator translator(fixture.context.vm(), *code_object,
                                           fixture.graph_builder);

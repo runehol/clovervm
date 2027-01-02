@@ -457,20 +457,13 @@ namespace cl::jit
                 break;
 
             case Bytecode::TernaryPow:
-                if(!lower_operator_trusted_call(block, instruction,
-                                                *instruction.operator_cache(),
-                                                state, outputs))
-                    return;
-                break;
-
             case Bytecode::GetItem:
             case Bytecode::GetItemFrom:
             case Bytecode::SetItem:
             case Bytecode::DelItem:
             case Bytecode::Contains:
-                // Receiver and key determine the hit, never the stored value.
-                if(!lower_direct_operator(block, instruction, 2, state,
-                                          outputs))
+                // The stored value or modulus is never part of the lookup key.
+                if(!lower_operator(block, instruction, 2, state, outputs))
                     return;
                 break;
 
@@ -482,8 +475,7 @@ namespace cl::jit
             case Bytecode::CallSpecialMethod2:
             case Bytecode::CallSpecialMethod3:
                 // Managed special methods resolve solely on the receiver.
-                if(!lower_direct_operator(block, instruction, 1, state,
-                                          outputs))
+                if(!lower_operator(block, instruction, 1, state, outputs))
                     return;
                 break;
 
@@ -828,14 +820,32 @@ namespace cl::jit
         }
     }
 
-    bool CoreBytecodeTranslator::lower_direct_operator(
+    static bool is_reflectable_operator(const BytecodeInstruction &instruction)
+    {
+        BytecodeCompoundRole role =
+            bytecode_info(instruction.semantic_opcode()).compound_role;
+        return role == BytecodeCompoundRole::BinaryOperator ||
+               role == BytecodeCompoundRole::TernaryOperator;
+    }
+
+    bool CoreBytecodeTranslator::lower_operator(
         Block *block, const BytecodeInstruction &instruction,
         size_t managed_guard_count, State &state,
         std::vector<ProgramValueRef> &outputs)
     {
         const OperatorInlineCache &cache = *instruction.operator_cache();
-        ValidityCell *lookup = cache.operand_lookup_validity_cells[0];
-        if(cache.empty() || !lookup || !lookup->is_valid())
+        const bool reflectable = is_reflectable_operator(instruction);
+        const size_t lookup_count = reflectable ? 2 : 1;
+        for(size_t i = 0; i < lookup_count; ++i)
+        {
+            ValidityCell *cell = cache.operand_lookup_validity_cells[i];
+            if(!cell || !cell->is_valid())
+            {
+                emit_unsupported(block, instruction, state);
+                return false;
+            }
+        }
+        if(cache.empty() || (reflectable && cache.trusted_handler.is_null()))
         {
             emit_unsupported(block, instruction, state);
             return false;
@@ -1102,13 +1112,8 @@ namespace cl::jit
         std::span<const ProgramValueRef> inputs, State &state,
         std::vector<ProgramValueRef> &outputs)
     {
-        const OperatorInlineCache *cache = instruction.operator_cache();
-        assert(cache != nullptr);
-        if(!cache->empty())
-        {
-            return lower_operator_trusted_call(block, instruction, *cache,
-                                               state, outputs);
-        }
+        if(!instruction.operator_cache()->empty())
+            return lower_operator(block, instruction, 2, state, outputs);
 
         assert(inputs.size() == 1 || inputs.size() == 2);
         const bool has_immediate_rhs = inputs.size() == 1;
@@ -1145,13 +1150,8 @@ namespace cl::jit
         std::span<const ProgramValueRef> inputs, State &state,
         std::vector<ProgramValueRef> &outputs)
     {
-        const OperatorInlineCache *cache = instruction.operator_cache();
-        assert(cache != nullptr);
-        if(!cache->empty())
-        {
-            return lower_operator_trusted_call(block, instruction, *cache,
-                                               state, outputs);
-        }
+        if(!instruction.operator_cache()->empty())
+            return lower_operator(block, instruction, 2, state, outputs);
 
         assert(inputs.size() == 1 || inputs.size() == 2);
         bool has_immediate_rhs = inputs.size() == 1;
@@ -1188,13 +1188,8 @@ namespace cl::jit
         std::span<const ProgramValueRef> inputs, State &state,
         std::vector<ProgramValueRef> &outputs)
     {
-        const OperatorInlineCache *cache = instruction.operator_cache();
-        assert(cache != nullptr);
-        if(!cache->empty())
-        {
-            return lower_operator_trusted_call(block, instruction, *cache,
-                                               state, outputs);
-        }
+        if(!instruction.operator_cache()->empty())
+            return lower_operator(block, instruction, 2, state, outputs);
 
         assert(inputs.size() == 2);
         SnapshotRef snapshot =
