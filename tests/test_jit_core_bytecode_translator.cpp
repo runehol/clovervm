@@ -1940,6 +1940,106 @@ builtin()
         }
     }
 
+    TEST_F(WarmCacheTranslationTest, LoadMethodRecoversPairAtMethodCall)
+    {
+        ASSERT_NO_FATAL_FAILURE(execute(LR"(
+def free(): return 42
+class A:
+    def method(self): return 5
+    static = staticmethod(free)
+a = A()
+a.own = free
+def bound(obj): return obj.method()
+def static_call(obj): return obj.static()
+def own(obj): return obj.own()
+def constant(obj): return obj.__class__()
+bound(a)
+static_call(a)
+own(a)
+constant(a)
+)"));
+        for(const wchar_t *name:
+            {L"bound", L"static_call", L"own", L"constant"})
+        {
+            SCOPED_TRACE(name);
+            CodeObject *code = code_for(name);
+            const auto &plan =
+                code->inline_caches.attribute_read_caches.at(0).plan;
+            ControlFlowGraph *graph = translate(name);
+            Block *entry = graph->normal_entry_block();
+            auto cells =
+                instructions_of_kind(entry, InstructionKind::ValidityCellGuard);
+            ASSERT_EQ(1u, cells.size());
+            auto cell = cells.front().as<ValidityCellGuardInstruction>();
+            auto before = session.storage()
+                              ->instruction(cell.snapshot().instruction_id())
+                              .as<SnapshotInstruction>();
+            EXPECT_EQ(Bytecode::LoadMethod,
+                      decode_instruction(*code, before.resume_pc_offset())
+                          .semantic_opcode());
+            auto resumes = instructions_of_kind(
+                entry, InstructionKind::ResumeInInterpreter);
+            ASSERT_EQ(1u, resumes.size());
+            auto resume = resumes.front().as<ResumeInInterpreterInstruction>();
+            auto after = session.storage()
+                             ->instruction(resume.snapshot().instruction_id())
+                             .as<SnapshotInstruction>();
+            BytecodeInstruction call =
+                decode_instruction(*code, after.resume_pc_offset());
+            ASSERT_EQ(Bytecode::CallMethodPositional, call.semantic_opcode());
+            const BytecodeStateOrder &order = *graph->bytecode_state_order();
+            auto values = after.captured_values();
+            auto callable = values[order.position_for(call.sources()[0])];
+            auto self = values[order.position_for(call.sources()[1])];
+            if(plan.kind == AttributeReadPlanKind::BindFunctionReceiver)
+                EXPECT_EQ(cell.id(), self.instruction_id());
+            else
+                EXPECT_EQ(InstructionKind::Uninitialized,
+                          session.storage()
+                              ->instruction(self.instruction_id())
+                              .kind());
+            constexpr size_t acc = BytecodeStateOrder::AccumulatorPosition;
+            EXPECT_EQ(plan.splits_method_binding()
+                          ? before.captured_values()[acc].instruction_id()
+                          : callable.instruction_id(),
+                      values[acc].instruction_id());
+        }
+    }
+
+    TEST_F(WarmCacheTranslationTest, UnsupportedMethodReadsResumeAtLoad)
+    {
+        ASSERT_NO_FATAL_FAILURE(execute(LR"(
+def free(): return 5
+class A:
+    static = staticmethod(free)
+    prop = property(lambda self: free)
+a = A()
+def cold(obj): return obj.static()
+def getter(obj): return obj.prop()
+def value(obj): return obj.static
+getter(a)
+value(a)
+)"));
+        for(const wchar_t *name: {L"cold", L"getter", L"value"})
+        {
+            SCOPED_TRACE(name);
+            Block *entry = translate(name)->normal_entry_block();
+            auto resumes = instructions_of_kind(
+                entry, InstructionKind::ResumeInInterpreter);
+            ASSERT_EQ(1u, resumes.size());
+            auto resume = resumes.front().as<ResumeInInterpreterInstruction>();
+            auto snapshot =
+                session.storage()
+                    ->instruction(resume.snapshot().instruction_id())
+                    .as<SnapshotInstruction>();
+            EXPECT_EQ(
+                std::wstring_view(name) == L"value" ? Bytecode::LoadAttr
+                                                    : Bytecode::LoadMethod,
+                decode_instruction(*code_for(name), snapshot.resume_pc_offset())
+                    .semantic_opcode());
+        }
+    }
+
     TEST_F(WarmCacheTranslationTest, AttributeReadGuardsShapeAndLookupAtLoad)
     {
         ASSERT_NO_FATAL_FAILURE(execute(LR"(

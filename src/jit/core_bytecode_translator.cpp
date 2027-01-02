@@ -5,6 +5,7 @@
 #include "import_system/module_global_cache.h"
 #include "object_model/attribute_cache.h"
 #include "object_model/function.h"
+#include "object_model/static_method.h"
 #include "object_model/validity_cell.h"
 #include "runtime/call_adaptation.h"
 #include "runtime/call_target.h"
@@ -243,6 +244,7 @@ namespace cl::jit
                     break;
                 }
             case Bytecode::LoadAttr:
+            case Bytecode::LoadMethod:
                 if(!lower_attribute_read(block, instruction, inputs.front(),
                                          state, outputs))
                     return;
@@ -501,11 +503,14 @@ namespace cl::jit
             instruction.attribute_read_cache();
         assert(cache != nullptr);
         const AttributeReadPlan &plan = cache->plan;
+        const bool method =
+            instruction.semantic_opcode() == Bytecode::LoadMethod;
         if(cache->receiver_shape == nullptr ||
            cache->lookup_validity_cell == nullptr ||
            !cache->lookup_validity_cell->is_valid() ||
            (plan.kind != AttributeReadPlanKind::ReceiverSlot &&
-            plan.kind != AttributeReadPlanKind::ConstantValue))
+            plan.kind != AttributeReadPlanKind::ConstantValue &&
+            !(method && plan.splits_method_binding())))
         {
             emit_unsupported(block, instruction, state);
             return false;
@@ -515,7 +520,11 @@ namespace cl::jit
             block, instruction, state, receiver, cache->receiver_shape,
             cache->lookup_validity_cell);
 
-        outputs.push_back(emit_attribute_value(block, checked, plan));
+        ProgramValueRef selected = emit_attribute_value(block, checked, plan);
+        if(method)
+            emit_method_pair(block, plan, checked, selected, state, outputs);
+        else
+            outputs.push_back(selected);
         return true;
     }
 
@@ -530,6 +539,32 @@ namespace cl::jit
                 block,
                 Value::from_oop(const_cast<Object *>(plan.storage_owner))));
         return emit_slot_load(block, owner, plan.storage_location);
+    }
+
+    void CoreBytecodeTranslator::emit_method_pair(
+        Block *block, const AttributeReadPlan &plan, TaggedValueRef receiver,
+        ProgramValueRef selected, const State &state,
+        std::vector<ProgramValueRef> &outputs)
+    {
+        if(plan.kind == AttributeReadPlanKind::StaticMethodGet)
+            outputs.emplace_back(
+                builder_.emplace_instruction<LoadInlineSlotInstruction>(
+                    block, tagged(selected), StaticMethod::kWrappedSlot));
+        else
+            outputs.push_back(selected);
+
+        if(plan.kind == AttributeReadPlanKind::BindFunctionReceiver)
+            outputs.emplace_back(receiver);
+        else
+            outputs.emplace_back(
+                builder_.emplace_instruction<UninitializedInstruction>(block));
+
+        // Split binding writes only the pair. Ordinary reads also set the
+        // accumulator.
+        outputs.push_back(plan.splits_method_binding()
+                              ? state_tracker_.value_at(
+                                    state, BytecodeValueLocation::accumulator())
+                              : selected);
     }
 
     TaggedValueRef CoreBytecodeTranslator::guard_attribute_receiver(

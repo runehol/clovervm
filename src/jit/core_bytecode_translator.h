@@ -67,6 +67,10 @@ namespace cl::jit
         ProgramValueRef emit_attribute_value(Block *block,
                                              TaggedValueRef receiver,
                                              const AttributeReadPlan &plan);
+        void emit_method_pair(Block *block, const AttributeReadPlan &plan,
+                              TaggedValueRef receiver, ProgramValueRef selected,
+                              const State &state,
+                              std::vector<ProgramValueRef> &outputs);
         bool lower_call_positional(Block *block,
                                    const BytecodeInstruction &instruction,
                                    std::span<const ProgramValueRef> inputs,
