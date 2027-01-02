@@ -33,7 +33,8 @@ namespace cl::jit
             TrustedHandlerEffects::MayEnterSafepoint;
         constexpr EffectProfile jit_only =
             EffectProfile::SideExit | EffectProfile::ControlFlow |
-            EffectProfile::TerminateBlock | EffectProfile::MachineState;
+            EffectProfile::TerminateBlock | EffectProfile::MachineState |
+            EffectProfile::GCState;
         EXPECT_EQ(EffectProfile::Allocate |
                       EffectProfile::MutateExistingObjects |
                       EffectProfile::MayRaise | EffectProfile::CallPython |

@@ -33,6 +33,7 @@
 #include "object_model/cell.h"
 #include "object_model/function.h"
 #include "object_model/native_function.h"
+#include "object_model/overflow_slots.h"
 #include "object_model/validity_cell.h"
 #include "runtime/exception_object.h"
 #include "runtime/machine_address_internal.h"
@@ -2765,6 +2766,132 @@ def augmented_xor_immediate(a):
         ASSERT_FALSE(result);
         EXPECT_EQ(RegisterAllocationError::UnsupportedRecoveryFrame,
                   std::get<RegisterAllocationError>(result.error()));
+    }
+
+    TEST(AArch64Execution, AttributeStoresRememberBothOwnersAfterEachMinor)
+    {
+        PythonJitExecutionFixture fixture;
+        fixture.execute_module(LR"(
+class A: pass
+a = A()
+a.first = None
+for i in range(32):
+    setattr(a, "pad" + str(i), i)
+a.last = None
+def receiver(): return a
+def collect(): pass
+def write(obj, x, y):
+    obj.first = x
+    obj.last = y
+def first(): return a.first
+def last(): return a.last
+write(a, None, None)
+)");
+        ThreadState *thread = fixture.thread();
+        ASSERT_FALSE(thread->has_pending_exception());
+        auto &vm = *thread->get_machine();
+        vm.set_allocation_budget_for_testing(0);
+        ASSERT_TRUE(fixture.jit_compile(L"write"));
+        StackRoot<> receiver(thread, fixture.call(L"receiver"));
+        vm.request_collection(CollectionKind::Full);
+        ASSERT_EQ(Value::None(), fixture.call(L"collect"));
+        auto *object = receiver.raw_value().get_ptr<Object>();
+        auto *storage = object->overflow_storage.get();
+        ASSERT_NE(nullptr, storage);
+        for(double n: {1.5, 3.5})
+        {
+            ASSERT_EQ(HeapGenerationState::Old, object->generation_state());
+            ASSERT_EQ(HeapGenerationState::Old, storage->generation_state());
+            for(double v: {0.5, n})
+            {
+                Value x = box_float(thread, v);
+                Value y = box_float(thread, -v);
+                ASSERT_EQ(Value::None(),
+                          fixture.call(L"write", receiver.raw_value(), x, y));
+                EXPECT_EQ(HeapGenerationState::OldRemembered,
+                          object->generation_state());
+                EXPECT_EQ(HeapGenerationState::OldRemembered,
+                          storage->generation_state());
+            }
+            // The only remaining references to the floats are in the two slots.
+            vm.request_collection(CollectionKind::Minor);
+            ASSERT_EQ(Value::None(), fixture.call(L"collect"));
+            ASSERT_FALSE(vm.safepoint_requests().pending());
+            ASSERT_EQ(object, receiver.raw_value().get_ptr<Object>());
+            ASSERT_EQ(storage, object->overflow_storage.get());
+            EXPECT_EQ(n, fixture.call(L"first").get_ptr<Float>()->value());
+            EXPECT_EQ(-n, fixture.call(L"last").get_ptr<Float>()->value());
+        }
+    }
+
+    TEST(AArch64Execution, AttributeStoreResumesBeforeShapeAndDescriptorChanges)
+    {
+        PythonJitExecutionFixture fixture;
+        fixture.execute_module(LR"(
+class A: pass
+class B: pass
+a = A()
+a.x = 0
+b = B()
+b.other = 17
+b.x = 0
+def write(obj, v): obj.x = v
+def setter(obj, v): obj.saved = v + 1
+def check_shape():
+    write(b, 41)
+    return b.other + b.x
+def check_descriptor():
+    A.x = property(lambda self: self.saved, setter)
+    write(a, 72)
+    return a.saved
+write(a, 1)
+)");
+        ASSERT_FALSE(fixture.thread()->has_pending_exception());
+        ASSERT_TRUE(fixture.jit_compile(L"write"));
+        EXPECT_EQ(Value::from_smi(58), fixture.call(L"check_shape"));
+        EXPECT_EQ(Value::from_smi(73), fixture.call(L"check_descriptor"));
+    }
+
+    TEST(AArch64Execution, AttributeStorePreservesAccumulator)
+    {
+        PythonJitExecutionFixture fixture;
+        fixture.execute_module(LR"(
+class A: pass
+a = A()
+a.x = 0
+def receiver(): return a
+def read(): return a.x
+)");
+        ThreadState *thread = fixture.thread();
+        ASSERT_FALSE(thread->has_pending_exception());
+        StackRoot<> receiver(thread, fixture.call(L"receiver"));
+        // Python assignment statements do not expose the accumulator.
+        auto *vm = thread->get_machine();
+        auto *scope = thread->make_internal_raw<Scope>(thread, nullptr);
+        CodeObjectBuilder builder(vm, nullptr, vm->global_builtins_module(),
+                                  scope, interned_string(thread, L"store"));
+        builder.configure_positional_function(2);
+        uint32_t name =
+            builder.allocate_constant(interned_string(thread, L"x").raw_value())
+                .value();
+        builder.emit_ldar(0, parameter_register(1)).value();
+        builder.emit_store_attr(0, parameter_register(0), name).value();
+        builder.emit_return(0).value();
+        StackHeapRoot<CodeObject> code(thread, builder.finalize().value());
+        StackRoot<TValue<Function>> store(
+            thread, thread->make_object_value<Function>(
+                        TValue<CodeObject>::from_oop(code.get()),
+                        Optional<TValue<String>>::none()));
+        ASSERT_EQ(Value::True(),
+                  thread->call_clovervm_function(
+                      store.value(), receiver.raw_value(), Value::True()));
+        auto compilation = compile_jit_code(*thread, *code.get());
+        ASSERT_TRUE(compilation);
+        code->publish_jit_code(std::move(compilation).value());
+        EXPECT_EQ(Value::from_smi(42), thread->call_clovervm_function(
+                                           store.value(), receiver.raw_value(),
+                                           Value::from_smi(42)));
+        EXPECT_EQ(Value::from_smi(42), fixture.call(L"read"));
     }
 
     TEST(AArch64Execution, AttributeReadReloadsSlotsAndExitsOnLookupChanges)
