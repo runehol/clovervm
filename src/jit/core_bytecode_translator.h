@@ -190,9 +190,9 @@ namespace cl::jit
             Block *block, const OperatorInlineCache &cache,
             const TrustedHandlerMetadata &metadata,
             std::span<const TaggedValueRef> arguments);
-        TaggedValueRef lower_truthiness(Block *block,
-                                        const BytecodeInstruction &instruction,
-                                        ProgramValueRef value, State &state);
+        std::optional<TaggedValueRef>
+        lower_truthiness(Block *block, const BytecodeInstruction &instruction,
+                         ProgramValueRef value, State &state);
         InlineTagGuardInstruction
         emit_inline_tag_guard(Block *block, ProgramValueRef value,
                               SnapshotRef snapshot,

@@ -322,16 +322,11 @@ namespace cl::jit
             case Bytecode::ToBool:
             case Bytecode::ToBoolNot:
                 {
-                    TaggedValueRef value = lower_truthiness(
-                        block, instruction, inputs.front(), state);
-                    InlineTruthinessSubkind kind =
-                        instruction.semantic_opcode() == Bytecode::ToBool
-                            ? InlineTruthinessSubkind::InlineTruthy
-                            : InlineTruthinessSubkind::InlineFalsy;
-                    outputs.emplace_back(
-                        builder_
-                            .emplace_instruction<InlineTruthinessInstruction>(
-                                block, kind, value));
+                    auto result = lower_truthiness(block, instruction,
+                                                   inputs.front(), state);
+                    if(!result)
+                        return;
+                    outputs.push_back(*result);
                     break;
                 }
 
@@ -1051,9 +1046,9 @@ namespace cl::jit
             arguments.erase(arguments.begin());
         assert(arguments.size() == cache.n_args);
         adapt_positional_arguments(block, target, arguments);
-        BytecodePCOffset return_pc = reflectable
-                                         ? *instruction.continuation_pc_offset()
-                                         : instruction.next_pc_offset();
+        BytecodePCOffset return_pc =
+            instruction.continuation_pc_offset().value_or(
+                instruction.next_pc_offset());
         ProgramValueRef result =
             emit_managed_call(block, target, receiver, arguments, return_pc);
         if(reflectable)
@@ -1299,14 +1294,63 @@ namespace cl::jit
         return guard;
     }
 
-    TaggedValueRef CoreBytecodeTranslator::lower_truthiness(
+    std::optional<TaggedValueRef> CoreBytecodeTranslator::lower_truthiness(
         Block *block, const BytecodeInstruction &instruction,
         ProgramValueRef value, State &state)
     {
-        SnapshotRef snapshot =
-            emit_snapshot(block, instruction.pc_offset(), state);
-        return TaggedValueRef(emit_inline_tag_guard(
-            block, value, snapshot, TaggedValueClass::any_inline(), state));
+        const OperatorInlineCache &cache = *instruction.operator_cache();
+        const bool branch =
+            instruction.control_flow() == BytecodeControlFlow::ConditionalJump;
+        const bool invert =
+            instruction.semantic_opcode() == Bytecode::ToBoolNot;
+        if(cache.empty())
+        {
+            SnapshotRef snapshot =
+                emit_snapshot(block, instruction.pc_offset(), state);
+            value = ProgramValueRef(emit_inline_tag_guard(
+                block, value, snapshot, TaggedValueClass::any_inline(), state));
+        }
+        else
+        {
+            if(cache.truth_result_kind != TruthResultKind::Bool)
+            {
+                emit_unsupported(block, instruction, state);
+                return std::nullopt;
+            }
+            auto result =
+                lower_cached_operator(block, instruction, cache, 1, state);
+            if(!result)
+                return std::nullopt;
+
+            // Validation resumes after the call. A jump also needs the
+            // original receiver for the short-circuit result.
+            SnapshotRef resume = emit_snapshot(
+                block, *instruction.continuation_pc_offset(), state,
+                Continuation{
+                    .result = *result,
+                    .continuation = emit_constant(
+                        block,
+                        Value::from_smi(int64_t(cache.truth_result_kind))),
+                    .saved_operand =
+                        branch
+                            ? state_tracker_.value_at(
+                                  state, BytecodeValueLocation::accumulator())
+                            : snapshot_not_present(block),
+                });
+            value = ProgramValueRef(emit_inline_tag_guard(
+                block, *result, resume, TaggedValueClass::boolean(), state));
+            // ToBool can forward the validated Boolean directly.
+            if(instruction.semantic_opcode() == Bytecode::ToBool)
+                return tagged(value);
+        }
+        if(branch)
+            return tagged(value);
+        InlineTruthinessSubkind kind =
+            invert ? InlineTruthinessSubkind::InlineFalsy
+                   : InlineTruthinessSubkind::InlineTruthy;
+        return TaggedValueRef(
+            builder_.emplace_instruction<InlineTruthinessInstruction>(
+                block, kind, tagged(value)));
     }
 
     void CoreBytecodeTranslator::translate_control_instruction(
@@ -1353,8 +1397,10 @@ namespace cl::jit
                     assert(inputs.size() == 1);
                     assert(bytecode_block.successors().size() == 2);
 
-                    TaggedValueRef condition = lower_truthiness(
-                        block, instruction, inputs.front(), state);
+                    auto condition = lower_truthiness(block, instruction,
+                                                      inputs.front(), state);
+                    if(!condition)
+                        return;
 
                     bool jump_if_true =
                         instruction.semantic_opcode() == Bytecode::JumpIfTrue ||
@@ -1369,7 +1415,7 @@ namespace cl::jit
                         block, bytecode_block.successors()[false_successor],
                         state);
                     builder_.emplace_instruction<ConditionalBranchInstruction>(
-                        block, condition, true_edge, false_edge);
+                        block, *condition, true_edge, false_edge);
                     return;
                 }
 

@@ -1930,7 +1930,8 @@ namespace cl::jit
         }
     }
 
-    TEST(JitCoreBytecodeTranslator, HeapTruthinessGuardResumesAtMainOpcode)
+    TEST(JitCoreBytecodeTranslator,
+         CachedFloatTruthinessValidatesAfterNativeCall)
     {
         TranslatorFixture fixture;
         StackRoot<Value> value(fixture.context.thread(),
@@ -1955,15 +1956,21 @@ namespace cl::jit
         auto snapshots = instructions_of_kind(entry, InstructionKind::Snapshot);
         auto guards =
             instructions_of_kind(entry, InstructionKind::InlineTagGuard);
-        ASSERT_EQ(1u, snapshots.size());
+        ASSERT_EQ(2u, snapshots.size());
+        ASSERT_EQ(
+            1u,
+            instructions_of_kind(entry, InstructionKind::NativeCall).size());
         ASSERT_EQ(1u, guards.size());
         EXPECT_EQ(
             conversion_pc,
             snapshots.front().as<SnapshotInstruction>().resume_pc_offset());
-        EXPECT_EQ(snapshots.front().id(), guards.front()
-                                              .as<InlineTagGuardInstruction>()
-                                              .snapshot()
-                                              .instruction_id());
+        auto guard = guards.front().as<InlineTagGuardInstruction>();
+        EXPECT_EQ(TaggedValueClass::boolean(), guard.expected_class());
+        EXPECT_EQ(
+            decode_instruction(*code.get(), conversion_pc)
+                .continuation_pc_offset(),
+            snapshots.back().as<SnapshotInstruction>().resume_pc_offset());
+        EXPECT_EQ(snapshots.back().id(), guard.snapshot().instruction_id());
     }
 
     struct WarmCacheTranslationTest : testing::Test
