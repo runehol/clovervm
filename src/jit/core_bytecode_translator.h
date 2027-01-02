@@ -112,6 +112,11 @@ namespace cl::jit
                           TaggedValueRef dispatch_key,
                           std::span<const TaggedValueRef> arguments,
                           BytecodePCOffset return_pc);
+        struct UnarySMI
+        {
+        };
+        ProgramValueRef emit_unary_smi_operator(
+            Block *block, const BytecodeInstruction &instruction, State &state);
         template <typename SmiOperation = void>
         bool lower_operator(Block *block,
                             const BytecodeInstruction &instruction,

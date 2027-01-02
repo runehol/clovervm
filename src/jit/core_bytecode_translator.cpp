@@ -437,6 +437,11 @@ namespace cl::jit
             case Bytecode::Neg:
             case Bytecode::Pos:
             case Bytecode::Invert:
+                if(!lower_operator<UnarySMI>(block, instruction, 1, state,
+                                             outputs))
+                    return;
+                break;
+
             case Bytecode::CallSpecialMethod0:
             case Bytecode::CallSpecialMethod1:
             case Bytecode::CallSpecialMethod2:
@@ -820,11 +825,40 @@ namespace cl::jit
             emit_unsupported(block, instruction, state);
             return false;
         }
+        else if constexpr(std::is_same_v<SmiOperation, UnarySMI>)
+            outputs.push_back(
+                emit_unary_smi_operator(block, instruction, state));
         else
-        {
             outputs.push_back(
                 emit_smi_operator<SmiOperation>(block, instruction, state));
-            return true;
+        return true;
+    }
+
+    ProgramValueRef CoreBytecodeTranslator::emit_unary_smi_operator(
+        Block *block, const BytecodeInstruction &instruction, State &state)
+    {
+        SnapshotRef snapshot =
+            emit_snapshot(block, instruction.pc_offset(), state);
+        ProgramValueRef input =
+            state_tracker_.value_at(state, instruction.sources()[0]);
+        InlineTagGuardInstruction guard = emit_inline_tag_guard(
+            block, input, snapshot, TaggedValueClass::smi(), state);
+        switch(instruction.semantic_opcode())
+        {
+            case Bytecode::Pos:
+                return ProgramValueRef(guard);
+            case Bytecode::Neg:
+                return ProgramValueRef(
+                    builder_.emplace_instruction<SubSMIInstruction>(
+                        block, tagged(emit_constant(block, Value::from_smi(0))),
+                        TaggedValueRef(guard), snapshot));
+            case Bytecode::Invert:
+                return ProgramValueRef(
+                    builder_.emplace_instruction<EorSMIInstruction>(
+                        block, TaggedValueRef(guard),
+                        tagged(emit_constant(block, Value::from_smi(-1)))));
+            default:
+                __builtin_unreachable();
         }
     }
 

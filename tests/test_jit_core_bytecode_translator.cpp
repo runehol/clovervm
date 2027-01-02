@@ -1179,7 +1179,8 @@ namespace cl::jit
                       .instruction_id());
     }
 
-    TEST(JitCoreBytecodeTranslator, EmptyUnaryCachesResumeBeforeOperator)
+    TEST(JitCoreBytecodeTranslator,
+         EmptyUnaryCachesGuardSMIsAndResumeAtOperator)
     {
         for(Bytecode opcode: {Bytecode::Neg, Bytecode::Pos, Bytecode::Invert})
         {
@@ -1194,32 +1195,50 @@ namespace cl::jit
             Block *entry = graph->normal_entry_block();
             auto snapshots =
                 instructions_of_kind(entry, InstructionKind::Snapshot);
-            auto resumes = instructions_of_kind(
-                entry, InstructionKind::ResumeInInterpreter);
-            auto constants =
-                instructions_of_kind(entry, InstructionKind::Const);
+            auto guards =
+                instructions_of_kind(entry, InstructionKind::InlineTagGuard);
             ASSERT_EQ(1u, snapshots.size());
-            ASSERT_EQ(1u, resumes.size());
-            ASSERT_EQ(1u, constants.size());
-            SnapshotInstruction snapshot =
-                snapshots.front().as<SnapshotInstruction>();
+            ASSERT_EQ(1u, guards.size());
+            auto snapshot = snapshots.front().as<SnapshotInstruction>();
+            auto guard = guards.front().as<InlineTagGuardInstruction>();
+            EXPECT_EQ(TaggedValueClass::smi(), guard.expected_class());
             EXPECT_EQ(operator_pc, snapshot.resume_pc_offset());
-            EXPECT_EQ(graph->bytecode_state_order()->snapshot_size(),
-                      snapshot.captured_values().size());
+            EXPECT_EQ(snapshot.id(), guard.snapshot().instruction_id());
             EXPECT_EQ(
-                constants.front().id(),
+                guard.value().instruction_id(),
                 snapshot
                     .captured_values()[BytecodeStateOrder::AccumulatorPosition]
                     .instruction_id());
-            EXPECT_EQ(snapshot.id(), resumes.front()
-                                         .as<ResumeInInterpreterInstruction>()
-                                         .snapshot()
-                                         .instruction_id());
-            EXPECT_EQ(
-                resumes.front().id(),
-                entry->instruction_at(entry->instructions().size() - 1).id());
-            EXPECT_TRUE(instructions_of_kind(entry, InstructionKind::NativeCall)
-                            .empty());
+
+            auto result =
+                entry->instruction_at(entry->instructions().size() - 1)
+                    .as<ReturnInstruction>()
+                    .return_value();
+            Instruction value =
+                fixture.session.storage()->instruction(result.instruction_id());
+            if(opcode == Bytecode::Pos)
+                EXPECT_EQ(guard.id(), value.id());
+            else if(opcode == Bytecode::Neg)
+            {
+                auto sub = value.as<SubSMIInstruction>();
+                EXPECT_EQ(guard.id(), sub.rhs().instruction_id());
+                EXPECT_EQ(snapshot.id(), sub.snapshot().instruction_id());
+                EXPECT_EQ(Value::from_smi(0),
+                          fixture.session.storage()
+                              ->instruction(sub.lhs().instruction_id())
+                              .as<ConstInstruction>()
+                              .constant());
+            }
+            else
+            {
+                auto invert = value.as<EorSMIInstruction>();
+                EXPECT_EQ(guard.id(), invert.lhs().instruction_id());
+                EXPECT_EQ(Value::from_smi(-1),
+                          fixture.session.storage()
+                              ->instruction(invert.rhs().instruction_id())
+                              .as<ConstInstruction>()
+                              .constant());
+            }
         }
     }
 
