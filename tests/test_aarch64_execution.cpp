@@ -2934,7 +2934,12 @@ def check():
         ASSERT_FALSE(fixture.thread()->has_pending_exception());
         for(const wchar_t *name:
             {L"bound", L"static_call", L"own", L"constant"})
-            ASSERT_TRUE(fixture.jit_compile(name));
+        {
+            ManagedCallObserver observer;
+            ASSERT_TRUE(
+                fixture.jit_compile(name, JitCompilerOptions{&observer}));
+            EXPECT_EQ(1u, observer.indirect_calls);
+        }
         EXPECT_EQ(Value::from_smi(43), fixture.call(L"check"));
     }
 
@@ -2949,14 +2954,94 @@ def replace(obj):
     obj.method = lambda x: x + 2
     return 40
 def invoke(obj): return obj.method(replace(obj))
-invoke(A())
 def check():
     assert invoke(a) == 41
     return invoke(a)
+invoke(A())
 )");
         ASSERT_FALSE(fixture.thread()->has_pending_exception());
-        ASSERT_TRUE(fixture.jit_compile(L"invoke"));
+        ManagedCallObserver observer;
+        ASSERT_TRUE(
+            fixture.jit_compile(L"invoke", JitCompilerOptions{&observer}));
+        EXPECT_EQ(2u, observer.indirect_calls);
         EXPECT_EQ(Value::from_smi(42), fixture.call(L"check"));
+    }
+
+    TEST(AArch64Execution, MethodCallMismatchDoesNotRepeatArgumentEvaluation)
+    {
+        PythonJitExecutionFixture fixture;
+        fixture.execute_module(LR"(
+calls = []
+def argument():
+    calls.append(1)
+    return 40
+def original(x): return x + 1
+def replacement(x): return x + 2
+class A: pass
+a = A()
+a.method = original
+def invoke(obj): return obj.method(argument())
+def check():
+    a.method = replacement
+    result = invoke(a)
+    assert len(calls) == 2
+    return result
+invoke(a)
+)");
+        ASSERT_FALSE(fixture.thread()->has_pending_exception());
+        ASSERT_TRUE(fixture.jit_compile(L"original"));
+        ManagedCallObserver observer;
+        ASSERT_TRUE(
+            fixture.jit_compile(L"invoke", JitCompilerOptions{&observer}));
+        ASSERT_EQ(1u, observer.indirect_calls);
+        ASSERT_EQ(1u, observer.direct_calls);
+        EXPECT_EQ(Value::from_smi(42), fixture.call(L"check"));
+        EXPECT_FALSE(fixture.thread()->has_pending_exception());
+    }
+
+    TEST(AArch64Execution, BoundMethodPropagatesThroughDirectAndIndirectCalls)
+    {
+        PythonJitExecutionFixture fixture;
+        fixture.execute_module(LR"(
+error = ValueError("method")
+calls = []
+def fail(self, x):
+    calls.append(self)
+    raise x
+class A:
+    method = fail
+a = A()
+def indirect_call(obj, x): return obj.method(x)
+def direct_call(obj, x): return obj.method(x)
+def check(invoke):
+    before = len(calls)
+    try:
+        invoke(a, error)
+    except ValueError as caught:
+        return caught is error and len(calls) == before + 1 and calls[-1] is a
+    return False
+check(indirect_call)
+check(direct_call)
+)");
+        ASSERT_FALSE(fixture.thread()->has_pending_exception());
+        ManagedCallObserver indirect;
+        ASSERT_TRUE(fixture.jit_compile(L"indirect_call",
+                                        JitCompilerOptions{&indirect}));
+        ASSERT_EQ(1u, indirect.indirect_calls);
+        EXPECT_EQ(Value::True(),
+                  fixture.call(L"check",
+                               fixture.function(L"indirect_call").raw_value()));
+        ASSERT_FALSE(fixture.thread()->has_pending_exception());
+
+        ASSERT_TRUE(fixture.jit_compile(L"fail"));
+        ManagedCallObserver direct;
+        ASSERT_TRUE(
+            fixture.jit_compile(L"direct_call", JitCompilerOptions{&direct}));
+        ASSERT_EQ(1u, direct.direct_calls);
+        EXPECT_EQ(Value::True(),
+                  fixture.call(L"check",
+                               fixture.function(L"direct_call").raw_value()));
+        EXPECT_FALSE(fixture.thread()->has_pending_exception());
     }
 
     TEST(AArch64Execution, AttributeReadReloadsSlotsAndExitsOnLookupChanges)
