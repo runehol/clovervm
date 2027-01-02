@@ -4,34 +4,24 @@
 |---|---|
 | Document type | Design |
 | Status | Accepted |
-| Implementation | Implemented; handler metadata, VM registration, typed resolver installation, float unary and binary type-adapted handler families, and opaque JIT calls for eligible unary, binary, and ternary cached handlers use this design |
-| Scope | Authoritative declaration, registration, and resolution of trusted native handlers |
-| Owning layers | Builtin implementations own handler bodies and declarations; the VM owns the registry; code objects retain resolver function pointers; the JIT consumes registered metadata |
-| Validated against | `ad1c5054` (2026-08-07) |
+| Implementation | Implemented for unary, binary and ternary trusted handlers |
+| Scope | Declaration, resolution and caching of trusted native handlers |
+| Owning layers | Builtins declare handler contracts. Operator inline caches store the selected contract. The JIT consumes it under the same guards. |
 | Supersedes | N/A |
 | Related documents | [JIT Compiler and IR](jit-compiler-and-ir.md), [AArch64 JIT Calling Convention](aarch64-jit-calling-convention.md), and [Function Specialization](function-specialization.md) |
 
 ## Objective
 
-Every trusted handler needs one authoritative declaration containing its typed
-function target, effects, and semantic identity. That declaration must drive
-both VM registration and resolver results. Resolver execution must not lock or
-query the registry, and a code object must continue to retain an ordinary
-resolver function pointer rather than per-resolver runtime state.
+A successful resolution packages the native target with the arity, effects
+and semantics that hold under the resolver's guards. The interpreter caches
+that result and the JIT reads it directly. No VM registry or lookup by
+function address is needed.
 
-The declaration mechanism must establish these invariants:
-
-- handler arity follows from the C++ function type;
-- effects are declared beside the handler body or semantic operator;
-- known semantics identify the semantic operation independently of the guarded
-  operand domains recorded by the inline cache;
-- a resolver can return only handlers in its declared sequence;
-- installing a resolver registers its complete sequence before publishing the
-  resolver function pointer;
-- the same native target may be shared by several resolvers;
-- conflicting declarations for one target are fatal;
-- JIT compilation may query metadata without adding work to runtime
-  resolution.
+Each declaration must cover every execution admitted by its guards. For
+example, the [dictionary resolvers](../src/builtin_types/dict.cpp) require
+the string-keyed dictionary shape and the exact `str` root shape. This
+lets membership testing omit Python callbacks. A `str` subclass fails the
+key guard and takes the ordinary dispatch path.
 
 ## Effects
 
@@ -42,9 +32,8 @@ Initializing a fresh object counts as allocation. Mutation refers to
 objects that existed before the call. Allocation and safepoint entry
 are independent.
 
-At registration, `CallPython` implies `Allocate`, `MutateExistingObjects`
-and `MayEnterSafepoint`. The registry expands these flags before comparing
-duplicate registrations. A handler that catches all exceptions from Python
+Each definition expands `CallPython` at compile time to include `Allocate`,
+`MutateExistingObjects` and `MayEnterSafepoint`. A handler that catches all exceptions from Python
 can still omit `MayRaise` if it has no other way to raise.
 
 Effects describe execution under the trusted-entry preconditions established
@@ -54,7 +43,7 @@ distinction matters for handlers whose implementation retains a defensive
 general fallback: the fallback is outside the trusted invocation contract when
 the resolver requires guards that make it unreachable.
 
-Effects remain attached to each concrete native target. One resolver may select
+Effects belong to the selected resolution. One resolver may select
 handlers with materially different effects, and two adaptations of one semantic
 operation may differ if an adapter itself adds behavior. Reusing effects from a
 semantic operator is valid only when every participating adapter adds no effects
@@ -111,7 +100,7 @@ identity tells the JIT which operation the already-selected target performs. A
 recognized lowering combines the operation with the guarded shape keys and
 accepts only combinations for which it has an exact expansion.
 
-Semantic identity is registered with the concrete handler rather than derived
+Semantic identity comes from the selected definition rather than
 from the bytecode opcode. The opcode names the protocol operation that initiated
 dispatch; normal/reflected search may select a target with different canonical
 operand behavior. Ordinary function specializations may also have no operator
@@ -119,159 +108,38 @@ opcode from which to recover identity.
 
 Semantic identity neither implies effects nor replaces them. Two targets may
 share effects while having different semantics, and a known semantic lowering
-must preserve the registered effect and exception contract.
+must preserve the declared effect and exception contract.
 
 ## Handler Definition
 
-A handler definition is a class template over a typed function pointer, its
-effects, and its semantic identity:
+A [handler definition](../src/runtime/trusted_handler.h) requires a typed
+function pointer and explicit effects. The function type determines arity.
+Semantics default to `Generic`. For example, the [list resolver](../src/builtin_types/list.cpp)
+selects this definition after checking the receiver and index shapes.
 
 ```cpp
-template<auto Target, TrustedHandlerEffects Effects,
-         TrustedHandlerSemantics Semantics = TrustedHandlerSemantics::Generic>
-class TrustedHandlerDefinition
-{
-public:
-    static_assert(is_trusted_handler_function_v<decltype(Target)>);
-
-    static constexpr auto target = Target;
-    static constexpr TrustedHandlerArity arity =
-        trusted_handler_arity(Target);
-    static constexpr TrustedHandlerEffects effects = Effects;
-    static constexpr TrustedHandlerSemantics semantics = Semantics;
-
-    static void register_with(VirtualMachine &vm)
-    {
-        vm.register_trusted_handler(Target, Effects, Semantics);
-    }
-
-    static TrustedResolution resolution()
-    {
-        return TrustedResolution::call_registered(Target);
-    }
-};
+using ListGetItemSMIHandler =
+    TrustedHandlerDefinition<trusted_list_getitem_smi_handler,
+                             TrustedHandlerEffects::MayRaise>;
 ```
 
-`Target` may be a namespace function, static function, or concrete function
-template specialization. C++17 already permits function pointers as non-type
-template parameters and permits `auto` non-type parameters; C++20 additionally
-allows concepts to constrain the accepted signatures.
-
-The accepted signatures are exactly the existing unary, binary, and ternary
-trusted-handler ABIs. `trusted_handler_arity()` derives arity from the pointer
-type. Callers do not supply arity separately.
-
-The raw `TrustedResolution::call_trusted(function_pointer)` construction path
-is retired after migration. Resolver code obtains a successful resolution only
-through a declared handler type. This makes membership in the resolver's
-sequence visible in its source.
-
-## Resolver Sequence
-
-The common resolver base is templated on its complete ordered handler sequence:
-
-```cpp
-template<typename... HandlerDefinitions>
-class TrustedHandlerResolverBase
-{
-protected:
-    template<size_t Index>
-    using Handler = std::tuple_element_t<
-        Index, std::tuple<HandlerDefinitions...>>;
-
-public:
-    static void register_handlers(VirtualMachine &vm)
-    {
-        (HandlerDefinitions::register_with(vm), ...);
-    }
-};
-```
-
-A concrete resolver assigns semantic names to sequence positions and implements
-resolution as a static method. The names make selection readable without
-repeating targets or metadata:
-
-```cpp
-using NormalFloatFloat = Handler<0>;
-using NormalFloatSMIOrBool = Handler<1>;
-using NormalSMIOrBoolFloat = Handler<2>;
-```
-
-Positional aliases are deliberately local to the concrete resolver. Reordering
-the declaration sequence requires updating those aliases, but the function
-target and effects remain written only once.
+The resolver returns `ListGetItemSMIHandler::resolution()`. Only a definition
+can construct a successful `TrustedResolution`, so returning a bare function
+pointer cannot silently omit its effects. Declined resolutions carry no call.
 
 ## Resolver Installation
 
-Resolver installation is templated on the concrete resolver type:
+`with_trusted_handler_resolver` installs an ordinary resolver function pointer.
+The resolver selects the definition when dispatch observes the operands.
+Installation requires neither a VM nor a separate list of possible targets.
 
-```cpp
-template<typename Resolver>
-BuiltinIntrinsicMethod with_trusted_handler_resolver(
-    VirtualMachine *vm, BuiltinIntrinsicMethod method)
-{
-    static_assert(std::is_same_v<decltype(&Resolver::resolve),
-                                 TrustedHandlerResolver>);
+## Operator Inline Cache
 
-    Resolver::register_handlers(*vm);
-    method.trusted_handler_resolver = &Resolver::resolve;
-    return method;
-}
-```
-
-Registration therefore occurs during builtin installation. Runtime resolution
-remains one indirect call through the function pointer already stored on the
-code object. It performs no registry lookup, mutex acquisition, context load,
-or handler registration.
-
-Direct setup APIs accepting arbitrary `TrustedHandlerResolver` pointers should
-be removed after migration. Custom function builders such as the dictionary
-builders use the same operation through a code-object overload:
-
-```cpp
-template<typename Resolver>
-void install_trusted_handler_resolver(VirtualMachine &vm,
-                                      CodeObject &code_object)
-{
-    static_assert(std::is_same_v<decltype(&Resolver::resolve),
-                                 TrustedHandlerResolver>);
-
-    Resolver::register_handlers(vm);
-    code_object.trusted_handler_resolver = &Resolver::resolve;
-}
-```
-
-The builtin-method helper delegates to this primitive or performs the same
-operation while constructing its method descriptor. Neither path accepts an
-arbitrary resolver pointer.
-
-## VM Registry
-
-The VM registry is keyed only by the erased native target. Arity and effects are
-metadata:
-
-```cpp
-struct TrustedHandlerMetadata
-{
-    TrustedHandlerArity arity;
-    TrustedHandlerEffects effects;
-    TrustedHandlerSemantics semantics;
-};
-```
-
-Typed `register_trusted_handler()` overloads infer arity, erase the target, lock
-the registry, and insert its metadata. Registering the same target with
-identical metadata is idempotent. Registering it with different arity or
-effects or semantics is an invariant failure.
-
-Registry reads and writes take the registry mutex. Reads return metadata by
-value rather than returning a map entry after releasing the lock. Resolver
-execution does not read the registry. JIT compilation reads it when inspecting
-a cached trusted target, where mutex cost is outside the runtime operator path.
-
-Shared mixed-type handlers need no special treatment. If two installed
-resolvers declare the same target with identical metadata, both installation
-paths converge on the same registry entry.
+[`OperatorInlineCache::trusted_handler_call`](../src/bytecode/code_object.h)
+copies the typed target and its metadata together. The four metadata bytes
+fit in the existing 72-byte cache on 64-bit builds. They contain no GC
+references. Clearing the cache also clears the metadata. The interpreter
+continues to call the typed target directly on a hit.
 
 ## General And Trusted Adapters
 
