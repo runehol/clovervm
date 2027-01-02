@@ -4728,6 +4728,178 @@ def run():
         EXPECT_FALSE(thread->has_pending_exception());
     }
 
+    TEST(AArch64Execution, ManagedOperatorContinuesOnceAfterNotImplemented)
+    {
+        PythonJitExecutionFixture fixture;
+        fixture.execute_module(LR"(
+calls = []
+error = ValueError("comparison")
+class A:
+    def __iadd__(self, other):
+        calls.append(1)
+        if accept: return 99
+        return NotImplemented
+    def __add__(self, other):
+        calls.append(2)
+        return NotImplemented
+    def __lt__(self, other):
+        calls.append(4)
+        raise error
+    def __floordiv__(self, other):
+        calls.append(other)
+        return NotImplemented
+class B:
+    def __radd__(self, other):
+        calls.append(3)
+        return 42
+a = A()
+b = B()
+def inplace(x, y):
+    x += y
+    return x
+def compare(x, y): return x < y
+def divide(x): return x // 5
+accept = False
+def fast():
+    global accept
+    accept = True
+    calls.clear()
+    return inplace(a, b) == 99 and calls == [1]
+def run():
+    calls.clear()
+    if inplace(a, b) != 42: return False
+    try: compare(a, b)
+    except ValueError as caught:
+        if caught is not error: return False
+    else: return False
+    try: divide(a)
+    except TypeError: pass
+    else: return False
+    return calls == [1, 2, 3, 4, 5]
+assert run()
+)");
+        ASSERT_FALSE(fixture.thread()->has_pending_exception());
+        for(const wchar_t *name: {L"inplace", L"compare", L"divide"})
+        {
+            SCOPED_TRACE(name);
+            ManagedCallObserver observer;
+            ASSERT_TRUE(
+                fixture.jit_compile(name, JitCompilerOptions{&observer}));
+            EXPECT_EQ(1u, observer.indirect_calls);
+        }
+        EXPECT_EQ(Value::True(), fixture.call(L"run"));
+        EXPECT_EQ(Value::True(), fixture.call(L"fast"));
+        EXPECT_FALSE(fixture.thread()->has_pending_exception());
+    }
+
+    TEST(AArch64Execution, ReflectedMethodRepairsSavedOperandAcrossCollection)
+    {
+        PythonJitExecutionFixture fixture;
+        fixture.execute_module(LR"(
+import gc
+calls = []
+class A:
+    def __add__(self, other):
+        calls.append(2)
+        return other
+class B(A):
+    def __radd__(self, other):
+        calls.append(1)
+        self = None
+        if collect: gc.collect()
+        return NotImplemented
+collect = False
+left = A()
+right = B()
+def add(): return left + right
+def operand(): return right
+def once(): return calls == [1, 2]
+assert add() is right
+calls.clear()
+collect = True
+)");
+        ThreadState *thread = fixture.thread();
+        ASSERT_FALSE(thread->has_pending_exception());
+        const auto &ic =
+            fixture.code_object(L"add")->inline_caches.operator_caches[0];
+        ASSERT_TRUE(ic.reflected_untrusted_call);
+        ManagedCallObserver observer;
+        ASSERT_TRUE(fixture.jit_compile(L"add", JitCompilerOptions{&observer}));
+        ASSERT_EQ(1u, observer.indirect_calls);
+        // The caller needs right after the call solely to reconstruct
+        // the saved accumulator on the retry path.
+        StackRoot<> right(thread, fixture.call(L"operand"));
+        const int64_t before = right.raw_value().as.integer;
+        auto maps = fixture.code_object(L"add")
+                        ->get_jit_code()
+                        ->reference_maps()
+                        .entries();
+        ASSERT_EQ(2u, maps.size());
+        struct Observation
+        {
+            ThreadState *thread;
+            MachineAddress call;
+            bool suspended = false;
+        } state{thread, maps.back().pc};
+        VirtualMachine &vm = *thread->get_machine();
+        vm.set_safepoint_trace_observer_for_testing(
+            [](void *opaque, const gc::CloverHeapAdapter &) {
+                auto &seen = *static_cast<Observation *>(opaque);
+                const NativeStackWalk *walk = seen.thread->published_walk();
+                ASSERT_NE(nullptr, walk);
+                walk->visit_frames([&](Value *, const char *pc, const Value *,
+                                       const Value *) {
+                    seen.suspended |=
+                        cl::detail::MachineAddressAccess::from_pointer(pc) ==
+                        seen.call;
+                });
+            },
+            &state);
+        Value result = fixture.call(L"add");
+        vm.set_safepoint_trace_observer_for_testing(nullptr, nullptr);
+        EXPECT_TRUE(state.suspended);
+        EXPECT_NE(before, right.raw_value().as.integer);
+        EXPECT_EQ(right.raw_value(), result);
+        EXPECT_EQ(Value::True(), fixture.call(L"once"));
+        EXPECT_FALSE(thread->has_pending_exception());
+    }
+
+    TEST(AArch64Execution, ModularPowerRetryPreservesTheModulus)
+    {
+        PythonJitExecutionFixture fixture;
+        fixture.execute_module(LR"(
+power = pow
+class Base:
+    def __pow__(self, exponent, modulus): return NotImplemented
+class Exponent:
+    def __rpow__(self, base, modulus): return modulus
+base = Base()
+exponent = Exponent()
+def run(m): return power(base, exponent, m)
+assert run(17) == 17
+)");
+        ASSERT_FALSE(fixture.thread()->has_pending_exception());
+        struct Observer : JitCompilationObserver
+        {
+            bool saw_check = false;
+            void on_machine_ssa_ir(const ControlFlowGraph &graph) override
+            {
+                for(const Block *block: graph.blocks())
+                    for(Instruction instruction: block->instructions())
+                        saw_check |=
+                            instruction.kind() ==
+                            InstructionKind::CheckNotImplementedWithSideExit;
+            }
+        } observer;
+        ASSERT_TRUE(
+            fixture.jit_compile(L"power", JitCompilerOptions{&observer}));
+        ASSERT_TRUE(observer.saw_check);
+        EXPECT_EQ(Value::from_smi(23),
+                  fixture.call(L"run", Value::from_smi(23)));
+        EXPECT_EQ(Value::Ellipsis(), fixture.call(L"run", Value::Ellipsis()));
+        EXPECT_FALSE(fixture.thread()->has_pending_exception());
+    }
+
     TEST(AArch64Execution, CompilesAllPythonSMIComparisons)
     {
         PythonJitExecutionFixture fixture;
