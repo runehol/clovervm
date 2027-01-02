@@ -16,6 +16,7 @@ namespace cl
 {
     enum class BarrierStrategy;
     class AttributeReadPlan;
+    struct CallTargetGuard;
     class VirtualMachine;
 }  // namespace cl
 
@@ -76,6 +77,21 @@ namespace cl::jit
                                    std::span<const ProgramValueRef> inputs,
                                    State &state,
                                    std::vector<ProgramValueRef> &outputs);
+        TaggedValueRef guard_callable(Block *block,
+                                      const CallTargetGuard &guard,
+                                      ProgramValueRef callable,
+                                      SnapshotRef snapshot);
+        std::vector<TaggedValueRef>
+        collect_positional_arguments(Block *block,
+                                     const BytecodeInstruction &instruction,
+                                     const FunctionCallInlineCache &cache,
+                                     std::span<const ProgramValueRef> inputs,
+                                     SnapshotRef snapshot, State &state);
+        ProgramValueRef
+        emit_managed_call(Block *block, const FunctionCallInlineCache &cache,
+                          TaggedValueRef checked,
+                          std::span<const TaggedValueRef> arguments,
+                          BytecodePCOffset return_pc);
         bool lower_non_fastpathed_operator(
             Block *block, const BytecodeInstruction &instruction,
             std::span<const ProgramValueRef> inputs, State &state,

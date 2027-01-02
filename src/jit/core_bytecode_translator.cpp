@@ -646,6 +646,20 @@ namespace cl::jit
                 block, TaggedValueRef(storage), index));
     }
 
+    static bool
+    supports_positional_adaptation(FunctionCallAdaptation adaptation)
+    {
+        switch(adaptation)
+        {
+            case FunctionCallAdaptation::FixedArity:
+                return true;
+            case FunctionCallAdaptation::Defaultable:
+            case FunctionCallAdaptation::Full:
+                return false;
+        }
+        __builtin_unreachable();
+    }
+
     bool CoreBytecodeTranslator::lower_call_positional(
         Block *block, const BytecodeInstruction &instruction,
         std::span<const ProgramValueRef> inputs, State &state,
@@ -658,8 +672,6 @@ namespace cl::jit
         // interpreter execute protected calls and handle any exception.
         if(cache->guard.kind != CallTargetGuardKind::ExactCallable ||
            cache->receiver_binding != ReceiverBinding::None ||
-           adaptation_kind(cache->adaptation_entry) !=
-               FunctionCallAdaptation::FixedArity ||
            code_object_.find_exception_handler(instruction.pc_offset()) ||
            vm_.requires_interpreted_caller(
                TValue<Function>::from_oop(cache->function)))
@@ -668,30 +680,60 @@ namespace cl::jit
             return false;
         }
 
+        FunctionCallAdaptation adaptation =
+            adaptation_kind(cache->adaptation_entry);
+        if(!supports_positional_adaptation(adaptation))
+        {
+            emit_unsupported(block, instruction, state);
+            return false;
+        }
+
         SnapshotRef snapshot =
             emit_snapshot(block, instruction.pc_offset(), state);
-        Object *identity = static_cast<Object *>(cache->guard.identity);
+        TaggedValueRef checked =
+            guard_callable(block, cache->guard, inputs.front(), snapshot);
+        std::vector<TaggedValueRef> arguments = collect_positional_arguments(
+            block, instruction, *cache, inputs, snapshot, state);
+        outputs.push_back(emit_managed_call(block, *cache, checked, arguments,
+                                            instruction.next_pc_offset()));
+        return true;
+    }
+
+    TaggedValueRef CoreBytecodeTranslator::guard_callable(
+        Block *block, const CallTargetGuard &guard, ProgramValueRef callable,
+        SnapshotRef snapshot)
+    {
+        Object *identity = static_cast<Object *>(guard.identity);
         ProgramValueRef expected =
             emit_constant(block, Value::from_oop(identity));
         TaggedValueRef checked(
             builder_.emplace_instruction<ValueGuardInstruction>(
-                block, tagged(inputs.front()), tagged(expected), snapshot));
-        ValidityCell *cell = cache->guard.validity_cell;
+                block, tagged(callable), tagged(expected), snapshot));
+        ValidityCell *cell = guard.validity_cell;
         if(cell && cell->dependency_mutability() ==
                        ValidityCellDependencyMutability::Mutable)
             checked = TaggedValueRef(
                 builder_.emplace_instruction<ValidityCellGuardInstruction>(
                     block, checked, snapshot, cell));
+        return checked;
+    }
 
+    std::vector<TaggedValueRef>
+    CoreBytecodeTranslator::collect_positional_arguments(
+        Block *block, const BytecodeInstruction &instruction,
+        const FunctionCallInlineCache &cache,
+        std::span<const ProgramValueRef> inputs, SnapshotRef snapshot,
+        State &state)
+    {
         std::vector<TaggedValueRef> arguments;
-        arguments.reserve(cache->n_args);
+        arguments.reserve(cache.n_args);
         auto remaining = inputs.subspan(1);
         if(instruction.semantic_opcode() == Bytecode::CallMethodPositional)
         {
             ProgramValueRef receiver = remaining.front();
             remaining = remaining.subspan(1);
             // The cached arity counts self when the receiver is present.
-            if(cache->n_args == remaining.size() + 1)
+            if(cache.n_args == remaining.size() + 1)
             {
                 arguments.emplace_back(
                     emit_inline_tag_guard(block, receiver, snapshot,
@@ -699,36 +741,41 @@ namespace cl::jit
             }
             else
             {
-                assert(cache->n_args == remaining.size());
+                assert(cache.n_args == remaining.size());
                 emit_inline_tag_guard(block, receiver, snapshot,
                                       TaggedValueClass::not_present(), state);
             }
         }
         for(ProgramValueRef argument: remaining)
             arguments.push_back(tagged(argument));
+        return arguments;
+    }
 
-        CodeObject *target = cache->function->code_object.extract();
+    ProgramValueRef CoreBytecodeTranslator::emit_managed_call(
+        Block *block, const FunctionCallInlineCache &cache,
+        TaggedValueRef checked, std::span<const TaggedValueRef> arguments,
+        BytecodePCOffset return_pc)
+    {
+        CodeObject *target = cache.function->code_object.extract();
         if(target->has_jit_code() && target->n_freevars == 0)
         {
-            outputs.emplace_back(
+            return ProgramValueRef(
                 builder_.emplace_instruction<DirectManagedCallInstruction>(
                     block, checked, arguments, target->get_jit_code(),
-                    instruction.next_pc_offset()));
+                    return_pc));
         }
         else
         {
             // A constructor guards the class but calls its cached thunk.
             TaggedValueRef function =
-                identity == cache->function
+                cache.guard.identity == cache.function
                     ? checked
                     : tagged(emit_constant(block,
-                                           Value::from_oop(cache->function)));
-            outputs.emplace_back(
+                                           Value::from_oop(cache.function)));
+            return ProgramValueRef(
                 builder_.emplace_instruction<IndirectManagedCallInstruction>(
-                    block, checked, function, arguments,
-                    instruction.next_pc_offset()));
+                    block, checked, function, arguments, return_pc));
         }
-        return true;
     }
 
     bool CoreBytecodeTranslator::lower_non_fastpathed_operator(
