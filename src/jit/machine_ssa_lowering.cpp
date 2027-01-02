@@ -243,6 +243,9 @@ namespace cl::jit
             }
             switch(instruction.kind())
             {
+                case InstructionKind::NonNegativeGuard:
+                    return instruction.as<NonNegativeGuardInstruction>()
+                        .snapshot();
                 case InstructionKind::CheckNotImplemented:
                     return instruction.as<CheckNotImplementedInstruction>()
                         .snapshot();
@@ -533,6 +536,18 @@ namespace cl::jit
                 }
                 switch(instruction.kind())
                 {
+                    case InstructionKind::NonNegativeGuard:
+                        {
+                            const BuiltSideExitRegion &region =
+                                region_for_snapshot(context, plan);
+                            NonNegativeGuardInstruction guard =
+                                instruction.as<NonNegativeGuardInstruction>();
+                            return RewriteResult::replace(
+                                context.make_instruction<
+                                    NonNegativeGuardWithSideExitInstruction>(
+                                    guard.value(), region.arguments,
+                                    region.region->id()));
+                        }
                     case InstructionKind::CheckNotImplemented:
                         {
                             const BuiltSideExitRegion &region =

@@ -414,6 +414,8 @@ namespace cl::jit
                     CL_JIT_MACHINE_SSA_INSTRUCTION_KIND_CASE(
                         RShiftSMIWithSideExit)
                     CL_JIT_MACHINE_SSA_INSTRUCTION_KIND_CASE(
+                        NonNegativeGuardWithSideExit)
+                    CL_JIT_MACHINE_SSA_INSTRUCTION_KIND_CASE(
                         CheckNotImplementedWithSideExit)
                     CL_JIT_MACHINE_SSA_INSTRUCTION_KIND_CASE(
                         ValueGuardWithSideExit)

@@ -1176,6 +1176,15 @@ namespace cl::jit
                     break;
                 }
 
+                CL_JIT_MACHINE_INSTRUCTION_CASE(NonNegativeGuardWithSideExit,
+                                                guard)
+                {
+                    assembler.tbnz(gpr(assignments.input(
+                                       guard, guard.value_operand_index)),
+                                   63, side_exit_target(guard));
+                    break;
+                }
+
                 CL_JIT_MACHINE_INSTRUCTION_CASE(CheckNotImplementedWithSideExit,
                                                 check)
                 {

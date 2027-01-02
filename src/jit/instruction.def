@@ -638,6 +638,34 @@ CL_JIT_INSTRUCTION(IndirectManagedCallWithRefMap,
 #undef CL_JIT_DirectManagedCall_OPERANDS
 #undef CL_JIT_DirectManagedCallWithRefMap_OPERANDS
 
+// The input must already be a tagged SMI or Boolean.
+#define CL_JIT_NonNegativeGuard_OPERANDS(fixed, variadic, snapshot_values)   \
+    fixed(value, ProgramValue, TaggedValue)                                  \
+    fixed(snapshot, Snapshot, None)
+#define CL_JIT_NonNegativeGuard_ATTRIBUTES(attribute)
+CL_JIT_INSTRUCTION(NonNegativeGuard, CL_JIT_IR_LEVELS(Core),
+                   CL_JIT_RESULT(ProgramValue, TaggedValue, ForwardingDef),
+                   CL_JIT_EFFECT_BOUNDS_MAY_TWO(None, SideExit, ControlFlow),
+                   CL_JIT_NonNegativeGuard_OPERANDS,
+                   CL_JIT_NonNegativeGuard_ATTRIBUTES)
+#undef CL_JIT_NonNegativeGuard_ATTRIBUTES
+#undef CL_JIT_NonNegativeGuard_OPERANDS
+
+#define CL_JIT_NonNegativeGuardWithSideExit_OPERANDS(                        \
+    fixed, variadic, program_values)                                         \
+    fixed(value, ProgramValue, TaggedValue)                                  \
+    program_values(side_exit_arguments, SideExit)
+#define CL_JIT_NonNegativeGuardWithSideExit_ATTRIBUTES(attribute)            \
+    attribute(side_exit_region, SideExitRegionId)
+CL_JIT_INSTRUCTION(NonNegativeGuardWithSideExit,
+                   CL_JIT_IR_LEVELS(MachineSSAMachine),
+                   CL_JIT_RESULT(ProgramValue, TaggedValue, ForwardingDef),
+                   CL_JIT_EFFECT_BOUNDS_MAY_TWO(None, SideExit, ControlFlow),
+                   CL_JIT_NonNegativeGuardWithSideExit_OPERANDS,
+                   CL_JIT_NonNegativeGuardWithSideExit_ATTRIBUTES)
+#undef CL_JIT_NonNegativeGuardWithSideExit_ATTRIBUTES
+#undef CL_JIT_NonNegativeGuardWithSideExit_OPERANDS
+
 #define CL_JIT_CheckNotImplemented_OPERANDS(fixed, variadic, snapshot_values) \
     fixed(call_result, ProgramValue, TaggedValue)                              \
     fixed(snapshot, Snapshot, None)
