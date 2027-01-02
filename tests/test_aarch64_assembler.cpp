@@ -114,10 +114,12 @@ namespace cl::jit
                                    XRegister(16));
         assembler.emit_arithmetic_imm12(ArithmeticOp::Subs, xzr, XRegister(16),
                                         4);
-        assembler.emit_multiply_add(XRegister(5), XRegister(6), XRegister(7),
-                                    XRegister(8));
-        assembler.emit_multiply_add(XRegister(5), XRegister(6), XRegister(7),
-                                    xzr);
+        assembler.emit_multiply_accumulate(MultiplyAccumulateOp::Madd,
+                                           XRegister(5), XRegister(6),
+                                           XRegister(7), XRegister(8));
+        assembler.emit_multiply_accumulate(MultiplyAccumulateOp::Madd,
+                                           XRegister(5), XRegister(6),
+                                           XRegister(7), xzr);
         assembler.emit_multiply_high(MultiplyHighOp::Smulh, XRegister(11),
                                      XRegister(11), XRegister(12));
         assembler.emit_multiply_high(MultiplyHighOp::Umulh, XRegister(11),
@@ -167,6 +169,23 @@ namespace cl::jit
         EXPECT_EQ(0x9ac728c5u, instructions[0]);  // asrv x5, x6, x7
         EXPECT_EQ(0x9ac720c5u, instructions[1]);  // lslv x5, x6, x7
         EXPECT_EQ(0xdac015b1u, instructions[2]);  // cls x17, x13
+    }
+
+    TEST(AArch64Assembler, EncodesDivisionAndMultiplySubtract)
+    {
+        uint32_t instructions[3] = {};
+        AArch64BufferAssembler assembler(instructions);
+        assembler.emit_divide(DivideOp::Udiv, XRegister(16), XRegister(19),
+                              XRegister(4));
+        assembler.emit_divide(DivideOp::Sdiv, XRegister(16), XRegister(19),
+                              XRegister(4));
+        assembler.emit_multiply_accumulate(MultiplyAccumulateOp::Msub,
+                                           XRegister(17), XRegister(16),
+                                           XRegister(4), XRegister(19));
+
+        EXPECT_EQ(0x9ac40a70u, instructions[0]);  // udiv x16, x19, x4
+        EXPECT_EQ(0x9ac40e70u, instructions[1]);  // sdiv x16, x19, x4
+        EXPECT_EQ(0x9b04ce11u, instructions[2]);  // msub x17, x16, x4, x19
     }
 
     TEST(AArch64Assembler, EmitsOrdinaryInstructionsIntoMachineCodeEmitter)

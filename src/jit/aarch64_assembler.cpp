@@ -423,16 +423,18 @@ namespace cl::jit
     void AArch64MacroAssembler::madd(XRegisterOrZero destination,
                                      XRegisterOrZero multiplicand1,
                                      XRegisterOrZero multiplicand2,
-                                     XRegisterOrZero addend)
+                                     XRegisterOrZero accumulator)
     {
-        emit_multiply_add(destination, multiplicand1, multiplicand2, addend);
+        emit_multiply_accumulate(MultiplyAccumulateOp::Madd, destination,
+                                 multiplicand1, multiplicand2, accumulator);
     }
 
     void AArch64MacroAssembler::mul(XRegisterOrZero destination,
                                     XRegisterOrZero multiplicand1,
                                     XRegisterOrZero multiplicand2)
     {
-        emit_multiply_add(destination, multiplicand1, multiplicand2, xzr);
+        emit_multiply_accumulate(MultiplyAccumulateOp::Madd, destination,
+                                 multiplicand1, multiplicand2, xzr);
     }
 
     void AArch64MacroAssembler::smulh(XRegisterOrZero destination,

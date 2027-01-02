@@ -240,6 +240,18 @@ namespace cl::jit
         Asrv = 2u << 10,
     };
 
+    enum class DivideOp : uint32_t
+    {
+        Udiv = 0,
+        Sdiv = 1u << 10,
+    };
+
+    enum class MultiplyAccumulateOp : uint32_t
+    {
+        Madd = 0,
+        Msub = 1u << 15,
+    };
+
     enum class MultiplyHighOp : uint32_t
     {
         Smulh = 0,
@@ -950,15 +962,26 @@ namespace cl::jit
                 destination.encoding());
         }
 
-        void emit_multiply_add(XRegisterOrZero destination,
-                               XRegisterOrZero multiplicand1,
-                               XRegisterOrZero multiplicand2,
-                               XRegisterOrZero addend)
+        void emit_divide(DivideOp operation, XRegisterOrZero destination,
+                         XRegisterOrZero dividend, XRegisterOrZero divisor)
         {
             write_instruction(
-                0x9b000000 |
+                0x9ac00800 | aarch64_detail::encoding_bits(operation) |
+                aarch64_detail::register_field(divisor.encoding(), 16) |
+                aarch64_detail::register_field(dividend.encoding(), 5) |
+                destination.encoding());
+        }
+
+        void emit_multiply_accumulate(MultiplyAccumulateOp operation,
+                                      XRegisterOrZero destination,
+                                      XRegisterOrZero multiplicand1,
+                                      XRegisterOrZero multiplicand2,
+                                      XRegisterOrZero accumulator)
+        {
+            write_instruction(
+                0x9b000000 | aarch64_detail::encoding_bits(operation) |
                 aarch64_detail::register_field(multiplicand2.encoding(), 16) |
-                aarch64_detail::register_field(addend.encoding(), 10) |
+                aarch64_detail::register_field(accumulator.encoding(), 10) |
                 aarch64_detail::register_field(multiplicand1.encoding(), 5) |
                 destination.encoding());
         }
@@ -1339,7 +1362,7 @@ namespace cl::jit
         void neg(XRegisterOrZero destination, XRegisterOrZero source);
         void neg(WRegisterOrZero destination, WRegisterOrZero source);
         void madd(XRegisterOrZero destination, XRegisterOrZero multiplicand1,
-                  XRegisterOrZero multiplicand2, XRegisterOrZero addend);
+                  XRegisterOrZero multiplicand2, XRegisterOrZero accumulator);
         void mul(XRegisterOrZero destination, XRegisterOrZero multiplicand1,
                  XRegisterOrZero multiplicand2);
         void smulh(XRegisterOrZero destination, XRegisterOrZero multiplicand1,
