@@ -764,6 +764,12 @@ CheckNotImplemented
     call_result: ProgramValue(TaggedValue)
     snapshot: Snapshot
 
+CheckNotImplementedWithSideExit
+    result: ProgramValue(TaggedValue)
+    call_result: ProgramValue(TaggedValue)
+    side_exit_arguments[]: ProgramValue(AnyRepresentation)
+    side_exit_region: attr SideExitRegionId
+
 Mov
     result: ProgramValue(TaggedValue)
     source: ProgramValue(TaggedValue)
