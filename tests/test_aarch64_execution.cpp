@@ -67,6 +67,21 @@ namespace cl::jit
     {
         using test_support::HandAssignedLocations;
 
+        SideExitRegionId make_single_value_exit(GraphBuilder &builder,
+                                                const BytecodeStateOrder &order,
+                                                BytecodePCOffset offset)
+        {
+            auto parameter = builder.make_instruction<ParameterInstruction>();
+            std::vector<ProgramValueRef> captured(order.size(),
+                                                  ProgramValueRef(parameter));
+            auto exit = builder.make_instruction<ExitToInterpreterInstruction>(
+                captured, offset);
+            return builder
+                .make_side_exit_region(std::array{parameter.id()},
+                                       std::array{exit.id()})
+                ->id();
+        }
+
         constexpr PhysicalRegister x0(RegisterClass::GPR, 0);
         constexpr PhysicalRegister x1(RegisterClass::GPR, 1);
         constexpr PhysicalRegister x2(RegisterClass::GPR, 2);
@@ -1983,19 +1998,8 @@ def delete_equality():
                 builder.emplace_parameter<ParameterInstruction>(entry);
             std::array<ProgramValueRef, 1> inputs = {
                 ProgramValueRef(parameter)};
-            ParameterInstruction region_parameter =
-                builder.make_instruction<ParameterInstruction>();
-            std::vector<ProgramValueRef> region_captured(
-                state_order.size(), ProgramValueRef(region_parameter));
-            ExitToInterpreterInstruction region_exit =
-                builder.make_instruction<ExitToInterpreterInstruction>(
-                    region_captured, BytecodePCOffset{13});
-            std::array<InstructionId, 1> parameter_ids = {
-                region_parameter.id()};
-            std::array<InstructionId, 1> instructions = {region_exit.id()};
-            SideExitRegionId side_exit_region =
-                builder.make_side_exit_region(parameter_ids, instructions)
-                    ->id();
+            SideExitRegionId side_exit_region = make_single_value_exit(
+                builder, state_order, BytecodePCOffset{13});
             InlineTagGuardWithSideExitInstruction guard =
                 builder
                     .emplace_instruction<InlineTagGuardWithSideExitInstruction>(
@@ -2078,19 +2082,8 @@ def delete_equality():
                 builder.emplace_parameter<ParameterInstruction>(entry);
             std::array<ProgramValueRef, 1> inputs = {
                 ProgramValueRef(parameter)};
-            ParameterInstruction region_parameter =
-                builder.make_instruction<ParameterInstruction>();
-            std::vector<ProgramValueRef> region_captured(
-                state_order.size(), ProgramValueRef(region_parameter));
-            ExitToInterpreterInstruction region_exit =
-                builder.make_instruction<ExitToInterpreterInstruction>(
-                    region_captured, BytecodePCOffset{13});
-            std::array<InstructionId, 1> parameter_ids = {
-                region_parameter.id()};
-            std::array<InstructionId, 1> instructions = {region_exit.id()};
-            SideExitRegionId side_exit_region =
-                builder.make_side_exit_region(parameter_ids, instructions)
-                    ->id();
+            SideExitRegionId side_exit_region = make_single_value_exit(
+                builder, state_order, BytecodePCOffset{13});
             ShapeGuardWithSideExitInstruction guard =
                 builder.emplace_instruction<ShapeGuardWithSideExitInstruction>(
                     entry, subkind, TaggedValueRef(parameter), inputs,
@@ -2163,17 +2156,8 @@ def delete_equality():
         ParameterInstruction parameter =
             builder.emplace_parameter<ParameterInstruction>(entry);
         std::array<ProgramValueRef, 1> inputs = {ProgramValueRef(parameter)};
-        ParameterInstruction region_parameter =
-            builder.make_instruction<ParameterInstruction>();
-        std::vector<ProgramValueRef> region_captured(
-            state_order.size(), ProgramValueRef(region_parameter));
-        ExitToInterpreterInstruction region_exit =
-            builder.make_instruction<ExitToInterpreterInstruction>(
-                region_captured, BytecodePCOffset{13});
-        std::array<InstructionId, 1> parameter_ids = {region_parameter.id()};
-        std::array<InstructionId, 1> instructions = {region_exit.id()};
         SideExitRegionId side_exit_region =
-            builder.make_side_exit_region(parameter_ids, instructions)->id();
+            make_single_value_exit(builder, state_order, BytecodePCOffset{13});
         ValidityCellGuardWithSideExitInstruction guard =
             builder
                 .emplace_instruction<ValidityCellGuardWithSideExitInstruction>(
@@ -2231,19 +2215,8 @@ def delete_equality():
                 builder.emplace_parameter<ParameterInstruction>(entry);
             std::array<ProgramValueRef, 1> side_exit_arguments = {
                 ProgramValueRef(lhs)};
-            ParameterInstruction region_parameter =
-                builder.make_instruction<ParameterInstruction>();
-            std::vector<ProgramValueRef> region_captured(
-                state_order.size(), ProgramValueRef(region_parameter));
-            ExitToInterpreterInstruction region_exit =
-                builder.make_instruction<ExitToInterpreterInstruction>(
-                    region_captured, BytecodePCOffset{19});
-            std::array<InstructionId, 1> parameter_ids = {
-                region_parameter.id()};
-            std::array<InstructionId, 1> instructions = {region_exit.id()};
-            SideExitRegionId side_exit_region =
-                builder.make_side_exit_region(parameter_ids, instructions)
-                    ->id();
+            SideExitRegionId side_exit_region = make_single_value_exit(
+                builder, state_order, BytecodePCOffset{19});
             InlineTagGuardWithSideExitInstruction lhs_guard =
                 builder
                     .emplace_instruction<InlineTagGuardWithSideExitInstruction>(
@@ -2354,17 +2327,8 @@ def delete_equality():
         ParameterInstruction rhs =
             builder.emplace_parameter<ParameterInstruction>(entry);
         std::array<ProgramValueRef, 1> inputs = {ProgramValueRef(lhs)};
-        ParameterInstruction region_parameter =
-            builder.make_instruction<ParameterInstruction>();
-        std::vector<ProgramValueRef> region_captured(
-            state_order.size(), ProgramValueRef(region_parameter));
-        ExitToInterpreterInstruction region_exit =
-            builder.make_instruction<ExitToInterpreterInstruction>(
-                region_captured, BytecodePCOffset{17});
-        std::array<InstructionId, 1> parameter_ids = {region_parameter.id()};
-        std::array<InstructionId, 1> instructions = {region_exit.id()};
         SideExitRegionId side_exit_region =
-            builder.make_side_exit_region(parameter_ids, instructions)->id();
+            make_single_value_exit(builder, state_order, BytecodePCOffset{17});
         AddSMIWithSideExitInstruction add =
             builder.emplace_instruction<AddSMIWithSideExitInstruction>(
                 entry, TaggedValueRef(lhs), TaggedValueRef(rhs), inputs,
@@ -2422,17 +2386,8 @@ def delete_equality():
         ParameterInstruction rhs =
             builder.emplace_parameter<ParameterInstruction>(entry);
         std::array<ProgramValueRef, 1> inputs = {ProgramValueRef(lhs)};
-        ParameterInstruction region_parameter =
-            builder.make_instruction<ParameterInstruction>();
-        std::vector<ProgramValueRef> region_captured(
-            state_order.size(), ProgramValueRef(region_parameter));
-        ExitToInterpreterInstruction region_exit =
-            builder.make_instruction<ExitToInterpreterInstruction>(
-                region_captured, BytecodePCOffset{17});
-        std::array<InstructionId, 1> parameter_ids = {region_parameter.id()};
-        std::array<InstructionId, 1> instructions = {region_exit.id()};
         SideExitRegionId side_exit_region =
-            builder.make_side_exit_region(parameter_ids, instructions)->id();
+            make_single_value_exit(builder, state_order, BytecodePCOffset{17});
         SubSMIWithSideExitInstruction sub =
             builder.emplace_instruction<SubSMIWithSideExitInstruction>(
                 entry, TaggedValueRef(lhs), TaggedValueRef(rhs), inputs,
@@ -2490,17 +2445,8 @@ def delete_equality():
         ParameterInstruction rhs =
             builder.emplace_parameter<ParameterInstruction>(entry);
         std::array<ProgramValueRef, 1> inputs = {ProgramValueRef(lhs)};
-        ParameterInstruction region_parameter =
-            builder.make_instruction<ParameterInstruction>();
-        std::vector<ProgramValueRef> region_captured(
-            state_order.size(), ProgramValueRef(region_parameter));
-        ExitToInterpreterInstruction region_exit =
-            builder.make_instruction<ExitToInterpreterInstruction>(
-                region_captured, BytecodePCOffset{17});
-        std::array<InstructionId, 1> parameter_ids = {region_parameter.id()};
-        std::array<InstructionId, 1> instructions = {region_exit.id()};
         SideExitRegionId side_exit_region =
-            builder.make_side_exit_region(parameter_ids, instructions)->id();
+            make_single_value_exit(builder, state_order, BytecodePCOffset{17});
         MulSMIWithSideExitInstruction multiply =
             builder.emplace_instruction<MulSMIWithSideExitInstruction>(
                 entry, TaggedValueRef(lhs), TaggedValueRef(rhs), inputs,
