@@ -146,7 +146,7 @@ continues to call the typed target directly on a hit.
 Some builtin families can generate their checked general handler and their
 trusted handlers from one semantic operation. This composition is encouraged
 where it removes duplicated semantics, but it is not a requirement of handler
-declaration or registration.
+declaration.
 
 The dependency runs from shared semantics to both adapter kinds:
 
@@ -181,190 +181,61 @@ from Python `Value` arguments to those types:
 - the resolver selects a trusted adaptation from the observed argument shapes.
 
 All of those entries execute the same underlying operation. Effects and
-registered semantics still belong to each concrete trusted handler because the
+declared semantics still belong to each concrete trusted handler because the
 adaptation itself can change the contract. The float binary machinery below is
 the first concrete type-adapted dunder family; it is not intended to impose the
 float conversion rules on other builtin types.
 
 The reusable operation is therefore an ordinary function over converted C++
 values. It contains no receiver check, operand-shape policy, effects, or
-registered semantics:
+declared semantics:
 
 ```cpp
-static Value float_not_equal(ThreadState *, double left, double right)
+static Value float_add(ThreadState *thread, double left, double right)
 {
-    return left != right ? Value::True() : Value::False();
+    return thread->make_object_value<Float>(left + right).raw_value();
 }
 ```
 
-The checked general entry also needs its receiver error. Raw string literals
-cannot directly serve as pointer-valued template arguments with the required
-identity, so a C++20 structural fixed string carries that text:
-
-```cpp
-template<size_t Size>
-struct FixedWideString
-{
-    wchar_t value[Size];
-
-    consteval FixedWideString(const wchar_t (&source)[Size])
-    {
-        for(size_t index = 0; index < Size; ++index)
-        {
-            value[index] = source[index];
-        }
-    }
-
-    constexpr const wchar_t *c_str() const { return value; }
-};
-```
-
-`FloatBinaryOperation` binds the semantic function to that checked-path error
-and generates the native entry. It does not own trusted-handler effects or
-semantics:
-
-```cpp
-using FloatBinaryFunction = Value (*)(ThreadState *, double, double);
-
-template<typename Operation, TrustedHandlerEffects Effects,
-         TrustedHandlerSemantics Semantics>
-struct UniformFloatBinaryHandlers;
-
-template<FloatBinaryFunction Function, FixedWideString ReceiverError>
-struct FloatBinaryOperation
-{
-    using Self = FloatBinaryOperation<Function, ReceiverError>;
-
-    static constexpr auto function = Function;
-
-    static Value native(ThreadState *thread, Value self, Value other)
-    {
-        if(!has_native_layout<Float>(self))
-        {
-            return thread->set_pending_builtin_exception_string(
-                L"TypeError", ReceiverError.c_str());
-        }
-
-        double right;
-        if(!try_get_float_or_smi_or_bool(other, &right))
-        {
-            return Value::NotImplemented();
-        }
-        return Function(thread, self.get_ptr<Float>()->value, right);
-    }
-
-    template<TrustedHandlerEffects Effects,
-             TrustedHandlerSemantics Semantics>
-    using Handlers =
-        UniformFloatBinaryHandlers<Self, Effects, Semantics>;
-};
-```
-
-The three trusted operand adaptations share one enum-driven target template:
-
-```cpp
-enum class FloatBinaryAdaptation
-{
-    FloatFloat,
-    FloatIntlike,
-    IntlikeFloat,
-};
-
-template<FloatBinaryFunction Function, FloatBinaryAdaptation Adaptation>
-static Value trusted_float_binary_operator(
-    ThreadState *thread, Value left, Value right)
-{
-    if constexpr(Adaptation == FloatBinaryAdaptation::FloatFloat)
-    {
-        return Function(thread, left.get_ptr<Float>()->value,
-                        right.get_ptr<Float>()->value);
-    }
-    else if constexpr(Adaptation == FloatBinaryAdaptation::FloatIntlike)
-    {
-        return Function(thread, left.get_ptr<Float>()->value,
-                        smi_or_bool_as_double(right));
-    }
-    else
-    {
-        return Function(thread, smi_or_bool_as_double(left),
-                        right.get_ptr<Float>()->value);
-    }
-}
-```
-
-Each generated adaptation remains a distinct concrete handler definition:
+In [float.cpp](../src/builtin_types/float.cpp), `FloatBinaryOperation`
+binds that function to the receiver error used by the checked entry. Its
+`Handlers` alias takes the operation's effects and semantics. Each operand
+adaptation produces a typed definition.
 
 ```cpp
 template<typename Operation, FloatBinaryAdaptation Adaptation,
-         TrustedHandlerEffects Effects,
-         TrustedHandlerSemantics Semantics>
+         TrustedHandlerEffects Effects, TrustedHandlerSemantics Semantics>
 struct FloatBinaryHandler
     : TrustedHandlerDefinition<
-          trusted_float_binary_operator<Operation::function, Adaptation>,
+          trusted_adapted_float_binary_operation<Operation::function, Adaptation>,
           Effects, Semantics>
 {};
-
-template<typename Operation, TrustedHandlerEffects Effects,
-         TrustedHandlerSemantics Semantics>
-struct UniformFloatBinaryHandlers
-{
-    using FloatFloat =
-        FloatBinaryHandler<Operation, FloatBinaryAdaptation::FloatFloat,
-                           Effects, Semantics>;
-    using FloatIntlike =
-        FloatBinaryHandler<Operation, FloatBinaryAdaptation::FloatIntlike,
-                           Effects, Semantics>;
-    using IntlikeFloat =
-        FloatBinaryHandler<Operation, FloatBinaryAdaptation::IntlikeFloat,
-                           Effects, Semantics>;
-};
 ```
 
-The uniform set is a float-specific convenience asserting that all three
-adaptations have been reviewed and share one contract. The effects and
-semantics are still instantiated onto each concrete handler and registered per
-native target. Families such as list indexing must instead declare separate
-handlers when their concrete operand adaptations have different effects.
+`FloatBinaryHandlers` keeps the operation's effects for `FloatFloat`,
+`FloatIntlike` and `IntlikeFloat`. For `FloatBigInt` and `BigIntFloat` it
+adds `MayRaise` because converting a large integer to a double can overflow.
+The same addition therefore has different exception behavior depending on
+the selected operand shapes.
 
-The binary resolver consumes one normal and one reflected handler set. Its base
-registers all six concrete targets, while shape selection returns the matching
-named handler's resolution:
-
-```cpp
-template<typename NormalHandlers, typename ReflectedHandlers>
-class FloatBinaryResolver final
-    : public TrustedHandlerResolverBase<
-          typename NormalHandlers::FloatFloat,
-          typename NormalHandlers::FloatIntlike,
-          typename NormalHandlers::IntlikeFloat,
-          typename ReflectedHandlers::FloatFloat,
-          typename ReflectedHandlers::FloatIntlike,
-          typename ReflectedHandlers::IntlikeFloat>
-{
-    // Handler<0..2> are normal; Handler<3..5> are reflected.
-public:
-    static TrustedResolution resolve(
-        VirtualMachine *, ShapeKey, ShapeKey,
-        TrustedHandlerOperandOrder, TrustedHandlerArity);
-};
-```
+The binary resolver takes a normal and a reflected handler set. It selects
+the matching definition by operand order and shape and returns its resolution.
 
 A complete declaration and installation is compact:
 
 ```cpp
-using FloatNe = FloatBinaryOperation<
-    float_not_equal,
-    L"float.__ne__ expects a float receiver">;
-using FloatNeHandlers = FloatNe::Handlers<
-    TrustedHandlerEffects::None,
-    TrustedHandlerSemantics::NotEqual>;
+using FloatAddOperation = FloatBinaryOperation<
+    float_add,
+    L"float.__add__ expects a float receiver">;
+using FloatAddHandlers = FloatAddOperation::Handlers<
+    TrustedHandlerEffects::Allocate,
+    TrustedHandlerSemantics::Add>;
+using FloatAddResolver = FloatBinaryResolver<FloatAddHandlers, FloatAddHandlers>;
 
-with_trusted_handler_resolver<
-    FloatBinaryResolver<FloatNeHandlers, FloatNeHandlers>>(
-        vm,
-        builtin_intrinsic_method(
-            L"__ne__", FloatNe::native,
-            L"Return self != value."));
+with_trusted_handler_resolver(
+    builtin_intrinsic_method(
+        L"__add__", FloatAddOperation::native, L"Return self + value."),
+    FloatAddResolver::resolve);
 ```
 
 Unary operations use the same structure with `FloatUnaryOperation`, one trusted
@@ -375,9 +246,9 @@ handler alias.
 ## Current JIT Consumer
 
 The bytecode-to-Core frontend consumes warmed unary, binary, and ternary
-operator-cache entries without rerunning their resolver. It obtains the cached
-concrete target, queries registry metadata by that target, and requires the
-registered arity to match the bytecode operation. When `MayRaise` is set
+operator-cache entries without rerunning their resolver. It checks the cached arity
+against the decoded operand count before consuming the target and effects.
+When `MayRaise` is set
 and a local exception handler covers the operator, translation resumes
 the interpreter before executing the operator. This preserves local
 exception handling without replaying any effects.
@@ -394,12 +265,12 @@ canonical operand order. Reflected selection and operand adaptation are already
 encoded by the concrete target, so the JIT does not swap operands or repeat
 resolution. Immediate binary bytecodes remain on the interpreter path until
 their embedded constant can be represented as an ordinary call argument.
-Unregistered or ineligible targets likewise exit before the operation and
+Ineligible targets likewise exit before the operation and
 replay the original bytecode.
 
 ## Recognized JIT Expansion
 
-After checking the registered effects, Core translation can specialize
+After checking the declared effects, Core translation can specialize
 known semantics directly. For example, `Add` plus float/SMI-or-Boolean
 inline-cache shapes expands to a float unbox, inline-integer conversion,
 floating-point addition, and result boxing. When no specialization applies,
@@ -410,7 +281,7 @@ and `NoSafepointCall` otherwise.
 This enables a deliberate optimization chain:
 
 ```text
-registered known semantics
+cached semantics
     -> explicit guards, conversions, operation, and boxing
     -> tagged-value facts eliminate redundant guards
     -> unbox(box(value)) simplifies to value
@@ -424,7 +295,7 @@ path where a normal return, opaque call, store, or other tagged consumer require
 it.
 
 Semantic expansion consumes both sources of information without conflating
-them: registered semantics selects the operation, while IC-derived guards select
+them. The cached semantic identity selects the operation, while IC-derived guards select
 and prove the operand adaptation. `Generic` handlers, unsupported shape
 combinations, and known handlers whose expansion is not yet implemented remain
 ordinary native calls.
