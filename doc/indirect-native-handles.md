@@ -7,7 +7,7 @@
 | Implementation | Implemented |
 | Scope | Call-scoped native handles, root publication, overflow storage, and relocation |
 | Owning layers | Native extension API, managed frames, thread state, and memory management |
-| Validated against | `6a48e2a1` (2026-12-05) for the handle storage and initializer frame |
+| Validated against | [Adapter assembly](../src/runtime/aarch64_interpreter.S), [x86-64 assembly](../src/runtime/x86_64_interpreter.S) and [initializer](../src/import_system/native_extension_loader.cpp) |
 | Supersedes | N/A |
 
 ## Purpose
@@ -37,25 +37,15 @@ a valid context.
 
 ## Internal Handle Operations
 
-The representation operations are small inline functions in the internal
-`api/extension_handle.h` header. C API implementation files and extension-call
-thunks use this header; it is not installed as part of the public extension
-API.
-
-The implementation distinguishes an existing rooted slot from a value that
-needs a new root:
+The assembly adapter passes the address of each writable argument cell as
+a handle. C API implementations use these operations from the internal
+[extension handle header](../src/api/extension_handle.h).
 
 ```cpp
-clover_handle handle_from_rooted_slot(clover_context *ctx, Value *slot);
 clover_handle allocate_handle(clover_context *ctx, Value value);
-
-[[nodiscard]] Value resolve_handle(clover_handle handle);
+Value resolve_handle(clover_handle handle);
 [[nodiscard]] Borrowed<> borrow_handle(clover_handle handle);
 ```
-
-`handle_from_rooted_slot` returns the address of an existing rooted slot.
-Managed arguments already occupy stable `Value` slots in the native thunk
-frame.
 
 `allocate_handle` claims a rooted slot for a value produced by a C API call
 and writes the value before calling the overflow helper. Filling the last
@@ -77,30 +67,24 @@ opaque slot pointer.
 
 ## Managed Frame Storage
 
-An extension thunk's builder reserves `frame_handle_cell_count` ordinary
-temporary-register cells in its recorded frame size. Each invocation enters
-with a fixed API-handle chunk on the Clover stack. Incoming argument handles
-point to their own parameter slots.
+The assembly adapter builds a fresh `clover_context` and eight handle
+cells below its frame pointer. Offsets below are in `Value` slots.
 
-The implementation uses a scoped `CodeObjectBuilder::TemporaryReg` while
-emitting the extension call to record those cells in the frame layout.
+| Slots | Contents | Scanned |
+|---|---|---|
+| −4 through −1 | Thread, next cell, end cell, current chunk | No |
+| −12 through −6 | Seven local handles | Yes |
+| −5 | Link to the first overflow chunk | Yes |
 
-The final cell is not available for handle allocation. It is a managed link to
-the first overflow chunk:
+The adapter initializes all eight cells to `Value::not_present()`. Both
+interpreter ports pass addresses into the caller's bound vector starting
+at `fp[2]`. On x86-64, the sixth and seventh outgoing arguments are copies
+of those addresses on the stack. Only the cells they point to are roots.
 
-```text
-managed native thunk frame
-  existing argument slots
-    handle(argN) -> &argument_slot[N]
-  fixed API-handle chunk
-    [handle]
-    [handle]
-    ...
-    [next HandleChunk or not_present]
-```
-
-All unused API-handle cells and the initial link cell contain
-`Value::not_present()`.
+The [AArch64 JIT adapter](aarch64-jit-calling-convention.md#cross-engine-calls)
+spills its `n` arguments into consecutive cells starting at `fp[-12-n]`
+before installing the context pointer in `x0`. The spill cells remain
+addressable until the adapter returns.
 
 ## Overflow Handle Chunks
 
@@ -128,33 +112,11 @@ visits and updates every slot, including the final next-chunk cell. Unused cells
 contain `not_present`, occupied cells contain API values, and the final cell
 contains the next `HandleChunk` or `not_present`.
 
-The raw `Value` span follows the existing `SlotObject` pattern rather than using
-`Member<Value>` for each cell. `HandleChunk` supplies the corresponding native
-layout metadata and manages ownership manually. Its release descriptor releases
-every cell, including the next-chunk link.
-
-The frame scanner visits fixed handle cells. The chunk scanner visits
-overflow cells and the link to the next chunk as strong edges.
-
-The chunk itself must use stable, non-moving storage. Indirect handles are
-interior `Value *` pointers into the chunk, so moving a `HandleChunk` would
-invalidate them even though the collector can update the values stored inside
-it.
-
-The frame link roots the first overflow chunk. Each chunk's final cell roots its
-successor. The context does not separately own or remember any `HandleChunk`:
-
-```text
-managed frame link
-  -> HandleChunk
-       handle slots
-       final link
-         -> HandleChunk
-              ...
-```
-
-When the managed native frame is unwound, its link cell ceases to be a stack
-root. The next collection can reclaim the chain once it is unreachable.
+The chunk uses stable storage because handles point into its slot array.
+The adapter's link cell roots the first chunk and each chunk's final cell
+roots its successor. The context borrows the current chunk for allocation
+and write barriers. Once the adapter returns or unwinds, the collector
+can reclaim an unreachable chain.
 
 ## Context And Allocation
 
@@ -184,34 +146,23 @@ allocation.
 
 ## Scanning And Updating
 
-Argument slots remain ordinary managed-frame roots. The fixed API-handle chunk
-is part of the same managed frame and is scanned as mutable `Value` storage.
-Following its final link reaches every overflow chunk, whose layout descriptor
-scans and updates all of its slots.
-
-Every safepoint record published while the native call is active must use frame
-boundaries that include the complete fixed API-handle chunk, including unused
-`not_present` cells and its final overflow-link cell. This remains true during
-nested native-to-managed calls: the outer native frame and its entire fixed
-handle region stay in the published managed frame chain until the outer call
-returns.
-
-The collector therefore reaches all indirect handle slots without scanning the
-native C stack or treating `clover_context` as an independent root owner.
-
-The allocation cursors borrow storage from the stable Clover stack and the
-frame-owned chunk chain. Those addresses stay valid across relocation.
+The [reference map](jit-reference-map-lookup.md#two-sources-of-maps) for
+the instruction immediately after the native call selects every argument
+cell and all eight handle cells. It excludes the context, saved frame
+record and padding. During a callback the stack walker reaches the
+suspended adapter through the [native frame chain](native-managed-boundaries.md#frame-links-across-native-re-entry).
+The collector rewrites the selected cells in place and follows the link
+to scan the overflow chain. Handle addresses stay valid throughout.
 
 ## Native Module Initialization
 
-The native module loader creates a frame from a shared, layout-only
-`CodeObject` before calling the C initializer. The loader initializes the
-module parameter and handle cells, then publishes the initializer FP and code
-object for reclamation and nested frame placement. It constructs
-`clover_context` from those handle cells. When the initializer returns, the
-loader republishes the enclosing frame from the initializer's caller link and
-restores the previous safepoint record. See [Native/Managed Boundary
-Contracts](native-managed-boundaries.md#native-module-initializer-frame).
+The [loader](../src/import_system/native_extension_loader.cpp) calls the
+initializer directly. It registers two writable slots as borrowed roots,
+one for the module and one for the handle chain head. It initializes
+`next` and `end` to the head and calls `advance_handle_chunk_slow` once
+before invoking the initializer. The first handle thus lives in a stable
+chunk. Both registrations end when the initializer returns. See
+[Native/Managed Boundaries](native-managed-boundaries.md#native-module-initializer-frame).
 
 ## Resolution
 
@@ -220,32 +171,25 @@ returns a view of the same slot without registering another root. Reload
 through the view after managed re-entry and discard it before the native
 call returns. A live handle can point to any of these slots.
 
-- an argument slot in the active managed native frame;
-- an occupied slot in the fixed frame API-handle chunk;
-- an occupied slot in a live overflow `HandleChunk`.
+- An argument cell in the bound vector or JIT spill area.
+- An occupied local handle cell in the adapter.
+- An occupied cell in a live `HandleChunk`, including an initializer's chain.
 
 The final link cell of any chunk, unused capacity, a foreign context, an expired
 context, and arbitrary addresses are extension misuse. The public contract does
 not require the VM to detect such misuse before dereferencing the handle.
 
-The context does not retain `fp` or frame-derived validation metadata. Valid
-handles may originate in an ordinary thunk frame, a module initializer frame,
-or an overflow chunk.
-
-The native callback's returned handle must be resolved before its managed frame
-is unwound. An extension may return an incoming argument handle, a fixed-frame
-API handle, or an overflow handle.
+The adapter dereferences the returned handle while the frame is intact.
+The resulting `Value` can be an ordinary result or an exception marker.
+Both cases must work for argument, local and overflow handles.
 
 ## Verification
 
-The native-module checks cover the public C ABI and result and exception
-behavior. Handle tests should cover:
-
-- argument handles aliasing their original managed argument slots;
-- API results using fixed frame storage;
-- transition to one and multiple overflow chunks;
-- returning argument, fixed-frame, and overflow handles;
-- scanning and updating values in every storage class;
-- survival through the frame link and reclamation after unwinding;
-- cleanup after normal and exceptional native returns;
-- nested native-to-managed calls while the outer handle frame remains live.
+[Interpreter tests](../tests/test_interpreter.cpp) exercise all arities
+and wide calls through collection and exceptions. [Native module tests](../tests/test_native_module_build.cpp)
+check initializer re-entry and writable handle repair. [AArch64 execution tests](../tests/test_aarch64_execution.cpp)
+also check the return PC selected by compiled callers. Together these
+tests cover argument aliases, local handles, multiple overflow chunks,
+returning handles from each storage class, root repair during re-entry,
+reclamation after unwinding and nested calls while the outer handle frame
+remains live.

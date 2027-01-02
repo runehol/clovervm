@@ -345,7 +345,7 @@ TEST(BytecodeHeader, supported_widths_follow_the_bundle_operands)
         }
 
         for(Bytecode opcode:
-            {Bytecode::CallIntrinsic0, Bytecode::CallExtension7,
+            {Bytecode::CallIntrinsic0, Bytecode::CallIntrinsic7,
              Bytecode::MovSmi, Bytecode::JumpIfEqualSmi, Bytecode::BinaryPow,
              Bytecode::CheckOperatorNotImplemented, Bytecode::TernaryPow,
              Bytecode::CheckTernaryOperatorNotImplemented, Bytecode::ToBool,

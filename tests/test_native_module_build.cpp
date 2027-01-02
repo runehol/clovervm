@@ -88,17 +88,12 @@ def run_import():
 run_import()
 )");
     ASSERT_NE(nullptr, importer);
-    Value import_hook =
-        context.vm().global_builtins_module().extract()->get_own_property(
-            context.vm().get_or_create_interned_string_value(L"__import__"));
-    ASSERT_TRUE(has_native_layout<Function>(import_hook));
     StackRoot<TValue<Float>> replacement(
         thread, thread->make_object_value<Float>(381.75));
     struct Observation
     {
         TValue<String> importer_name;
         TValue<String> held_name;
-        CodeObject *import_hook;
         CodeObject *dict_set_item;
         CodeObject *dict_contains;
         Borrowed<TValue<Float>> replacement;
@@ -108,10 +103,8 @@ run_import()
     } observation{
         context.vm().get_or_create_interned_string_value(L"run_import"),
         context.vm().get_or_create_interned_string_value(L"held"),
-        import_hook.get_ptr<Function>()->code_object.extract(),
         builtin_dict_code(context.vm(), L"__setitem__"),
-        builtin_dict_code(context.vm(), L"__contains__"),
-        replacement.borrow()};
+        builtin_dict_code(context.vm(), L"__contains__"), replacement.borrow()};
 
     context.vm().set_safepoint_callback_for_testing(
         [](void *opaque, ThreadState *active_thread, Value, Value *fp,
@@ -127,11 +120,6 @@ run_import()
                 observed.importer = record;
                 return;
             }
-            if(code == observed.import_hook)
-            {
-                observed.import_hook_fp = fp;
-                return;
-            }
             if(code != observed.dict_set_item && code != observed.dict_contains)
             {
                 return;
@@ -141,17 +129,18 @@ run_import()
                       code);
 
             ASSERT_NE(nullptr, observed.importer.frame_pointer);
-            ASSERT_NE(nullptr, observed.import_hook_fp);
             EXPECT_EQ(fp, record.frame_pointer);
-            bool saw_hook = false;
+            Value *hook = nullptr;
             NativeStackWalk::from_native_safepoint().visit_frames(
                 [&](Value *frame, const char *site, const Value *,
                     const Value *) {
-                    if(classify_frame(site) != StaticFrameKind::Interpreter)
-                        return;
-                    saw_hook |= frame == observed.import_hook_fp;
+                    if(site == &cl_resume_interpreter_from_intrinsic5)
+                        hook = frame;
                 });
-            EXPECT_TRUE(saw_hook);
+            ASSERT_NE(nullptr, hook);
+            if(observed.initializer_polls == 0)
+                observed.import_hook_fp = hook;
+            EXPECT_EQ(observed.import_hook_fp, hook);
             EXPECT_EQ(
                 observed.importer.active_code_object_or_not_present,
                 observed.importer.frame_pointer[FrameHeaderCodeObjectOffset]);
@@ -469,8 +458,7 @@ TEST(NativeModuleBuild, ImportingNativeExtensionPopulatesModuleGlobals)
     ASSERT_TRUE(has_native_layout<Function>(answer_func));
     CodeObject *answer_code =
         answer_func.get_ptr<Function>()->code_object.extract();
-    EXPECT_EQ(native_handle_detail::frame_handle_cell_count,
-              answer_code->get_padded_n_ordinary_below_frame_slots());
+    EXPECT_TRUE(answer_code->code.empty());
     Optional<TValue<String>> answer_func_docstring =
         native_cast<Function>(answer_func)->docstring.value();
     ASSERT_TRUE(answer_func_docstring.has_value());

@@ -175,6 +175,7 @@ namespace cl
 
         CodeObjectBuilder(CodeObjectBuilder &&other) noexcept
             : thread(other.thread), code_obj(other.code_obj),
+              native_target_count(other.native_target_count),
               finalized(other.finalized), temporary_reg(other.temporary_reg),
               lowest_temporary_reg(other.lowest_temporary_reg),
               constant_indices_by_raw_value(
@@ -553,9 +554,6 @@ namespace cl
         Expected<uint32_t> emit_call_intrinsic(uint32_t source_offset,
                                                Bytecode op,
                                                uint32_t target_idx);
-        Expected<uint32_t> emit_call_extension(uint32_t source_offset,
-                                               Bytecode op,
-                                               uint32_t target_idx);
         Expected<uint32_t>
         emit_call_runtime_intrinsic0(uint32_t source_offset,
                                      RuntimeIntrinsic0 intrinsic);
@@ -645,6 +643,7 @@ namespace cl
 
         ThreadState *const thread;
         CodeObject *code_obj;
+        uint32_t native_target_count = 0;
         bool finalized = false;
         RegisterIndex temporary_reg = local_register(0);
         RegisterIndex lowest_temporary_reg = local_register(0);

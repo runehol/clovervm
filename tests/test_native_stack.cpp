@@ -222,12 +222,36 @@ TEST(NativeStack, CountsOnlyCallsDiscardedBeforeTheCatchingFrame)
                 frames[depth - i + 1] + FrameBelowFpSlots);
         fp[FrameHeaderCompiledReturnPcOffset] =
             encode_frame_payload_ptr(&cl_interpreter_resume);
-        ExceptionalTarget target = resolve_exceptional_frame_exit(
+        ExceptionalTarget target = resolve_exception_from_interpreter(
             &context.vm(), fp, i == 0 ? base : base + 1, code);
         ASSERT_EQ(target.discarded_frames, i);
         ASSERT_EQ(target.fp, outer);
         ASSERT_EQ(target.interpreted_pc, base + 2);
     }
+}
+
+TEST(NativeStack, AdapterExceptionStartsAtItsOwnMachineRecord)
+{
+    test::VmTestContext context;
+    ThreadState::ActivationScope activation(context.thread());
+    CodeObject *code = context.compile_file(L"pass\n");
+    ASSERT_GE(code->code.size(), 3u);
+    code->exception_table = {{0, 1, 2}};
+    const uint8_t *base = code->code.data();
+    alignas(FrameAlignmentBytes) Value frame[FrameHeaderSize]{};
+    Value *caller = frame + FrameBelowFpSlots;
+    caller[FrameHeaderCodeObjectOffset] = Value::from_oop(code);
+    caller[FrameHeaderSavedPcOffset] = encode_frame_payload_ptr(base + 1);
+
+    alignas(FrameAlignmentBytes)
+        Value adapter[] = {encode_frame_payload_ptr(caller),
+                           encode_frame_payload_ptr(&cl_interpreter_resume)};
+    ExceptionalTarget target =
+        resolve_exception_from_adapter(&context.vm(), adapter);
+    EXPECT_EQ(caller, target.fp);
+    EXPECT_EQ(code, target.code_object);
+    EXPECT_EQ(base + 2, target.interpreted_pc);
+    EXPECT_EQ(1u, target.discarded_frames);
 }
 
 TEST(NativeStack, PublishesOnlyWhileServicingManagedEntries)

@@ -39,6 +39,7 @@
 #include "runtime/direct_mapped_pc_cache.h"
 #include "runtime/operator_dispatch.h"
 #include "runtime/ordering_op.h"
+#include "runtime/reference_map_table.h"
 #include "runtime/thread_state.h"
 #include "runtime/trusted_handler.h"
 #include "util/result.h"
@@ -61,7 +62,6 @@ namespace cl
     class Dict;
     class Function;
     class List;
-    class ReferenceMapTable;
     struct NativeLibraryHandleCache;
     struct PublishedFrameState;
 
@@ -492,7 +492,6 @@ namespace cl
         }
         Expected<CodeObject *>
         clover_function_entry_adapter(ThreadState *thread, uint32_t n_args);
-        [[nodiscard]] Expected<CodeObject *> native_module_initializer_layout();
 
         void install_slice_shapes(ClassObject *cls,
                                   Shape *slice_step_none_shape,
@@ -623,6 +622,8 @@ namespace cl
 
         // Slabs unregister before this index is destroyed.
         jit::CodeCacheSlabIndex code_cache_slabs_;
+        // Owns the static adapter maps borrowed by the PC cache.
+        const ReferenceMapTable native_adapter_maps_;
         DirectMappedPcCache<ReferenceMapLookup, 1024> reference_map_cache_;
 
         // Declared before the slab pool so immortal JIT mappings are destroyed
@@ -686,7 +687,6 @@ namespace cl
             {};
         std::array<CodeObject *, MaxCloverFunctionEntryAdapterArgs + 1>
             clover_function_entry_adapters = {};
-        CodeObject *native_module_initializer_layout_ = nullptr;
         Value range_builtin;
         Member<Optional<TValue<Dict>>> os_error_errno_map_;
         Optional<TValue<Function>> hash_value_helper_function_;
@@ -764,7 +764,6 @@ namespace cl
         {
             visitor(HeapReferenceSlot(&adapter));
         }
-        visitor(HeapReferenceSlot(&native_module_initializer_layout_));
         visitor(HeapReferenceSlot(&range_builtin));
         visitor(HeapReferenceSlot(&os_error_errno_map_));
         visitor(HeapReferenceSlot(&hash_value_helper_function_));

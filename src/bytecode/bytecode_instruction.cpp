@@ -193,14 +193,6 @@ namespace cl
             effects.destination_accumulator();
             return;
         }
-        if(opcode >= Bytecode::CallExtension0 &&
-           opcode <= Bytecode::CallExtension7)
-        {
-            effects.source_parameters(
-                call_arity(opcode, Bytecode::CallExtension0));
-            effects.destination_accumulator();
-            return;
-        }
         if(opcode >= Bytecode::CallSpecialMethod0 &&
            opcode <= Bytecode::CallSpecialMethod3)
         {
@@ -761,14 +753,6 @@ namespace cl
             case Bytecode::CallIntrinsic5:
             case Bytecode::CallIntrinsic6:
             case Bytecode::CallIntrinsic7:
-            case Bytecode::CallExtension0:
-            case Bytecode::CallExtension1:
-            case Bytecode::CallExtension2:
-            case Bytecode::CallExtension3:
-            case Bytecode::CallExtension4:
-            case Bytecode::CallExtension5:
-            case Bytecode::CallExtension6:
-            case Bytecode::CallExtension7:
             case Bytecode::Wide16:
             case Bytecode::Wide32:
             case Bytecode::Invalid:

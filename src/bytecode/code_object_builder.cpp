@@ -1218,18 +1218,6 @@ namespace cl
     }
 
     Expected<uint32_t>
-    CodeObjectBuilder::emit_call_extension(uint32_t source_offset, Bytecode op,
-                                           uint32_t target_idx)
-    {
-        assert(
-            op == Bytecode::CallExtension0 || op == Bytecode::CallExtension1 ||
-            op == Bytecode::CallExtension2 || op == Bytecode::CallExtension3 ||
-            op == Bytecode::CallExtension4 || op == Bytecode::CallExtension5 ||
-            op == Bytecode::CallExtension6 || op == Bytecode::CallExtension7);
-        return emit_instruction(source_offset, op, {target_idx});
-    }
-
-    Expected<uint32_t>
     CodeObjectBuilder::emit_call_runtime_intrinsic0(uint32_t source_offset,
                                                     RuntimeIntrinsic0 intrinsic)
     {
@@ -1343,12 +1331,13 @@ namespace cl
     Expected<uint32_t>
     CodeObjectBuilder::add_native_function_target(NativeFunctionTarget target)
     {
-        if(code_obj->native_function_targets.size() > UINT32_MAX)
+        assert_not_finalized();
+        if(native_target_count == code_obj->native_function_targets.size())
             return Expected<uint32_t>::raise_exception(
                 thread, L"SystemError",
                 L"native function target table index out of range");
-        uint32_t idx = uint32_t(code_obj->native_function_targets.size());
-        code_obj->native_function_targets.push_back(target);
+        uint32_t idx = native_target_count++;
+        code_obj->native_function_targets[idx] = target;
         return Expected<uint32_t>::ok(idx);
     }
 
@@ -1398,11 +1387,7 @@ namespace cl
         }
         assert((n_slots & 1) == 0);
         assert(Bytecode(code_obj->code[0]) == Bytecode::Enter);
-        uint32_t parameter_slots = code_obj->get_padded_n_parameters();
-        code_obj->function_signature.argument_bytes =
-            parameter_slots * sizeof(Value);
-        code_obj->interpreter_above_fp_slots =
-            parameter_slots + FrameAboveFpSlots;
+        code_obj->finalize_argument_layout();
         code_obj->interpreter_below_fp_slots = n_slots + FrameBelowFpSlots;
         write_operand(code_obj->code.data(),
                       bytecode_info(Bytecode::Enter).format_info().operand(0),

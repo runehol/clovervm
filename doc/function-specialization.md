@@ -17,10 +17,10 @@ metadata, and JIT call lowering are still evolving.
 
 ## Motivation
 
-A registered native function currently exposes complete Python behavior through
-a small synthetic `Function` and `CodeObject`. Its bytecode calls a C++ target
-and returns. Type checks, shape discrimination, and fallback behavior performed
-inside that C++ target are opaque to the JIT.
+A registered native function exposes Python behavior through a managed
+`Function` and a bytecode-free `CodeObject`. A [linked adapter](function-calling-convention.md#native-function-entries)
+calls the native target. Type checks, shape discrimination and fallback
+behavior inside that target remain opaque to the JIT.
 
 Trusted operator handlers have a different and potentially more useful shape.
 The runtime resolves operand types and protocol state before selecting a native

@@ -1,3 +1,4 @@
+#include "api/extension_handle.h"
 #include "builtin_types/float.h"
 #include "builtin_types/module_object.h"
 #include "builtin_types/tuple.h"
@@ -2605,6 +2606,31 @@ def augmented_xor_immediate(a):
         EXPECT_FALSE(adapter->has_jit_code());
     }
 
+    TEST(AArch64Execution, DeclinesNativeFunctionsWithoutBytecode)
+    {
+        test::VmTestContext context;
+        ThreadState *thread = context.thread();
+        ThreadState::ActivationScope active(thread);
+        TValue<Function> intrinsic =
+            make_intrinsic_function(
+                &context.vm(), +[](ThreadState *) { return Value::None(); })
+                .value();
+        TValue<Function> extension =
+            make_extension_function(
+                &context.vm(), interned_string(thread, L"identity"),
+                +[](clover_context *, clover_handle arg) { return arg; },
+                Optional<TValue<String>>::none())
+                .value();
+        for(TValue<Function> fn: {intrinsic, extension})
+        {
+            CodeObject *code = fn.extract()->code_object.extract();
+            auto result = compile_jit_code(*thread, *code);
+            ASSERT_FALSE(result);
+            EXPECT_EQ(JitCodeError::NoBytecode,
+                      std::get<JitCodeError>(result.error()));
+        }
+    }
+
     TEST(AArch64Execution, DeclinesUnencodableRecoveryFrame)
     {
         cl::test::VmTestContext context;
@@ -5177,6 +5203,232 @@ probe()
         EXPECT_FALSE(fixture.thread()->has_pending_exception());
     }
 
+    template <typename... Args>
+    static Value intrinsic_digits(ThreadState *, Args... args)
+    {
+        // Distinguish compiled dispatch from an interpreter fallback.
+        bool from_jit = false;
+        NativeStackWalk::from_native_safepoint().visit_frames(
+            [&](Value *, const char *pc, const Value *, const Value *) {
+                if(pc == &cl_resume_jit_from_intrinsic)
+                    from_jit = true;
+            });
+        if(!from_jit)
+            return Value::None();
+        int64_t digits = 0;
+        ((digits = digits * 10 + args.get_smi()), ...);
+        return Value::from_smi(digits);
+    }
+
+    TEST(AArch64Execution, JitCallsIntrinsicAtEveryArity)
+    {
+        auto check = []<typename... Args>(
+                         Value (*target)(ThreadState *, Args...)) {
+            SCOPED_TRACE(sizeof...(Args));
+            PythonJitExecutionFixture fixture;
+            std::wstring source = L"def caller(fn): return fn(";
+            int expected = 0;
+            for(size_t i = 1; i <= sizeof...(Args); ++i)
+            {
+                if(i > 1)
+                    source += L", ";
+                source += std::to_wstring(i);
+                expected = expected * 10 + int(i);
+            }
+            source += L")\n";
+            fixture.execute_module(source.c_str());
+            StackRoot<TValue<Function>> fn(
+                fixture.thread(),
+                make_intrinsic_function(fixture.thread()->get_machine(), target)
+                    .value());
+            EXPECT_EQ(Value::None(), fixture.call(L"caller", fn.raw_value()));
+
+            ManagedCallObserver observer;
+            ASSERT_TRUE(
+                fixture.jit_compile(L"caller", JitCompilerOptions{&observer}));
+            ASSERT_EQ(1u, observer.indirect_calls);
+            EXPECT_EQ(Value::from_smi(expected),
+                      fixture.call(L"caller", fn.raw_value()));
+        };
+#define CL_NATIVE_ADAPTER_ARITY(n)                                             \
+    check(static_cast<IntrinsicFunction##n>(intrinsic_digits));
+#include "runtime/native_adapter_arity.def"
+#undef CL_NATIVE_ADAPTER_ARITY
+    }
+
+    TEST(AArch64Execution,
+         JitIntrinsicReentryMovesCallerRootAndPropagatesException)
+    {
+        PythonJitExecutionFixture fixture;
+        fixture.execute_module(LR"(
+import gc
+def caller(fn, callback, held):
+    fn(callback)
+    return held
+
+def collect(): gc.collect()
+error = ValueError("from callback")
+def fail():
+    gc.collect()
+    raise error
+
+def invoke(fn):
+    try:
+        caller(fn, fail, None)
+    except ValueError as caught:
+        return caught is error
+    return False
+)");
+        ThreadState *thread = fixture.thread();
+        auto reenter = [](ThreadState *thread, Value callback) {
+            return thread->call_clovervm_function(
+                TValue<Function>::from_value_assumed(callback));
+        };
+        StackRoot<TValue<Function>> fn(
+            thread,
+            make_intrinsic_function(thread->get_machine(), +reenter).value());
+        auto call = [&](Value held) {
+            return fixture.call(L"caller", fn.raw_value(),
+                                fixture.function(L"collect").raw_value(), held);
+        };
+        ASSERT_EQ(Value::None(), call(Value::None()));
+        ManagedCallObserver observer;
+        ASSERT_TRUE(
+            fixture.jit_compile(L"caller", JitCompilerOptions{&observer}));
+        ASSERT_EQ(1u, observer.indirect_calls);
+
+        StackRoot<TValue<Float>> held(thread,
+                                      thread->make_object_value<Float>(42.0));
+        const int64_t before = held.raw_value().as.integer;
+        Value result = call(held.raw_value());
+        ASSERT_NE(before, held.raw_value().as.integer);
+        EXPECT_EQ(held.raw_value(), result);
+        EXPECT_EQ(Value::True(), fixture.call(L"invoke", fn.raw_value()));
+        EXPECT_FALSE(thread->has_pending_exception());
+    }
+
+    template <typename... Args>
+    static clover_handle extension_digits(clover_context *ctx, Args... args)
+    {
+        static constexpr const char *labels[][2] = {
+#define CL_NATIVE_ADAPTER_ARITY(n)                                             \
+    {&cl_resume_interpreter_from_extension##n,                                 \
+     &cl_resume_jit_from_extension##n},
+#include "runtime/native_adapter_arity.def"
+#undef CL_NATIVE_ADAPTER_ARITY
+        };
+        const auto &[interpreted, compiled] = labels[sizeof...(Args)];
+        int entry = 0;
+        NativeStackWalk::from_native_safepoint().visit_frames(
+            [&](Value *, const char *pc, const Value *, const Value *) {
+                if(pc == interpreted)
+                    entry = 1;
+                if(pc == compiled)
+                    entry = 2;
+            });
+        // The leading digit distinguishes both adapters and bytecode fallback.
+        int64_t digits = entry;
+        ((digits = digits * 10 + resolve_handle(args).get_smi()), ...);
+        return allocate_handle(ctx, Value::from_smi(digits));
+    }
+
+    TEST(AArch64Execution, ExtensionAdaptersPassHandlesAtEveryArity)
+    {
+        auto check = []<typename... Args>(
+                         clover_handle (*target)(clover_context *, Args...)) {
+            SCOPED_TRACE(sizeof...(Args));
+            PythonJitExecutionFixture fixture;
+            std::wstring source = L"def caller(fn): return fn(";
+            int interpreted = 1, compiled = 2;
+            for(size_t i = 1; i <= sizeof...(Args); ++i)
+            {
+                if(i > 1)
+                    source += L", ";
+                source += std::to_wstring(i);
+                interpreted = interpreted * 10 + int(i);
+                compiled = compiled * 10 + int(i);
+            }
+            source += L")\n";
+            fixture.execute_module(source.c_str());
+            ThreadState *thread = fixture.thread();
+            StackRoot<TValue<Function>> fn(
+                thread,
+                make_extension_function(
+                    thread->get_machine(), interned_string(thread, L"digits"),
+                    target, Optional<TValue<String>>::none())
+                    .value());
+            EXPECT_EQ(Value::from_smi(interpreted),
+                      fixture.call(L"caller", fn.raw_value()));
+            ASSERT_TRUE(fixture.jit_compile(L"caller"));
+            EXPECT_EQ(Value::from_smi(compiled),
+                      fixture.call(L"caller", fn.raw_value()));
+        };
+#define CL_NATIVE_ADAPTER_ARITY(n)                                             \
+    check(static_cast<clover_extension_fn_##n>(extension_digits));
+#include "runtime/native_adapter_arity.def"
+#undef CL_NATIVE_ADAPTER_ARITY
+    }
+
+    TEST(AArch64Execution, ExtensionHandlesSurviveCollectionAndExceptions)
+    {
+        PythonJitExecutionFixture fixture;
+        fixture.execute_module(LR"(
+import gc
+def caller(fn, callback, arg): return fn(callback, arg)
+def collect(): gc.collect()
+error = ValueError("from extension callback")
+def fail():
+    gc.collect()
+    raise error
+def invoke(fn):
+    try:
+        caller(fn, fail, None)
+    except ValueError as caught:
+        return caught is error
+    return False
+)");
+        auto reenter = [](clover_context *ctx, clover_handle callback,
+                          clover_handle arg) {
+            clover_handle local = allocate_handle(ctx, resolve_handle(arg));
+            while(!ctx->current_chunk)
+                allocate_handle(ctx, Value::None());
+            clover_handle overflow = allocate_handle(ctx, resolve_handle(arg));
+
+            Value result = ctx->thread->call_clovervm_function(
+                TValue<Function>::from_value_assumed(resolve_handle(callback)));
+            if(result.is_exception_marker())
+                return allocate_handle(ctx, result);
+            EXPECT_EQ(resolve_handle(arg), resolve_handle(local));
+            EXPECT_EQ(resolve_handle(arg), resolve_handle(overflow));
+            return arg;
+        };
+        ThreadState *thread = fixture.thread();
+        StackRoot<TValue<Function>> fn(
+            thread,
+            make_extension_function(thread->get_machine(),
+                                    interned_string(thread, L"reenter"),
+                                    +reenter, Optional<TValue<String>>::none())
+                .value());
+        auto check = [&] {
+            StackRoot<TValue<Float>> held(
+                thread, thread->make_object_value<Float>(42.0));
+            const int64_t before = held.raw_value().as.integer;
+            Value result = fixture.call(
+                L"caller", fn.raw_value(),
+                fixture.function(L"collect").raw_value(), held.raw_value());
+            ASSERT_NE(before, held.raw_value().as.integer);
+            EXPECT_EQ(held.raw_value(), result);
+            EXPECT_EQ(Value::True(), fixture.call(L"invoke", fn.raw_value()));
+            EXPECT_FALSE(thread->has_pending_exception());
+        };
+        check();
+        ManagedCallObserver observer;
+        ASSERT_TRUE(
+            fixture.jit_compile(L"caller", JitCompilerOptions{&observer}));
+        ASSERT_EQ(1u, observer.indirect_calls);
+        check();
+    }
+
     TEST(AArch64Execution, ExceptionCrossesDirectAndIndirectManagedCalls)
     {
         PythonJitExecutionFixture fixture;
@@ -5352,6 +5604,161 @@ def collect(): pass
         ASSERT_NE(nullptr, source->get_jit_code());
         EXPECT_EQ(source->get_jit_code(),
                   vm.lookup_jit_code_object(source->jit_call_entry));
+    }
+
+    TEST(AArch64Execution, RecursiveEntryPollRepairsLiveRoots)
+    {
+        PythonJitExecutionFixture fixture;
+        fixture.execute_module(LR"(
+def make(captured):
+    def recurse(p, q, r, a, b, c, d, e, f, g): return captured
+    return recurse
+recurse = make(42)
+def run(a, b, c, d, e, f, g):
+    return recurse(True, True, True, a, b, c, d, e, f, g)
+)");
+        ThreadState *thread = fixture.thread();
+        VirtualMachine &vm = *thread->get_machine();
+        CodeObject *code = fixture.code_object(L"recurse");
+        ASSERT_EQ(1u, code->n_freevars);
+        // Use the closure entry ABI directly. Translating CopyFreeVars would
+        // side-exit before reaching the recursive call.
+        CompilationSession session{*thread};
+        auto builder = GraphBuilder::core(session);
+        builder.set_bytecode_state_order(BytecodeStateOrder(*code));
+        Block *entry = builder.emplace_block();
+        Block *recur = builder.emplace_block();
+        Block *done = builder.emplace_block();
+        auto param = [&](Block *block) {
+            return builder.emplace_parameter<ParameterInstruction>(block);
+        };
+        auto condition = param(entry);
+        std::vector<ProgramValueRef> inputs;
+        for(uint32_t i = 1; i < code->function_signature.n_parameters; ++i)
+            inputs.emplace_back(param(entry));
+        builder.emplace_parameter<ParameterPointerInstruction>(entry);
+        builder.emplace_parameter<ParameterPointerInstruction>(entry);
+        inputs.emplace_back(param(entry));
+        builder.emplace_instruction<ConditionalBranchInstruction>(
+            entry, TaggedValueRef(condition),
+            builder.make_block_edge(entry, recur, inputs),
+            builder.make_block_edge(entry, done, std::array{inputs[2]}));
+        builder.emplace_instruction<BareReturnInstruction>(
+            done, TaggedValueRef(param(done)));
+        TaggedValueRef q(param(recur)), r(param(recur)), a(param(recur));
+        TaggedValueRef b(param(recur)), c(param(recur)), d(param(recur));
+        TaggedValueRef e(param(recur)), f(param(recur)), g(param(recur));
+        TaggedValueRef self(param(recur));
+        // Shift in False to stop after three calls. Rotate the objects
+        // across x3..x7 and the two incoming stack slots.
+        TaggedValueRef stop(builder.emplace_instruction<ConstInstruction>(
+            recur, Value::False()));
+        std::array next{q, r, stop, b, c, d, e, f, g, a};
+        builder.emplace_instruction<IndirectManagedCallInstruction>(
+            recur, self, self, next, BytecodePCOffset{7});
+        builder.emplace_instruction<BareReturnInstruction>(recur, a);
+        ASSERT_NO_FATAL_FAILURE(publish_managed_caller(
+            fixture, L"recurse", session, *builder.finalize()));
+        const auto maps = code->get_jit_code()->reference_maps().entries();
+        ASSERT_EQ(2u, maps.size());
+
+        using Arguments = std::array<StackRoot<TValue<Float>>, 7>;
+        Arguments objects{{{thread, thread->make_object_value<Float>(1.0)},
+                           {thread, thread->make_object_value<Float>(2.0)},
+                           {thread, thread->make_object_value<Float>(3.0)},
+                           {thread, thread->make_object_value<Float>(4.0)},
+                           {thread, thread->make_object_value<Float>(5.0)},
+                           {thread, thread->make_object_value<Float>(6.0)},
+                           {thread, thread->make_object_value<Float>(7.0)}}};
+        StackRoot<TValue<Function>> function(thread,
+                                             fixture.function(L"recurse"));
+        struct Observation
+        {
+            ThreadState *thread;
+            const Arguments &objects;
+            Borrowed<TValue<Function>> function;
+            std::span<const ReferenceMapEntry> maps;
+            size_t entries = 0;
+            std::array<int64_t, 7> previous{};
+            int64_t previous_function = 0;
+
+            void remember_addresses()
+            {
+                for(size_t i = 0; i < objects.size(); ++i)
+                    previous[i] = objects[i].raw_value().as.integer;
+                previous_function = function.raw_value().as.integer;
+            }
+        } state{thread, objects, function.borrow(), maps};
+        state.remember_addresses();
+        vm.set_safepoint_trace_observer_for_testing(
+            [](void *opaque, const gc::CloverHeapAdapter &) {
+                auto &seen = *static_cast<Observation *>(opaque);
+                const NativeStackWalk *walk = seen.thread->published_walk();
+                ASSERT_NE(nullptr, walk);
+                auto saved =
+                    seen.thread->transition_execution_context().saved_gprs();
+                size_t callers = 0;
+                bool at_entry = false;
+                walk->visit_frames([&](Value *fp, const char *pc, const Value *,
+                                       const Value *) {
+                    const auto address =
+                        cl::detail::MachineAddressAccess::from_pointer(pc);
+                    if(address == seen.maps[0].pc)
+                    {
+                        ASSERT_LT(seen.entries, 4u);
+                        EXPECT_FALSE(at_entry);
+                        at_entry = true;
+                        const Value fn = seen.function.raw_value();
+                        EXPECT_NE(seen.previous_function, fn.as.integer);
+                        EXPECT_EQ(fn, std::bit_cast<Value>(saved[20]));
+                        for(size_t i = 0; i < seen.objects.size(); ++i)
+                        {
+                            const size_t index =
+                                (seen.entries + i) % seen.objects.size();
+                            Value expected = seen.objects[index].raw_value();
+                            EXPECT_NE(seen.previous[index],
+                                      expected.as.integer);
+                            EXPECT_EQ(expected,
+                                      i < 5 ? std::bit_cast<Value>(saved[3 + i])
+                                            : fp[FrameAboveFpSlots + (i - 5)]);
+                        }
+                    }
+                    if(address != seen.maps[1].pc)
+                        return;
+                    ASSERT_TRUE(at_entry);
+                    ASSERT_LT(callers, seen.entries);
+                    // Each caller returns its own a, starting with the
+                    // innermost suspended activation.
+                    ++callers;
+                    Value held =
+                        seen.objects[seen.entries - callers].raw_value();
+                    bool repaired = false;
+                    visit_reference_map_root_slots(
+                        decode_reference_map(seen.maps[1].map), fp, saved,
+                        [&](HeapReferenceSlot slot) {
+                            repaired |= slot.load_pointer() == held.as.ptr;
+                        });
+                    EXPECT_TRUE(repaired);
+                });
+                if(at_entry)
+                {
+                    EXPECT_EQ(seen.entries, callers);
+                    ++seen.entries;
+                }
+                seen.remember_addresses();
+            },
+            &state);
+        vm.start_forcing_safepoints(SafepointAction::ExplicitFullCollection);
+        Value result =
+            fixture.call(L"run", objects[0].raw_value(), objects[1].raw_value(),
+                         objects[2].raw_value(), objects[3].raw_value(),
+                         objects[4].raw_value(), objects[5].raw_value(),
+                         objects[6].raw_value());
+        vm.stop_forcing_safepoints();
+        vm.clear_safepoint_request();
+        vm.set_safepoint_trace_observer_for_testing(nullptr, nullptr);
+        EXPECT_EQ(4u, state.entries);
+        EXPECT_EQ(objects[0].raw_value(), result);
     }
 
     TEST(AArch64Execution, ManagedCallsRepairSuspendedCallerAcrossMixedFrames)

@@ -40,7 +40,6 @@
 #include "builtin_types/weak_reference.h"
 #include "builtin_types/zip.h"
 #include "bytecode/code_object.h"
-#include "bytecode/code_object_builder.h"
 #include "compiler/codegen.h"
 #include "compiler/parser.h"
 #include "gc/clover_heap_adapter.h"
@@ -80,6 +79,7 @@
 #include "runtime/reference_map_table.h"
 #include "runtime/thread_state.h"
 #include "runtime/unicode_error.h"
+#include <array>
 #include <bit>
 #include <cassert>
 #include <cerrno>
@@ -512,8 +512,57 @@ namespace cl
                                             sizeof(SafepointRequests));
     }
 
+    static bool in_native_adapter_range(MachineAddress pc)
+    {
+        using detail::MachineAddressAccess;
+        const MachineAddress begin =
+            MachineAddressAccess::from_pointer(&cl_native_adapters_begin);
+        const MachineAddress end =
+            MachineAddressAccess::from_pointer(&cl_native_adapters_end);
+        return begin <= pc && pc < end;
+    }
+
+    // Both ports place the handle cells immediately below clover_context.
+    static constexpr int32_t first_extension_handle_slot =
+        -int32_t(sizeof(clover_context) / sizeof(Value)) -
+        int32_t(native_handle_detail::frame_handle_cell_count);
+
+    template <size_t Arity>
+    static void add_extension_map(ReferenceMapTableBuilder &builder,
+                                  const char *pc, int32_t argument_base)
+    {
+        constexpr int32_t handles =
+            native_handle_detail::frame_handle_cell_count;
+        std::array<int32_t, handles + Arity> slots{};
+        for(int32_t i = 0; i < handles; ++i)
+            slots[i] = first_extension_handle_slot + i;
+        for(int32_t i = 0; i < int32_t(Arity); ++i)
+            slots[handles + i] = argument_base + i;
+        if(!builder.add(detail::MachineAddressAccess::from_pointer(pc), slots))
+            fatal("extension adapter reference map too large");
+    }
+
+    static ReferenceMapTable build_native_adapter_maps()
+    {
+        ReferenceMapTableBuilder builder;
+#define CL_NATIVE_ADAPTER_ARITY(n)                                             \
+    add_extension_map<n>(builder, &cl_resume_interpreter_from_extension##n,    \
+                         parameter_register(0));
+#include "runtime/native_adapter_arity.def"
+#undef CL_NATIVE_ADAPTER_ARITY
+#if defined(__aarch64__)
+#define CL_NATIVE_ADAPTER_ARITY(n)                                             \
+    add_extension_map<n>(builder, &cl_resume_jit_from_extension##n,            \
+                         first_extension_handle_slot - n);
+#include "runtime/native_adapter_arity.def"
+#undef CL_NATIVE_ADAPTER_ARITY
+#endif
+        return builder.finalize();
+    }
+
     VirtualMachine::VirtualMachine(std::span<const std::wstring> argv)
         : safepoint_requests_(allocate_safepoint_requests()),
+          native_adapter_maps_(build_native_adapter_maps()),
           range_builtin(Value::None()),
           hash_value_helper_function_(Optional<TValue<Function>>::none()),
           test_equal_helper_function_(Optional<TValue<Function>>::none()),
@@ -570,6 +619,8 @@ namespace cl
                 }
             }
         } bootstrap_cleanup{this};
+
+        publish_reference_maps(native_adapter_maps_, nullptr);
 
         // make the main thread
         ThreadState *default_thread = make_new_thread();
@@ -721,6 +772,8 @@ namespace cl
     ReferenceMapLookup
     VirtualMachine::lookup_reference_map_uncached(MachineAddress pc) const
     {
+        if(in_native_adapter_range(pc))
+            return {native_adapter_maps_.lookup(pc), nullptr};
         const jit::JitCodeObject *code = lookup_jit_code_object(pc);
         if(!code)
             return {};
@@ -1038,28 +1091,6 @@ namespace cl
                 thread, this, n_args));
         }
         return Expected<CodeObject *>::ok(adapter);
-    }
-
-    Expected<CodeObject *> VirtualMachine::native_module_initializer_layout()
-    {
-        if(native_module_initializer_layout_ == nullptr)
-        {
-            CodeObjectBuilder builder(this, nullptr, global_builtins_module(),
-                                      nullptr,
-                                      get_or_create_interned_string_value(
-                                          L"<native_module_initializer>"));
-            builder.n_parameters() = 1;
-            builder.n_positional_parameters() = 1;
-            builder.function_signature().n_pos_or_kw_parameters = 1;
-            {
-                CodeObjectBuilder::TemporaryReg handle_cells(
-                    builder, native_handle_detail::frame_handle_cell_count);
-            }
-            // The loader initializes the frame directly and never dispatches
-            // it.
-            native_module_initializer_layout_ = CL_TRY(builder.finalize());
-        }
-        return Expected<CodeObject *>::ok(native_module_initializer_layout_);
     }
 
     void VirtualMachine::install_native_layout_mappings(

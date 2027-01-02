@@ -1,12 +1,12 @@
 #ifndef CL_EXTENSION_HANDLE_H
 #define CL_EXTENSION_HANDLE_H
-#include "bytecode/code_object.h"
 
 #include "gc/write_barrier.h"
 #include "memory/root.h"
 #include "object_model/value.h"
 #include "util/compiler.h"
 
+#include <cassert>
 #include <clovervm/native_module.h>
 #include <cstddef>
 #include <cstdint>
@@ -62,14 +62,6 @@ namespace cl
         void advance_handle_chunk_slow(clover_context *ctx);
     }  // namespace native_handle_detail
 
-    ALWAYSINLINE clover_handle handle_from_rooted_slot(clover_context *ctx,
-                                                       Value *slot)
-    {
-        assert(ctx != nullptr);
-        assert(slot != nullptr);
-        return reinterpret_cast<uintptr_t>(slot);
-    }
-
     ALWAYSINLINE clover_handle allocate_handle(clover_context *ctx, Value value)
     {
         assert(ctx != nullptr);
@@ -99,21 +91,6 @@ namespace cl
     [[nodiscard]] ALWAYSINLINE Borrowed<> borrow_handle(clover_handle handle)
     {
         return Borrowed<>(reinterpret_cast<Value *>(handle));
-    }
-
-    inline clover_context make_extension_context(ThreadState *thread, Value *fp)
-    {
-        assert(thread != nullptr);
-        Value *begin = fp - FrameBelowFpSlots -
-                       int32_t(native_handle_detail::frame_handle_cell_count);
-        for(size_t idx = 0; idx < native_handle_detail::frame_handle_cell_count;
-            ++idx)
-        {
-            begin[idx] = Value::not_present();
-        }
-        return clover_context{
-            thread, begin,
-            begin + native_handle_detail::frame_handle_cell_count - 1};
     }
 }  // namespace cl
 

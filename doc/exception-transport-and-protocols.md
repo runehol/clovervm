@@ -107,6 +107,7 @@ struct ExceptionalTarget
 
     // Always valid: bytecode landing-pad pc in code_object.
     const uint8_t *interpreted_pc;
+    uintptr_t discarded_frames;
 
     // Optional compiled landing-pad entry. Null means enter the interpreter at
     // interpreted_pc.
@@ -122,49 +123,34 @@ exceptional frame exit:
   otherwise pop/restore the caller frame and continue exceptional unwinding
 ```
 
-The design intentionally does not tag the return `CodeObject*`, does not use
-`fp[1]` for exception transport, and does not make native/C boundaries a
-first-order frame kind. Native and protocol calls are adapted through managed
-thunks.
+The saved return PC identifies the caller. The exception stays pending on
+`ThreadState` while the unwinder searches for a handler.
 
 ## Adapter Thunks
 
-Managed thunks normalize implementation-specific result conventions into the VM
-exception model. A thunk is an ordinary managed Clover frame for unwinding, but
-its code object may later be marked hidden from tracebacks.
+Standalone intrinsic and extension functions enter [static assembly
+adapters](function-calling-convention.md#native-function-entries). An
+intrinsic returns a `Value`. An extension returns a handle that the adapter
+dereferences while its frame is intact. Ordinary results return directly.
 
-The common adapter shape is:
+On `Value::exception_marker()` the adapter keeps its frame and enters
+[`cl_propagate_adapter_exception`](../src/runtime/interpreter.cpp) with
+zero discarded frames. The adapter has no local handler. The shared walk
+follows the saved frame pointer and return PC and counts one discarded
+call per step, including intervening adapters. For a suspended interpreted
+caller, the byte before the saved continuation identifies the call for
+handler lookup. Compiled frames currently pass through as well.
 
-```text
-CallIntrinsicN / CallFastProtocol / other implementation-specific call
-ReturnOrRaiseException
-```
+Managed bytecode can still embed `CallIntrinsicN`. The [dictionary error
+paths](../src/builtin_types/dict.cpp#L501) use `ReturnOrRaiseException`
+to handle the result. Both the opcode and the assembly adapter
+use `normalize_native_exception_marker` to preserve a pending exception,
+materialize pending `StopIteration` or raise `SystemError` if nothing is
+pending.
 
-`ReturnOrRaiseException` has a narrow contract:
-
-```text
-if accumulator != Value::exception_marker():
-  normal Return
-
-if accumulator == Value::exception_marker():
-  pending exception must be set
-  if pending.kind == StopIteration:
-    materialize/promote StopIteration to an ordinary exception object
-  enter managed exceptional unwind
-```
-
-Marker with no pending exception is an internal VM error.
-
-Only explicit adapter or protocol continuation opcodes observe
-`Value::exception_marker()`. Ordinary opcodes and ordinary returns do not.
-
-Native functions participate through thunks. A native success writes a normal
-`Value` to the accumulator. An explicit native VM-exception result sets pending
-exception state and writes `Value::exception_marker()`. The thunk's
-`ReturnOrRaiseException` converts that marker into managed exceptional unwind.
-Native-to-managed call wrappers perform the reverse conversion at native
-boundaries: managed exceptions remain pending on `ThreadState` and return
-`Value::exception_marker()` to native code. See
+When a native callback into managed code fails, the native caller receives
+`Value::exception_marker()` with the exception pending. This lets native
+cleanup run before propagation resumes. See
 [Native/Managed Boundaries](native-managed-boundaries.md).
 
 An adapter could wrap `stop_returning_code_object` in a dedicated function
@@ -300,26 +286,10 @@ Separate `CodeObject`s also make traceback policy cleaner. If
 `stop_returning_code_object` is the real implementation, the hide flag can remain
 per `CodeObject` instead of becoming a per-entry special case.
 
-Native functions are already wrapped in managed `Function` thunks, so a native
-stop-returning function can have both an `ordinary_code_object` thunk and a
-`stop_returning_code_object` thunk. These are sibling thunk bodies that both call
-the same native implementation directly. The ordinary thunk normalizes native
-failure and stop-returning completion into ordinary managed exceptional unwind;
-the stop-returning thunk leaves its own protocol completion as pending
-`StopIteration` plus `Value::exception_marker()`.
-
-```text
-ordinary native thunk:
-  CallIntrinsicN
-  ReturnOrRaiseException
-
-stop-returning native thunk:
-  CallIntrinsicN
-  ReturnStopIterationOrRaiseException
-```
-
-This keeps the native implementation as the shared low-level body without making
-one thunk variant call the other.
+A future stop-returning entry would need to preserve compact pending
+`StopIteration` when the protocol consumes it. The ordinary native adapter
+currently materializes it. For a managed body that embeds `CallIntrinsicN`,
+the proposed stop-returning variant would change the return opcode.
 
 `ReturnStopIterationOrRaiseException` is the stop-returning sibling of
 `ReturnOrRaiseException`:
@@ -751,7 +721,7 @@ Completed foundation:
 
 - pending exception state on `ThreadState`
 - exceptional frame exit distinct from normal `Return`
-- `ReturnOrRaiseException` for managed thunks/adapters
+- static native adapters and `ReturnOrRaiseException` for embedded intrinsics
 - compact pending `StopIteration` plus materialization helpers
 - parser/codegen/runtime support for Python-authored `raise`
 - exception tables and local handler metadata

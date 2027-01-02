@@ -170,6 +170,192 @@ HIDDEN(SYM(cl_interpreter_marker))
 SYM(cl_interpreter_marker):
     brk #0
 
+// The caller's bound vector starts at fp[2]. Load only actual arguments,
+// leaving alignment padding untouched. x0 carries the thread.
+.macro intrinsic_adapter entry, resume, arity
+    .globl \entry
+    HIDDEN(\entry)
+\entry:
+    stp x29, x30, [sp, #-16]!
+    mov x29, sp
+    ldr x16, [x24, #CL_CODE_NATIVE_FUNCTION_TARGETS]
+    mov x0, x25
+    .if \arity >= 2
+    ldp x1, x2, [x29, #16]
+    .elseif \arity == 1
+    ldr x1, [x29, #16]
+    .endif
+    .if \arity >= 4
+    ldp x3, x4, [x29, #32]
+    .elseif \arity == 3
+    ldr x3, [x29, #32]
+    .endif
+    .if \arity >= 6
+    ldp x5, x6, [x29, #48]
+    .elseif \arity == 5
+    ldr x5, [x29, #48]
+    .endif
+    .if \arity == 7
+    ldr x7, [x29, #64]
+    .endif
+    blr x16
+    .globl \resume
+    HIDDEN(\resume)
+\resume:
+    cmp x0, #3                  // Value::exception_marker()
+    b.eq Lnative_exception
+    ldp x29, x30, [sp], #16
+    ret
+.endm
+
+.globl SYM(cl_native_adapters_begin)
+HIDDEN(SYM(cl_native_adapters_begin))
+SYM(cl_native_adapters_begin):
+#define CL_NATIVE_ADAPTER_ARITY(n) intrinsic_adapter SYM(cl_interpreter_to_intrinsic##n), SYM(cl_resume_interpreter_from_intrinsic##n), n
+#include "runtime/native_adapter_arity.def"
+#undef CL_NATIVE_ADAPTER_ARITY
+
+// Enter at the highest required move and fall through. The JIT passes
+// arguments in x0..x6. Shift them up before installing the thread in x0.
+.macro jit_intrinsic_entry entry
+    .globl \entry
+    HIDDEN(\entry)
+\entry:
+.endm
+
+jit_intrinsic_entry SYM(cl_jit_to_intrinsic7)
+    mov x7, x6
+jit_intrinsic_entry SYM(cl_jit_to_intrinsic6)
+    mov x6, x5
+jit_intrinsic_entry SYM(cl_jit_to_intrinsic5)
+    mov x5, x4
+jit_intrinsic_entry SYM(cl_jit_to_intrinsic4)
+    mov x4, x3
+jit_intrinsic_entry SYM(cl_jit_to_intrinsic3)
+    mov x3, x2
+jit_intrinsic_entry SYM(cl_jit_to_intrinsic2)
+    mov x2, x1
+jit_intrinsic_entry SYM(cl_jit_to_intrinsic1)
+    mov x1, x0
+jit_intrinsic_entry SYM(cl_jit_to_intrinsic0)
+    stp x29, x30, [sp, #-16]!
+    mov x29, sp
+    ldr x16, [x20, #CL_FUNCTION_CODE_OBJECT]
+    ldr x16, [x16, #CL_CODE_NATIVE_FUNCTION_TARGETS]
+    mov x0, x25
+    blr x16
+.globl SYM(cl_resume_jit_from_intrinsic)
+HIDDEN(SYM(cl_resume_jit_from_intrinsic))
+SYM(cl_resume_jit_from_intrinsic):
+    cmp x0, #3
+    b.eq Lnative_exception
+    ldp x29, x30, [sp], #16
+    ret
+
+// fp[-4..-1] is clover_context. fp[-12..-5] are seven handle
+// cells and the link to the first overflow chunk.
+.macro init_extension_context
+    mov x9, #2                  // Value::not_present()
+    stp x9, x9, [x29, #-96]
+    stp x9, x9, [x29, #-80]
+    stp x9, x9, [x29, #-64]
+    stp x9, x9, [x29, #-48]
+    sub x9, x29, #96
+    sub x10, x29, #40
+    stp x25, x9, [x29, #-32]
+    stp x10, xzr, [x29, #-16]
+    sub x0, x29, #32
+.endm
+
+.macro extension_adapter entry, resume, arity, jit
+    .globl \entry
+    HIDDEN(\entry)
+\entry:
+    stp x29, x30, [sp, #-16]!
+    mov x29, sp
+    .if \jit
+    sub sp, sp, #(96 + ((\arity + 1) / 2) * 16)
+    ldr x16, [x20, #CL_FUNCTION_CODE_OBJECT]
+    ldr x16, [x16, #CL_CODE_NATIVE_FUNCTION_TARGETS]
+    .if \arity
+    sub x8, x29, #(96 + \arity * 8)
+    .endif
+    .if \arity >= 2
+    stp x0, x1, [x8]
+    .elseif \arity == 1
+    str x0, [x8]
+    .endif
+    .if \arity >= 4
+    stp x2, x3, [x8, #16]
+    .elseif \arity == 3
+    str x2, [x8, #16]
+    .endif
+    .if \arity >= 6
+    stp x4, x5, [x8, #32]
+    .elseif \arity == 5
+    str x4, [x8, #32]
+    .endif
+    .if \arity == 7
+    str x6, [x8, #48]
+    .endif
+    .if \arity
+    mov x1, x8
+    .endif
+    .else
+    sub sp, sp, #96
+    ldr x16, [x24, #CL_CODE_NATIVE_FUNCTION_TARGETS]
+    .if \arity
+    add x1, x29, #16
+    .endif
+    .endif
+
+    init_extension_context
+    .if \arity >= 2
+    add x2, x1, #8
+    .endif
+    .if \arity >= 3
+    add x3, x1, #16
+    .endif
+    .if \arity >= 4
+    add x4, x1, #24
+    .endif
+    .if \arity >= 5
+    add x5, x1, #32
+    .endif
+    .if \arity >= 6
+    add x6, x1, #40
+    .endif
+    .if \arity >= 7
+    add x7, x1, #48
+    .endif
+    blr x16
+    .globl \resume
+    HIDDEN(\resume)
+\resume:
+    ldr x0, [x0]                // Resolve while the handle is still live.
+    cmp x0, #3
+    b.eq Lnative_exception
+    mov sp, x29
+    ldp x29, x30, [sp], #16
+    ret
+.endm
+
+#define CL_NATIVE_ADAPTER_ARITY(n) extension_adapter SYM(cl_interpreter_to_extension##n), SYM(cl_resume_interpreter_from_extension##n), n, 0
+#include "runtime/native_adapter_arity.def"
+#undef CL_NATIVE_ADAPTER_ARITY
+#define CL_NATIVE_ADAPTER_ARITY(n) extension_adapter SYM(cl_jit_to_extension##n), SYM(cl_resume_jit_from_extension##n), n, 1
+#include "runtime/native_adapter_arity.def"
+#undef CL_NATIVE_ADAPTER_ARITY
+
+Lnative_exception:
+    // Keep the adapter record intact. Fixed calls can leave the callable
+    // in x23, so the exception path reloads dispatch from the thread (x25).
+    mov x21, x29
+    b SYM(cl_propagate_adapter_exception)
+.globl SYM(cl_native_adapters_end)
+HIDDEN(SYM(cl_native_adapters_end))
+SYM(cl_native_adapters_end):
+
 #if defined(__ELF__)
 .section .note.GNU-stack,"",%progbits
 #endif

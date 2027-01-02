@@ -169,7 +169,7 @@ namespace cl
     NOINLINE INTERP_CC Value propagate_pending_exception(PARAMS)
     {
         assert(thread->has_pending_exception());
-        ExceptionalTarget target = resolve_exceptional_frame_exit(
+        ExceptionalTarget target = resolve_exception_from_interpreter(
             thread->get_machine(), fp, pc, code_object);
         MUSTTAIL return cl_interpreter_catch(
             std::bit_cast<Value>(target.discarded_frames), target.fp,
@@ -241,14 +241,6 @@ namespace cl
             L"TypeError",
             L"catching classes that do not inherit from BaseException is not "
             L"implemented yet");
-        MUSTTAIL return propagate_pending_exception(ARGS);
-    }
-
-    NOINLINE INTERP_CC Value
-    exception_marker_without_pending_exception_system_error(PARAMS)
-    {
-        (void)thread->set_pending_builtin_exception_string(
-            L"SystemError", L"exception marker without pending exception");
         MUSTTAIL return propagate_pending_exception(ARGS);
     }
 
@@ -540,52 +532,78 @@ namespace cl
         COMPLETE();
     }
 
-    NOINLINE ExceptionalTarget
-    resolve_exceptional_frame_exit(const VirtualMachine *vm, Value *fp,
-                                   const uint8_t *pc, CodeObject *code_object)
+    static const uint8_t *find_interpreted_handler(CodeObject *code_object,
+                                                   const uint8_t *pc)
+    {
+        const ExceptionTableEntry *entry = code_object->find_exception_handler(
+            code_object->offset_for_interpreted_pc(pc));
+        return entry ? code_object->interpreted_pc_for_offset(entry->handler_pc)
+                     : nullptr;
+    }
+
+    // Start at the frame that could not handle the exception. Only this
+    // walk advances the chain and counts discarded machine calls.
+    static ExceptionalTarget search_exception_callers(const VirtualMachine *vm,
+                                                      Value *fp)
     {
         uintptr_t discarded_frames = 0;
-        const uint8_t *continuation_pc = pc + 1;
         for(;;)
         {
-            // Exception tables cover the bytecode instruction that raised or
-            // returned into an exceptional path. The loop carries continuation
-            // pcs: the first iteration uses the byte after the raising
-            // instruction, and caller-frame iterations use the saved return pc.
-            // Subtracting one byte is sufficient because no instruction is
-            // smaller than one byte. For multi-byte instructions this may land
-            // in the middle of the instruction, but the protected table range
-            // covers the whole instruction, so membership is unchanged.
-            uint32_t continuation_offset =
-                code_object->offset_for_interpreted_pc(continuation_pc);
-            assert(continuation_offset > 0);
-            const ExceptionTableEntry *entry =
-                code_object->find_exception_handler(continuation_offset - 1);
-            if(entry != nullptr)
-            {
-                return {
-                    fp, code_object,
-                    code_object->interpreted_pc_for_offset(entry->handler_pc),
-                    discarded_frames};
-            }
+            const char *return_pc = decode_frame_payload_ptr<const char *>(
+                fp[FrameHeaderCompiledReturnPcOffset]);
+            fp = decode_frame_payload_ptr<Value *>(
+                fp[FrameHeaderPreviousFpOffset]);
+            ++discarded_frames;
 
-            // Compiled calls with local handlers must side-exit before
-            // calling until we support exceptional recovery in JIT frames.
-            FrameKind caller;
-            do
+            switch(classify_frame(vm, return_pc))
             {
-                const char *return_pc = decode_frame_payload_ptr<const char *>(
-                    fp[FrameHeaderCompiledReturnPcOffset]);
-                fp = decode_frame_payload_ptr<Value *>(
-                    fp[FrameHeaderPreviousFpOffset]);
-                ++discarded_frames;
-                caller = classify_frame(vm, return_pc);
-                if(caller == FrameKind::Native)
+                case FrameKind::Interpreter:
+                    {
+                        const uint8_t *continuation;
+                        CodeObject *code_object;
+                        load_bytecode_state(fp, continuation, code_object);
+                        // The preceding byte belongs to the suspended call,
+                        // including when it has wide operands.
+                        assert(continuation > code_object->code.data());
+                        if(const uint8_t *handler = find_interpreted_handler(
+                               code_object, continuation - 1))
+                            return {fp, code_object, handler, discarded_frames};
+                        break;
+                    }
+                case FrameKind::Jit:
+                    // Protected calls exit to the interpreter before
+                    // invocation.
+                    break;
+                case FrameKind::InterpreterToJit:
+                case FrameKind::JitToInterpreter:
+                    break;
+                case FrameKind::Native:
                     fatal("exception escaped the native entry adapter");
             }
-            while(caller != FrameKind::Interpreter);
-            load_bytecode_state(fp, continuation_pc, code_object);
         }
+    }
+
+    NOINLINE ExceptionalTarget resolve_exception_from_interpreter(
+        const VirtualMachine *vm, Value *fp, const uint8_t *pc,
+        CodeObject *code_object)
+    {
+        if(const uint8_t *handler = find_interpreted_handler(code_object, pc))
+            return {fp, code_object, handler, 0};
+        return search_exception_callers(vm, fp);
+    }
+
+    NOINLINE ExceptionalTarget resolve_exception_from_jit(
+        const VirtualMachine *vm, Value *fp, MachineAddress pc)
+    {
+        // No local compiled handlers yet. The machine PC identifies the
+        // raising site when compiled handler lookup becomes available.
+        return search_exception_callers(vm, fp);
+    }
+
+    NOINLINE ExceptionalTarget
+    resolve_exception_from_adapter(const VirtualMachine *vm, Value *fp)
+    {
+        return search_exception_callers(vm, fp);
     }
 
     static Expected<void> reject_set_name_notifications_until_supported(
@@ -6241,17 +6259,11 @@ namespace cl
             self, fp, pc, cache.function, nullptr, thread);
     }
 
-    static ALWAYSINLINE Value *
-    get_native_arg_slot(Value *fp, CodeObject *code_object, uint32_t arg_idx)
-    {
-        assert(arg_idx < code_object->function_signature.n_parameters);
-        return &fp[parameter_register(arg_idx)];
-    }
-
     static ALWAYSINLINE Value get_native_arg(Value *fp, CodeObject *code_object,
                                              uint32_t arg_idx)
     {
-        return *get_native_arg_slot(fp, code_object, arg_idx);
+        assert(arg_idx < code_object->function_signature.n_parameters);
+        return fp[parameter_register(arg_idx)];
     }
 
     template <const BytecodeFormatInfo &Layout>
@@ -6352,156 +6364,6 @@ namespace cl
             get_native_arg(fp, code_object, 4),
             get_native_arg(fp, code_object, 5),
             get_native_arg(fp, code_object, 6));
-        COMPLETE();
-    }
-
-    template <const BytecodeFormatInfo &Layout>
-    static INTERP_CC Value op_call_extension0(PARAMS)
-    {
-        START(Layout.length());
-        uint32_t target_idx = read_operand<Layout, 0>(pc);
-        clover_context ctx = make_extension_context(thread, fp);
-        accumulator = resolve_handle(
-            code_object->native_function_targets[target_idx].extension0(&ctx));
-        COMPLETE();
-    }
-
-    template <const BytecodeFormatInfo &Layout>
-    static INTERP_CC Value op_call_extension1(PARAMS)
-    {
-        START(Layout.length());
-        uint32_t target_idx = read_operand<Layout, 0>(pc);
-        clover_context ctx = make_extension_context(thread, fp);
-        accumulator = resolve_handle(
-            code_object->native_function_targets[target_idx].extension1(
-                &ctx, handle_from_rooted_slot(
-                          &ctx, get_native_arg_slot(fp, code_object, 0))));
-        COMPLETE();
-    }
-
-    template <const BytecodeFormatInfo &Layout>
-    static INTERP_CC Value op_call_extension2(PARAMS)
-    {
-        START(Layout.length());
-        uint32_t target_idx = read_operand<Layout, 0>(pc);
-        clover_context ctx = make_extension_context(thread, fp);
-        accumulator = resolve_handle(
-            code_object->native_function_targets[target_idx].extension2(
-                &ctx,
-                handle_from_rooted_slot(
-                    &ctx, get_native_arg_slot(fp, code_object, 0)),
-                handle_from_rooted_slot(
-                    &ctx, get_native_arg_slot(fp, code_object, 1))));
-        COMPLETE();
-    }
-
-    template <const BytecodeFormatInfo &Layout>
-    static INTERP_CC Value op_call_extension3(PARAMS)
-    {
-        START(Layout.length());
-        uint32_t target_idx = read_operand<Layout, 0>(pc);
-        clover_context ctx = make_extension_context(thread, fp);
-        accumulator = resolve_handle(
-            code_object->native_function_targets[target_idx].extension3(
-                &ctx,
-                handle_from_rooted_slot(
-                    &ctx, get_native_arg_slot(fp, code_object, 0)),
-                handle_from_rooted_slot(
-                    &ctx, get_native_arg_slot(fp, code_object, 1)),
-                handle_from_rooted_slot(
-                    &ctx, get_native_arg_slot(fp, code_object, 2))));
-        COMPLETE();
-    }
-
-    template <const BytecodeFormatInfo &Layout>
-    static INTERP_CC Value op_call_extension4(PARAMS)
-    {
-        START(Layout.length());
-        uint32_t target_idx = read_operand<Layout, 0>(pc);
-        clover_context ctx = make_extension_context(thread, fp);
-        accumulator = resolve_handle(
-            code_object->native_function_targets[target_idx].extension4(
-                &ctx,
-                handle_from_rooted_slot(
-                    &ctx, get_native_arg_slot(fp, code_object, 0)),
-                handle_from_rooted_slot(
-                    &ctx, get_native_arg_slot(fp, code_object, 1)),
-                handle_from_rooted_slot(
-                    &ctx, get_native_arg_slot(fp, code_object, 2)),
-                handle_from_rooted_slot(
-                    &ctx, get_native_arg_slot(fp, code_object, 3))));
-        COMPLETE();
-    }
-
-    template <const BytecodeFormatInfo &Layout>
-    static INTERP_CC Value op_call_extension5(PARAMS)
-    {
-        START(Layout.length());
-        uint32_t target_idx = read_operand<Layout, 0>(pc);
-        clover_context ctx = make_extension_context(thread, fp);
-        accumulator = resolve_handle(
-            code_object->native_function_targets[target_idx].extension5(
-                &ctx,
-                handle_from_rooted_slot(
-                    &ctx, get_native_arg_slot(fp, code_object, 0)),
-                handle_from_rooted_slot(
-                    &ctx, get_native_arg_slot(fp, code_object, 1)),
-                handle_from_rooted_slot(
-                    &ctx, get_native_arg_slot(fp, code_object, 2)),
-                handle_from_rooted_slot(
-                    &ctx, get_native_arg_slot(fp, code_object, 3)),
-                handle_from_rooted_slot(
-                    &ctx, get_native_arg_slot(fp, code_object, 4))));
-        COMPLETE();
-    }
-
-    template <const BytecodeFormatInfo &Layout>
-    static INTERP_CC Value op_call_extension6(PARAMS)
-    {
-        START(Layout.length());
-        uint32_t target_idx = read_operand<Layout, 0>(pc);
-        clover_context ctx = make_extension_context(thread, fp);
-        accumulator = resolve_handle(
-            code_object->native_function_targets[target_idx].extension6(
-                &ctx,
-                handle_from_rooted_slot(
-                    &ctx, get_native_arg_slot(fp, code_object, 0)),
-                handle_from_rooted_slot(
-                    &ctx, get_native_arg_slot(fp, code_object, 1)),
-                handle_from_rooted_slot(
-                    &ctx, get_native_arg_slot(fp, code_object, 2)),
-                handle_from_rooted_slot(
-                    &ctx, get_native_arg_slot(fp, code_object, 3)),
-                handle_from_rooted_slot(
-                    &ctx, get_native_arg_slot(fp, code_object, 4)),
-                handle_from_rooted_slot(
-                    &ctx, get_native_arg_slot(fp, code_object, 5))));
-        COMPLETE();
-    }
-
-    template <const BytecodeFormatInfo &Layout>
-    static INTERP_CC Value op_call_extension7(PARAMS)
-    {
-        START(Layout.length());
-        uint32_t target_idx = read_operand<Layout, 0>(pc);
-        clover_context ctx = make_extension_context(thread, fp);
-        accumulator = resolve_handle(
-            code_object->native_function_targets[target_idx].extension7(
-                &ctx,
-                handle_from_rooted_slot(
-                    &ctx, get_native_arg_slot(fp, code_object, 0)),
-                handle_from_rooted_slot(
-                    &ctx, get_native_arg_slot(fp, code_object, 1)),
-                handle_from_rooted_slot(
-                    &ctx, get_native_arg_slot(fp, code_object, 2)),
-                handle_from_rooted_slot(
-                    &ctx, get_native_arg_slot(fp, code_object, 3)),
-                handle_from_rooted_slot(
-                    &ctx, get_native_arg_slot(fp, code_object, 4)),
-                handle_from_rooted_slot(
-                    &ctx, get_native_arg_slot(fp, code_object, 5)),
-                handle_from_rooted_slot(
-                    &ctx, get_native_arg_slot(fp, code_object, 6))));
         COMPLETE();
     }
 
@@ -6790,26 +6652,50 @@ namespace cl
         MUSTTAIL return cl_interpreter_return(ARGS);
     }
 
+    [[nodiscard]] static Value
+    normalize_native_exception_marker(ThreadState *thread)
+    {
+        switch(thread->pending_exception_kind())
+        {
+            case PendingExceptionKind::Object:
+                return Value::exception_marker();
+            case PendingExceptionKind::StopIteration:
+                materialize_pending_stop_iteration(thread);
+                return Value::exception_marker();
+            case PendingExceptionKind::None:
+                return thread->set_pending_builtin_exception_string(
+                    L"SystemError",
+                    L"exception marker without pending exception");
+        }
+    }
+
+    static_assert(parameter_register(0) * sizeof(Value) == 16 &&
+                  value_exception == 3);
+
+    static_assert(sizeof(clover_context) == 32);
+    static_assert(offsetof(clover_context, thread) == 0);
+    static_assert(offsetof(clover_context, next) == 8);
+    static_assert(offsetof(clover_context, end) == 16);
+    static_assert(offsetof(clover_context, current_chunk) == 24);
+    static_assert(native_handle_detail::frame_handle_cell_count == 8);
+    static_assert(CL_CODE_NATIVE_FUNCTION_TARGETS ==
+                  offsetof(CodeObject, native_function_targets));
+    static_assert(sizeof(NativeFunctionTarget) == sizeof(uintptr_t));
+
+    extern "C" NOINLINE INTERP_CC Value cl_propagate_adapter_exception(PARAMS)
+    {
+        accumulator = normalize_native_exception_marker(thread);
+        ExceptionalTarget target =
+            resolve_exception_from_adapter(thread->get_machine(), fp);
+        MUSTTAIL return cl_interpreter_catch(
+            std::bit_cast<Value>(target.discarded_frames), target.fp,
+            target.interpreted_pc, thread->active_dispatch(),
+            target.code_object, thread);
+    }
+
     NOINLINE static INTERP_CC Value op_return_or_raise_exception_slow(PARAMS)
     {
-        if(!thread->has_pending_exception())
-        {
-            MUSTTAIL return exception_marker_without_pending_exception_system_error(
-                ARGS);
-        }
-
-        if(thread->pending_exception_kind() ==
-           PendingExceptionKind::StopIteration)
-        {
-            materialize_pending_stop_iteration(thread);
-        }
-        else if(thread->pending_exception_kind() !=
-                PendingExceptionKind::Object)
-        {
-            MUSTTAIL return exception_marker_without_pending_exception_system_error(
-                ARGS);
-        }
-
+        accumulator = normalize_native_exception_marker(thread);
         MUSTTAIL return propagate_pending_exception(ARGS);
     }
 

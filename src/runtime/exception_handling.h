@@ -2,6 +2,7 @@
 #define CL_EXCEPTION_HANDLING_H
 
 #include "object_model/value.h"
+#include "runtime/machine_address.h"
 
 #include <cstdint>
 
@@ -22,8 +23,16 @@ namespace cl
     };
 
     [[nodiscard]] ExceptionalTarget
-    resolve_exceptional_frame_exit(const VirtualMachine *vm, Value *fp,
-                                   const uint8_t *pc, CodeObject *code_object);
+    resolve_exception_from_interpreter(const VirtualMachine *vm, Value *fp,
+                                       const uint8_t *pc,
+                                       CodeObject *code_object);
+
+    [[nodiscard]] ExceptionalTarget
+    resolve_exception_from_jit(const VirtualMachine *vm, Value *fp,
+                               MachineAddress pc);
+
+    [[nodiscard]] ExceptionalTarget
+    resolve_exception_from_adapter(const VirtualMachine *vm, Value *fp);
 }  // namespace cl
 
 #endif  // CL_EXCEPTION_HANDLING_H

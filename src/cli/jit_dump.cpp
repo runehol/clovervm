@@ -96,6 +96,8 @@ namespace
                             return "StackOffsetOutOfRange";
                         case cl::jit::JitCodeError::ReferenceMapTooLarge:
                             return "ReferenceMapTooLarge";
+                        case cl::jit::JitCodeError::NoBytecode:
+                            return "NoBytecode";
                         case cl::jit::JitCodeError::UnsupportedInstruction:
                             return "UnsupportedInstruction";
                         case cl::jit::JitCodeError::AllocationFailure:

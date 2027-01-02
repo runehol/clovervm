@@ -17,6 +17,7 @@ namespace cl::jit
         PoolOutOfRange,
         StackOffsetOutOfRange,
         ReferenceMapTooLarge,
+        NoBytecode,
         UnsupportedInstruction,
         AllocationFailure,
         PublicationFailure,

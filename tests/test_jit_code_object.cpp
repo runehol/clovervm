@@ -278,11 +278,25 @@ namespace cl::jit
             outer[FrameHeaderCodeObjectOffset] = Value::from_oop(code);
             outer[FrameHeaderSavedPcOffset] =
                 encode_frame_payload_ptr(base + 1);
-            ExceptionalTarget target = resolve_exceptional_frame_exit(
+            ExceptionalTarget target = resolve_exception_from_interpreter(
                 &context.vm(), frames[0] + FrameBelowFpSlots, base + 1, code);
             EXPECT_EQ(outer, target.fp);
             EXPECT_EQ(base + 2, target.interpreted_pc);
             EXPECT_EQ(std::size(returns), target.discarded_frames);
+
+            // Start inside the same chain at the adapter, then at its
+            // compiled caller. Both must retain the outer handler's link.
+            target = resolve_exception_from_adapter(
+                &context.vm(), frames[1] + FrameBelowFpSlots);
+            EXPECT_EQ(outer, target.fp);
+            EXPECT_EQ(base + 2, target.interpreted_pc);
+            EXPECT_EQ(4u, target.discarded_frames);
+            target = resolve_exception_from_jit(&context.vm(),
+                                                frames[2] + FrameBelowFpSlots,
+                                                compiled->entry().offset_by(8));
+            EXPECT_EQ(outer, target.fp);
+            EXPECT_EQ(base + 2, target.interpreted_pc);
+            EXPECT_EQ(3u, target.discarded_frames);
         }
     }
 #endif
@@ -369,6 +383,115 @@ namespace cl::jit
         EXPECT_EQ(1u, visited);
         vm.unpublish_reference_maps(table, nullptr);
         EXPECT_EQ(ReferenceMapLookup{}, vm.lookup_reference_map(pc));
+    }
+
+    TEST(ReferenceMapLookup, IntrinsicArgumentsAreDeadDuringNativeCalls)
+    {
+        test::VmTestContext context;
+        const VirtualMachine &vm = context.vm();
+        const char *const labels[]{
+#if defined(__aarch64__)
+            &cl_resume_jit_from_intrinsic,
+#endif
+#define CL_NATIVE_ADAPTER_ARITY(n) &cl_resume_interpreter_from_intrinsic##n,
+#include "runtime/native_adapter_arity.def"
+#undef CL_NATIVE_ADAPTER_ARITY
+        };
+        for(const char *label: labels)
+        {
+            const MachineAddress pc =
+                cl::detail::MachineAddressAccess::from_pointer(label);
+            EXPECT_EQ(ReferenceMapLookup{}, vm.lookup_reference_map(pc));
+            EXPECT_EQ(ReferenceMapLookup{},
+                      vm.lookup_reference_map_uncached(pc));
+        }
+    }
+
+    TEST(ReferenceMapLookup, ExtensionMapsCoverOnlyArgumentAndHandleCells)
+    {
+        test::VmTestContext context;
+        const VirtualMachine &vm = context.vm();
+        auto check = [&](const char *label, int arity, int argument_base) {
+            SCOPED_TRACE(arity);
+            SCOPED_TRACE(argument_base);
+            const MachineAddress pc =
+                cl::detail::MachineAddressAccess::from_pointer(label);
+            ReferenceMapLookup entry = vm.lookup_reference_map(pc);
+            ASSERT_NE(nullptr, entry.map);
+            EXPECT_EQ(nullptr, entry.owner);
+            EXPECT_EQ(entry, vm.lookup_reference_map_uncached(pc));
+            const ReferenceMapView map = decode_reference_map(entry.map);
+            EXPECT_EQ(0u, map.register_mask);
+            ASSERT_EQ(1u, map.stack_bitmap.size());
+            const int highest =
+                arity && argument_base > 0 ? argument_base + arity - 1 : -5;
+            EXPECT_EQ(highest, map.highest_slot);
+            uint32_t bits = 0;
+            for(int slot = -12; slot <= -5; ++slot)
+                bits |= 1u << (highest - slot);
+            for(int i = 0; i < arity; ++i)
+                bits |= 1u << (highest - argument_base - i);
+            EXPECT_EQ(bits, map.stack_bitmap.front());
+        };
+#define CL_NATIVE_ADAPTER_ARITY(n)                                             \
+    check(&cl_resume_interpreter_from_extension##n, n, 2);
+#include "runtime/native_adapter_arity.def"
+#undef CL_NATIVE_ADAPTER_ARITY
+#if defined(__aarch64__)
+#define CL_NATIVE_ADAPTER_ARITY(n)                                             \
+    check(&cl_resume_jit_from_extension##n, n, -12 - n);
+#include "runtime/native_adapter_arity.def"
+#undef CL_NATIVE_ADAPTER_ARITY
+#endif
+    }
+
+    TEST(ReferenceMapLookup, ExtensionMapSurvivesJitCollisionAndSweep)
+    {
+        test::VmTestContext context;
+        ThreadState *thread = context.thread();
+        ThreadState::ActivationScope active(thread);
+        VirtualMachine &vm = context.vm();
+        const MachineAddress adapter =
+            cl::detail::MachineAddressAccess::from_pointer(
+                &cl_resume_interpreter_from_extension1);
+        const ReferenceMapLookup expected = vm.lookup_reference_map(adapter);
+        ASSERT_NE(nullptr, expected.map);
+
+        // Probe the actual cache policy without duplicating the hash or
+        // relying on a particular relative placement of text and JIT code.
+        DirectMappedPcCache<bool, 1024> probe;
+        probe.publish(adapter, true);
+        constexpr size_t size = 4096 * sizeof(uint32_t);
+        CodeCache &cache = thread->code_cache();
+        auto proposal = cache.propose(size, 0, 1);
+        ASSERT_TRUE(proposal);
+        auto result = proposal.value().commit(size);
+        ASSERT_TRUE(result);
+        CodeAllocation &allocation = result.value();
+        std::ranges::fill(allocation.writable_code().first(size), std::byte{0});
+        ASSERT_TRUE(cache.publish(allocation));
+        const MachineAddress begin = allocation.code.execute_address();
+        MachineAddress pc = begin;
+        while(pc < begin.offset_by(size) &&
+              !probe.lookup(pc, [](MachineAddress) { return true; }))
+            pc = pc.offset_by(sizeof(uint32_t));
+        ASSERT_LT(pc, begin.offset_by(size));
+        ReferenceMapTableBuilder builder;
+        ASSERT_TRUE(builder.add(pc, {}));
+
+        {
+            StackHeapRoot<JitCodeObject> root(
+                thread, thread->make_internal_raw<JitCodeObject>(
+                            &vm, nullptr, allocation.code,
+                            test_interpreter_tail_entry_thunk(),
+                            allocation.constant_pool(), 0, size,
+                            FrameLayout(0, 0, 0), builder.finalize()));
+            ASSERT_EQ(root.get(), vm.lookup_reference_map(pc).owner);
+            EXPECT_EQ(expected, vm.lookup_reference_map(adapter));
+        }
+        ASSERT_TRUE(context.collect_at_safepoint());
+        ASSERT_EQ(ReferenceMapLookup{}, vm.lookup_reference_map(pc));
+        EXPECT_EQ(expected, vm.lookup_reference_map(adapter));
     }
 
     TEST(JitCodeObject, CachedLookupMatchesUncachedThroughCollisionsAndSweep)
