@@ -3067,6 +3067,69 @@ check()
         EXPECT_FALSE(fixture.thread()->has_pending_exception());
     }
 
+    TEST(AArch64Execution,
+         InlineTruthinessConvertsValuesAndResumesAfterMembership)
+    {
+        PythonJitExecutionFixture fixture;
+        fixture.execute_module(LR"(
+calls = []
+class Container:
+    def __contains__(self, key):
+        calls.append(key)
+        return self.value
+class Operand:
+    def __bool__(self):
+        calls.append("bool")
+        return False
+container = Container()
+def member(c): return 7 in c
+def missing(c): return 7 not in c
+def negate(x): return not x
+def either(x): return x or 42
+def both(x): return x and 42
+container.value = 0
+member(container)
+missing(container)
+def membership(x, expected):
+    container.value = x
+    return member(container) is expected and missing(container) is (not expected)
+def fallback():
+    container.value = Operand()
+    before = len(calls)
+    return (member(container) is False and missing(container) is True
+            and calls[before:] == [7, "bool", 7, "bool"])
+)");
+        ASSERT_FALSE(fixture.thread()->has_pending_exception());
+        for(const wchar_t *name:
+            {L"member", L"missing", L"negate", L"either", L"both"})
+        {
+            SCOPED_TRACE(name);
+            ManagedCallObserver observer;
+            ASSERT_TRUE(
+                fixture.jit_compile(name, JitCompilerOptions{&observer}));
+        }
+
+        auto check = [&](Value input, bool truthy) {
+            Value expected = truthy ? Value::True() : Value::False();
+            Value inverted = truthy ? Value::False() : Value::True();
+            EXPECT_EQ(Value::True(),
+                      fixture.call(L"membership", input, expected));
+            EXPECT_EQ(inverted, fixture.call(L"negate", input));
+            EXPECT_EQ(truthy ? input : Value::from_smi(42),
+                      fixture.call(L"either", input));
+            EXPECT_EQ(truthy ? Value::from_smi(42) : input,
+                      fixture.call(L"both", input));
+        };
+        check(Value::None(), false);
+        check(Value::False(), false);
+        check(Value::True(), true);
+        check(Value::from_smi(0), false);
+        check(Value::from_smi(value_smi_min), true);
+        check(Value::Ellipsis(), true);
+        EXPECT_EQ(Value::True(), fixture.call(L"fallback"));
+        EXPECT_FALSE(fixture.thread()->has_pending_exception());
+    }
+
     TEST(AArch64Execution, ItemAndMembershipCallsPreserveArgumentOrder)
     {
         PythonJitExecutionFixture fixture;
@@ -3123,9 +3186,10 @@ check()
         ASSERT_TRUE(
             fixture.jit_compile(L"increment", JitCompilerOptions{&update}));
         ASSERT_EQ(2u, update.indirect_calls);
-        // Contains returns the method result. The following ToBool still
-        // resumes in the interpreter and must not repeat the query.
-        ASSERT_TRUE(fixture.jit_compile(L"contains"));
+        ManagedCallObserver membership;
+        ASSERT_TRUE(
+            fixture.jit_compile(L"contains", JitCompilerOptions{&membership}));
+        ASSERT_EQ(1u, membership.indirect_calls);
         thread->get_machine()->request_collection(CollectionKind::Full);
         ASSERT_EQ(Value::None(), fixture.call(L"collect"));
         EXPECT_EQ(Value::True(), fixture.call(L"check"));
