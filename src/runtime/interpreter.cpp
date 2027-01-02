@@ -2634,13 +2634,6 @@ namespace cl
         fp[pair - 1] = receiver;
     }
 
-    static ALWAYSINLINE bool
-    splits_method_binding(const AttributeReadPlan &plan)
-    {
-        return plan.kind == AttributeReadPlanKind::BindFunctionReceiver ||
-               plan.kind == AttributeReadPlanKind::StaticMethodGet;
-    }
-
     static ALWAYSINLINE void
     write_split_method_pair(Value *fp, RegisterIndex pair, Value base,
                             const AttributeReadPlan &plan, Value selected)
@@ -2745,7 +2738,7 @@ namespace cl
         }
         if constexpr(Mode == AttributeReadMode::Method)
         {
-            if(splits_method_binding(descriptor.plan))
+            if(descriptor.plan.splits_method_binding())
             {
                 if(descriptor.is_cacheable())
                 {
@@ -3414,7 +3407,7 @@ namespace cl
         }
         if constexpr(Mode == AttributeReadMode::Method)
         {
-            if(splits_method_binding(cache.plan))
+            if(cache.plan.splits_method_binding())
             {
                 Value selected =
                     read_plan_storage_owner(receiver, cache.plan)
