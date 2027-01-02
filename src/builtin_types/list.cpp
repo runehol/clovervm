@@ -623,16 +623,23 @@ namespace cl
 
     void install_list_class_methods(VirtualMachine *vm)
     {
+        constexpr auto read = TrustedHandlerEffects::MayRaise;
+        constexpr auto write =
+            read | TrustedHandlerEffects::MutateExistingObjects;
+        constexpr auto slice_read = read | TrustedHandlerEffects::Allocate;
+        constexpr auto slice_write = write | TrustedHandlerEffects::Allocate;
+        vm->register_trusted_handler(trusted_list_getitem_smi_handler, read);
         vm->register_trusted_handler(
-            trusted_list_setitem_nonstrided_slice_handler,
-            TrustedHandlerEffects::MayRaise |
-                TrustedHandlerEffects::MutateExistingObjects |
-                TrustedHandlerEffects::Allocate);
+            trusted_list_getitem_nonstrided_slice_handler, slice_read);
+        vm->register_trusted_handler(trusted_list_getitem_general_slice_handler,
+                                     slice_read);
+        vm->register_trusted_handler(trusted_list_setitem_smi_handler, write);
         vm->register_trusted_handler(
-            trusted_list_setitem_general_slice_handler,
-            TrustedHandlerEffects::MayRaise |
-                TrustedHandlerEffects::MutateExistingObjects |
-                TrustedHandlerEffects::Allocate);
+            trusted_list_setitem_nonstrided_slice_handler, slice_write);
+        vm->register_trusted_handler(trusted_list_setitem_general_slice_handler,
+                                     slice_write);
+        vm->register_trusted_handler(trusted_list_delitem_smi_handler, write);
+
         ThreadState *thread = vm->get_default_thread();
         StackRoot<TValue<Tuple>> pop_defaults(
             thread, list_default_single(vm, Value::from_smi(-1)));

@@ -3024,6 +3024,96 @@ measure()
         EXPECT_EQ(Value::from_smi(13), fixture.call(L"measure"));
     }
 
+    TEST(AArch64Execution, ListItemHandlersCarryEffectsAndPropagateExceptions)
+    {
+        PythonJitExecutionFixture fixture;
+        fixture.execute_module(LR"(
+def get(xs, i): return xs[i]
+def put(xs, i, v): xs[i] = v
+def remove(xs, i): del xs[i]
+def read_slice(xs, s): return xs[s]
+def read_step(xs, s): return xs[s]
+def write_slice(xs, s, v): xs[s] = v
+def write_step(xs, s, v): xs[s] = v
+
+def check():
+    xs = [0, 1, 2, 3]
+    put(xs, -1, 4)
+    assert get(xs, 3) == 4
+    remove(xs, -2)
+    assert xs == [0, 1, 4]
+    assert read_slice(xs, slice(1, None)) == [1, 4]
+    assert read_step(xs, slice(None, None, -1)) == [4, 1, 0]
+    write_slice(xs, slice(1, 2), [2, 3])
+    assert xs == [0, 2, 3, 4]
+    write_step(xs, slice(None, None, -1), xs)
+    assert xs == [4, 3, 2, 0]
+    return True
+
+def errors():
+    xs = [1, 2]
+    try: get(xs, 2)
+    except IndexError: pass
+    else: return False
+    try: put(xs, -3, 0)
+    except IndexError: pass
+    else: return False
+    try: remove(xs, 2)
+    except IndexError: pass
+    else: return False
+    try: read_slice(xs, slice("bad", None))
+    except TypeError: pass
+    else: return False
+    try: read_step(xs, slice(None, None, 0))
+    except ValueError: pass
+    else: return False
+    try: write_slice(xs, slice(0, 1), 7)
+    except TypeError: pass
+    else: return False
+    try: write_step(xs, slice(None, None, 2), [3, 4])
+    except ValueError: pass
+    else: return False
+    return xs == [1, 2]
+check()
+)");
+        ASSERT_FALSE(fixture.thread()->has_pending_exception());
+        struct Observer : JitCompilationObserver
+        {
+            std::vector<TrustedHandlerEffects> calls;
+            void on_machine_ssa_ir(const ControlFlowGraph &graph) override
+            {
+                for(const Block *block: graph.blocks())
+                    for(Instruction instruction: block->instructions())
+                        if(instruction.kind() ==
+                           InstructionKind::NoSafepointCall)
+                            calls.push_back(
+                                instruction.as<NoSafepointCallInstruction>()
+                                    .target()
+                                    .effects);
+            }
+        };
+        auto compile = [&](const wchar_t *name, TrustedHandlerEffects effects) {
+            SCOPED_TRACE(name);
+            Observer observer;
+            ASSERT_TRUE(
+                fixture.jit_compile(name, JitCompilerOptions{&observer}));
+            ASSERT_EQ(1u, observer.calls.size());
+            EXPECT_EQ(effects, observer.calls.front());
+        };
+        using E = TrustedHandlerEffects;
+        compile(L"get", E::MayRaise);
+        compile(L"put", E::MayRaise | E::MutateExistingObjects);
+        compile(L"remove", E::MayRaise | E::MutateExistingObjects);
+        for(const wchar_t *name: {L"read_slice", L"read_step"})
+            compile(name, E::MayRaise | E::Allocate);
+        for(const wchar_t *name: {L"write_slice", L"write_step"})
+            compile(name, E::MayRaise | E::MutateExistingObjects | E::Allocate);
+
+        EXPECT_EQ(Value::True(), fixture.call(L"check"));
+        EXPECT_EQ(Value::True(), fixture.call(L"errors"));
+        EXPECT_FALSE(fixture.thread()->has_pending_exception());
+    }
+
     TEST(AArch64Execution, ItemAndMembershipCallsPreserveArgumentOrder)
     {
         PythonJitExecutionFixture fixture;
