@@ -2018,7 +2018,7 @@ namespace cl::jit
         }
     };
 
-    TEST(JitCoreBytecodeTranslator, CachedTruthinessResumesAtPairedContinuation)
+    static void check_cached_truthiness(TruthResultKind result_kind)
     {
         for(Bytecode op: {Bytecode::ToBool, Bytecode::ToBoolNot,
                           Bytecode::JumpIfTrue, Bytecode::JumpIfFalse,
@@ -2027,9 +2027,12 @@ namespace cl::jit
             SCOPED_TRACE(bytecode_name(op));
             TranslatorFixture fixture;
             ThreadState *thread = fixture.context.thread();
-            StackRoot<> receiver(thread,
-                                 fixture.context.run_file(
-                                     L"class Truth:\n    def __bool__(self): "
+            const bool length = result_kind == TruthResultKind::Length;
+            StackRoot<> receiver(
+                thread, fixture.context.run_file(
+                            length ? L"class Truth:\n    def __len__(self): "
+                                     L"return 2\nTruth()"
+                                   : L"class Truth:\n    def __bool__(self): "
                                      L"return True\nTruth()"));
             ASSERT_FALSE(thread->has_pending_exception());
             auto &builder = fixture.code_builder;
@@ -2089,7 +2092,21 @@ namespace cl::jit
             ASSERT_EQ(1u, guards.size());
             auto guard = guards.front().as<InlineTagGuardInstruction>();
             EXPECT_EQ(call.id(), guard.value().instruction_id());
-            EXPECT_EQ(TaggedValueClass::boolean(), guard.expected_class());
+            EXPECT_EQ(length ? TaggedValueClass::smi_or_boolean()
+                             : TaggedValueClass::boolean(),
+                      guard.expected_class());
+            InstructionId validated = guard.id();
+            auto signs =
+                instructions_of_kind(block, InstructionKind::NonNegativeGuard);
+            ASSERT_EQ(length ? 1u : 0u, signs.size());
+            if(length)
+            {
+                auto sign = signs.front().as<NonNegativeGuardInstruction>();
+                EXPECT_EQ(guard.id(), sign.value().instruction_id());
+                EXPECT_EQ(guard.snapshot().instruction_id(),
+                          sign.snapshot().instruction_id());
+                validated = sign.id();
+            }
             auto resume = graph->storage()
                               ->instruction(guard.snapshot().instruction_id())
                               .as<SnapshotInstruction>();
@@ -2108,8 +2125,7 @@ namespace cl::jit
                     ->instruction(captured[order.continuation_position()]
                                       .instruction_id())
                     .as<ConstInstruction>();
-            EXPECT_EQ(Value::from_smi(int64_t(TruthResultKind::Bool)),
-                      kind.constant());
+            EXPECT_EQ(Value::from_smi(int64_t(result_kind)), kind.constant());
             auto saved =
                 captured[order.saved_operand_position()].instruction_id();
             if(branch)
@@ -2118,7 +2134,7 @@ namespace cl::jit
                 auto jump =
                     block->instruction_at(block->instructions().size() - 1)
                         .as<ConditionalBranchInstruction>();
-                EXPECT_EQ(guard.id(), jump.condition().instruction_id());
+                EXPECT_EQ(validated, jump.condition().instruction_id());
                 for(auto *edge: {jump.true_edge(), jump.false_edge()})
                     EXPECT_EQ(saved,
                               edge->arguments()
@@ -2126,12 +2142,35 @@ namespace cl::jit
                                       .instruction_id());
             }
             else
+            {
                 EXPECT_EQ(InstructionKind::NotPresent,
                           graph->storage()->instruction(saved).kind());
+                auto conversions = instructions_of_kind(
+                    block, op == Bytecode::ToBool
+                               ? InstructionKind::InlineTruthy
+                               : InstructionKind::InlineFalsy);
+                const bool forward = !length && op == Bytecode::ToBool;
+                ASSERT_EQ(forward ? 0u : 1u, conversions.size());
+                if(!forward)
+                    EXPECT_EQ(validated, conversions.front()
+                                             .as<InlineTruthinessInstruction>()
+                                             .source()
+                                             .instruction_id());
+            }
             EXPECT_EQ(
                 loop ? 1u : 0u,
                 instructions_of_kind(block, InstructionKind::Poll).size());
         }
+    }
+
+    TEST(JitCoreBytecodeTranslator, CachedTruthinessResumesAtPairedContinuation)
+    {
+        check_cached_truthiness(TruthResultKind::Bool);
+    }
+
+    TEST(JitCoreBytecodeTranslator, CachedLengthResumesAtPairedContinuation)
+    {
+        check_cached_truthiness(TruthResultKind::Length);
     }
 
     TEST_F(WarmCacheTranslationTest, InvalidTruthinessLookupsExitBeforeCalling)
