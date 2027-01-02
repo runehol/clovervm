@@ -2018,6 +2018,167 @@ namespace cl::jit
         }
     };
 
+    TEST(JitCoreBytecodeTranslator, CachedTruthinessResumesAtPairedContinuation)
+    {
+        for(Bytecode op: {Bytecode::ToBool, Bytecode::ToBoolNot,
+                          Bytecode::JumpIfTrue, Bytecode::JumpIfFalse,
+                          Bytecode::LoopJumpIfTrue, Bytecode::LoopJumpIfFalse})
+        {
+            SCOPED_TRACE(bytecode_name(op));
+            TranslatorFixture fixture;
+            ThreadState *thread = fixture.context.thread();
+            StackRoot<> receiver(thread,
+                                 fixture.context.run_file(
+                                     L"class Truth:\n    def __bool__(self): "
+                                     L"return True\nTruth()"));
+            ASSERT_FALSE(thread->has_pending_exception());
+            auto &builder = fixture.code_builder;
+            builder.n_parameters() = 1;
+            builder.n_positional_parameters() = 1;
+            const bool loop = op == Bytecode::LoopJumpIfTrue ||
+                              op == Bytecode::LoopJumpIfFalse;
+            const bool branch = bytecode_info(op).compound_role ==
+                                BytecodeCompoundRole::ConditionalTruthiness;
+            builder.emit_ldar(0, parameter_register(0)).value();
+            if(branch)
+            {
+                JumpTarget target(&builder);
+                if(loop)
+                    target.resolve().value();
+                JumpOn when =
+                    op == Bytecode::JumpIfTrue || op == Bytecode::LoopJumpIfTrue
+                        ? JumpOn::True
+                        : JumpOn::False;
+                builder
+                    .emit_conditional_jump(0, target, when,
+                                           loop ? JumpKind::Loop
+                                                : JumpKind::Forward)
+                    .value();
+                if(!loop)
+                {
+                    builder.emit_lda_none(0).value();
+                    target.resolve().value();
+                }
+            }
+            else if(op == Bytecode::ToBool)
+                builder.emit_to_bool(0).value();
+            else
+                builder.emit_to_bool_not(0).value();
+            builder.emit_return(0).value();
+            StackHeapRoot<CodeObject> code(thread, builder.finalize().value());
+            auto selected =
+                walk_operator_table<NotImplementedPolicy::ReturnValue>(
+                    thread, OperatorDispatchTableId::Truthiness, 0,
+                    OperatorCacheability::CacheableDirectOnly,
+                    receiver.raw_value(), Value::not_present(),
+                    Value::not_present());
+            ASSERT_EQ(OperatorWalkStatus::CallUntrustedFunction,
+                      selected.status);
+            code->inline_caches.operator_caches[0] = selected.cache_entry;
+            CoreBytecodeTranslator translator(fixture.context.vm(), *code.get(),
+                                              fixture.graph_builder);
+            ControlFlowGraph *graph = translator.translate();
+            auto *block =
+                loop ? graph->blocks()[1] : graph->normal_entry_block();
+            auto calls = instructions_of_kind(
+                block, InstructionKind::IndirectManagedCall);
+            ASSERT_EQ(1u, calls.size());
+            auto call = calls.front().as<IndirectManagedCallInstruction>();
+            auto guards =
+                instructions_of_kind(block, InstructionKind::InlineTagGuard);
+            ASSERT_EQ(1u, guards.size());
+            auto guard = guards.front().as<InlineTagGuardInstruction>();
+            EXPECT_EQ(call.id(), guard.value().instruction_id());
+            EXPECT_EQ(TaggedValueClass::boolean(), guard.expected_class());
+            auto resume = graph->storage()
+                              ->instruction(guard.snapshot().instruction_id())
+                              .as<SnapshotInstruction>();
+            EXPECT_EQ(call.interpreter_return_pc_offset(),
+                      resume.resume_pc_offset());
+            EXPECT_EQ(continuation_opcode(op, bytecode_info(op).compound_role),
+                      decode_instruction(*code.get(), resume.resume_pc_offset())
+                          .semantic_opcode());
+            auto captured = resume.captured_values();
+            const auto &order = *graph->bytecode_state_order();
+            EXPECT_EQ(call.id(),
+                      captured[BytecodeStateOrder::AccumulatorPosition]
+                          .instruction_id());
+            auto kind =
+                graph->storage()
+                    ->instruction(captured[order.continuation_position()]
+                                      .instruction_id())
+                    .as<ConstInstruction>();
+            EXPECT_EQ(Value::from_smi(int64_t(TruthResultKind::Bool)),
+                      kind.constant());
+            auto saved =
+                captured[order.saved_operand_position()].instruction_id();
+            if(branch)
+            {
+                EXPECT_EQ(call.dispatch_key().instruction_id(), saved);
+                auto jump =
+                    block->instruction_at(block->instructions().size() - 1)
+                        .as<ConditionalBranchInstruction>();
+                EXPECT_EQ(guard.id(), jump.condition().instruction_id());
+                for(auto *edge: {jump.true_edge(), jump.false_edge()})
+                    EXPECT_EQ(saved,
+                              edge->arguments()
+                                  [BytecodeStateOrder::AccumulatorPosition]
+                                      .instruction_id());
+            }
+            else
+                EXPECT_EQ(InstructionKind::NotPresent,
+                          graph->storage()->instruction(saved).kind());
+            EXPECT_EQ(
+                loop ? 1u : 0u,
+                instructions_of_kind(block, InstructionKind::Poll).size());
+        }
+    }
+
+    TEST_F(WarmCacheTranslationTest,
+           InvalidTruthinessLookupAndLengthExitBeforeCalling)
+    {
+        ASSERT_NO_FATAL_FAILURE(execute(LR"(
+class A:
+    def __bool__(self): return True
+def negate(x): return not x
+def empty(x): return not x
+negate(A())
+empty([])
+A.__bool__ = lambda self: False
+)"));
+        const auto &stale =
+            code_for(L"negate")->inline_caches.operator_caches[0];
+        ASSERT_FALSE(stale.empty());
+        ASSERT_FALSE(stale.operand_lookup_validity_cells[0]->is_valid());
+        ASSERT_EQ(TruthResultKind::Length,
+                  code_for(L"empty")
+                      ->inline_caches.operator_caches[0]
+                      .truth_result_kind);
+        for(const wchar_t *name: {L"negate", L"empty"})
+        {
+            SCOPED_TRACE(name);
+            Block *entry = translate(name)->normal_entry_block();
+            for(auto kind: {InstructionKind::NativeCall,
+                            InstructionKind::DirectManagedCall,
+                            InstructionKind::IndirectManagedCall})
+                EXPECT_TRUE(instructions_of_kind(entry, kind).empty());
+            auto exits = instructions_of_kind(
+                entry, InstructionKind::ResumeInInterpreter);
+            ASSERT_EQ(1u, exits.size());
+            auto snapshot =
+                session.storage()
+                    ->instruction(exits.front()
+                                      .as<ResumeInInterpreterInstruction>()
+                                      .snapshot()
+                                      .instruction_id())
+                    .as<SnapshotInstruction>();
+            EXPECT_EQ(
+                Bytecode::ToBoolNot,
+                decode_instruction(*code_for(name), snapshot.resume_pc_offset())
+                    .semantic_opcode());
+        }
+    }
+
     TEST_F(WarmCacheTranslationTest,
            GlobalReadGuardsActualOwnerAndResumesAtLoad)
     {
