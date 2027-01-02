@@ -202,15 +202,18 @@ namespace cl::jit
         emit_inline_tag_guard(Block *block, ProgramValueRef value,
                               SnapshotRef snapshot,
                               TaggedValueClass expected_class, State &state);
-        struct OperatorContinuation
+        struct Continuation
         {
             ProgramValueRef result;
-            uint32_t resume_index;
+            ProgramValueRef continuation;
+            ProgramValueRef saved_operand;
         };
 
-        SnapshotRef emit_snapshot(
-            Block *block, BytecodePCOffset resume_pc_offset, const State &state,
-            std::optional<OperatorContinuation> continuation = std::nullopt);
+        ProgramValueRef snapshot_not_present(Block *block);
+        SnapshotRef
+        emit_snapshot(Block *block, BytecodePCOffset resume_pc_offset,
+                      const State &state,
+                      std::optional<Continuation> resume = std::nullopt);
 
         TaggedValueRef guard_attribute_receiver(
             Block *block, const BytecodeInstruction &instruction, State &state,

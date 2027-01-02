@@ -1052,9 +1052,15 @@ namespace cl::jit
         {
             // The call has already run. Retry at the continuation with its
             // result and the original accumulator, never at the operator.
-            SnapshotRef retry =
-                emit_snapshot(block, return_pc, state,
-                              OperatorContinuation{result, cache.resume_index});
+            SnapshotRef retry = emit_snapshot(
+                block, return_pc, state,
+                Continuation{
+                    .result = result,
+                    .continuation = emit_constant(
+                        block, Value::from_smi(cache.resume_index)),
+                    .saved_operand = state_tracker_.value_at(
+                        state, BytecodeValueLocation::accumulator()),
+                });
             result = ProgramValueRef(
                 builder_.emplace_instruction<CheckNotImplementedInstruction>(
                     block, tagged(result), retry));
@@ -1382,34 +1388,33 @@ namespace cl::jit
                                                                      snapshot);
     }
 
-    SnapshotRef CoreBytecodeTranslator::emit_snapshot(
-        Block *block, BytecodePCOffset resume_pc_offset, const State &state,
-        std::optional<OperatorContinuation> continuation)
+    ProgramValueRef CoreBytecodeTranslator::snapshot_not_present(Block *block)
     {
         // A block-edge use would prevent sinking. Share a snapshot-only
         // NotPresent for empty continuation slots and dead temporaries.
-        auto not_present = [&]() {
-            if(!snapshot_not_present_)
-                snapshot_not_present_.emplace(
-                    builder_.emplace_instruction<NotPresentInstruction>(block));
-            return *snapshot_not_present_;
-        };
+        if(!snapshot_not_present_)
+            snapshot_not_present_.emplace(
+                builder_.emplace_instruction<NotPresentInstruction>(block));
+        return *snapshot_not_present_;
+    }
+
+    SnapshotRef CoreBytecodeTranslator::emit_snapshot(
+        Block *block, BytecodePCOffset resume_pc_offset, const State &state,
+        std::optional<Continuation> resume)
+    {
         std::vector<ProgramValueRef> captured =
-            continuation
-                ? state_tracker_.continuation_snapshot_values(
-                      state, continuation->result,
-                      emit_constant(
-                          block, Value::from_smi(continuation->resume_index)),
-                      state_tracker_.value_at(
-                          state, BytecodeValueLocation::accumulator()))
-                : state_tracker_.snapshot_values(state, not_present());
+            resume ? state_tracker_.continuation_snapshot_values(
+                         state, resume->result, resume->continuation,
+                         resume->saved_operand)
+                   : state_tracker_.snapshot_values(
+                         state, snapshot_not_present(block));
         uint32_t count = state_tracker_.n_temporaries();
         size_t first_temporary =
             state_tracker_.order().first_temporary_position();
         for(uint32_t i = 0; i < count; ++i)
         {
             if(!liveness_.live_before(instruction_index_, i))
-                captured[first_temporary + i] = not_present();
+                captured[first_temporary + i] = snapshot_not_present(block);
         }
 
         return SnapshotRef(builder_.emplace_instruction<SnapshotInstruction>(
