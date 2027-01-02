@@ -110,7 +110,9 @@ CL_JIT_INSTRUCTION(MovPointer, CL_JIT_IR_LEVELS(CoreMachineSSAMachine),
     each(SubSMI, __VA_ARGS__)                                                  \
     each(MulSMI, __VA_ARGS__)                                                  \
     each(RShiftSMI, __VA_ARGS__)                                               \
-    each(LShiftSMI, __VA_ARGS__)
+    each(LShiftSMI, __VA_ARGS__)                                               \
+    each(FloorDivSMI, __VA_ARGS__)                                             \
+    each(ModSMI, __VA_ARGS__)
 CL_JIT_INSTRUCTION_FAMILY(
     BinaryArithmeticSMIWithSnapshot, CL_JIT_IR_LEVELS(Core),
     CL_JIT_RESULT(ProgramValue, TaggedValue, Def),
@@ -133,7 +135,9 @@ CL_JIT_INSTRUCTION_FAMILY(
     each(SubSMIWithSideExit, __VA_ARGS__)                                      \
     each(MulSMIWithSideExit, __VA_ARGS__)                                      \
     each(RShiftSMIWithSideExit, __VA_ARGS__)                                   \
-    each(LShiftSMIWithSideExit, __VA_ARGS__)
+    each(LShiftSMIWithSideExit, __VA_ARGS__)                                   \
+    each(FloorDivSMIWithSideExit, __VA_ARGS__)                                 \
+    each(ModSMIWithSideExit, __VA_ARGS__)
 CL_JIT_INSTRUCTION_FAMILY(BinaryArithmeticSMIWithSideExit,
                           CL_JIT_IR_LEVELS(MachineSSAMachine),
                           CL_JIT_RESULT(ProgramValue, TaggedValue, Def),

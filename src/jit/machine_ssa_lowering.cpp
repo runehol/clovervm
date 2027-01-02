@@ -115,6 +115,12 @@ namespace cl::jit
                 case BinaryArithmeticSMIWithSnapshotSubkind::LShiftSMI:
                     return BinaryArithmeticSMIWithSideExitSubkind::
                         LShiftSMIWithSideExit;
+                case BinaryArithmeticSMIWithSnapshotSubkind::FloorDivSMI:
+                    return BinaryArithmeticSMIWithSideExitSubkind::
+                        FloorDivSMIWithSideExit;
+                case BinaryArithmeticSMIWithSnapshotSubkind::ModSMI:
+                    return BinaryArithmeticSMIWithSideExitSubkind::
+                        ModSMIWithSideExit;
             }
             __builtin_unreachable();
         }
