@@ -878,8 +878,14 @@ namespace cl::jit
     {
         const OperatorInlineCache &cache = *instruction.operator_cache();
         if(!cache.empty())
-            return lower_cached_operator(block, instruction, cache,
-                                         managed_guard_count, state, outputs);
+        {
+            std::optional<ProgramValueRef> result = lower_cached_operator(
+                block, instruction, cache, managed_guard_count, state);
+            if(!result)
+                return false;
+            outputs.push_back(*result);
+            return true;
+        }
 
         if constexpr(Specialize == nullptr)
         {
@@ -979,10 +985,11 @@ namespace cl::jit
                 t.builder_.emplace_instruction<Operation>(block, lhs, rhs));
     }
 
-    bool CoreBytecodeTranslator::lower_cached_operator(
+    std::optional<ProgramValueRef>
+    CoreBytecodeTranslator::lower_cached_operator(
         Block *block, const BytecodeInstruction &instruction,
         const OperatorInlineCache &cache, size_t managed_guard_count,
-        State &state, std::vector<ProgramValueRef> &outputs)
+        State &state)
     {
         const bool reflectable = is_reflectable_operator(instruction);
         const size_t lookup_count = reflectable ? 2 : 1;
@@ -992,33 +999,34 @@ namespace cl::jit
             if(!cell || !cell->is_valid())
             {
                 emit_unsupported(block, instruction, state);
-                return false;
+                return std::nullopt;
             }
         }
         if(auto rhs = operator_immediate(instruction);
            rhs && ShapeKey::from_value(*rhs) != cache.operand_shape_keys[1])
         {
             emit_unsupported(block, instruction, state);
-            return false;
+            return std::nullopt;
         }
         if(!cache.trusted_handler.is_null())
-            return lower_operator_trusted_call(block, instruction, cache, state,
-                                               outputs);
+            return lower_operator_trusted_call(block, instruction, cache,
+                                               state);
         return lower_operator_managed_call(block, instruction, cache,
-                                           managed_guard_count, state, outputs);
+                                           managed_guard_count, state);
     }
 
-    bool CoreBytecodeTranslator::lower_operator_managed_call(
+    std::optional<ProgramValueRef>
+    CoreBytecodeTranslator::lower_operator_managed_call(
         Block *block, const BytecodeInstruction &instruction,
         const OperatorInlineCache &cache, size_t guarded_argument_count,
-        State &state, std::vector<ProgramValueRef> &outputs)
+        State &state)
     {
         const bool reflectable = is_reflectable_operator(instruction);
         assert(!cache.reflected_untrusted_call || reflectable);
         if(!cache.function)
         {
             emit_unsupported(block, instruction, state);
-            return false;
+            return std::nullopt;
         }
         ManagedCallTarget target{TValue<Function>::from_oop(cache.function),
                                  cache.adaptation,
@@ -1026,7 +1034,7 @@ namespace cl::jit
         if(!supports_managed_call(instruction, target))
         {
             emit_unsupported(block, instruction, state);
-            return false;
+            return std::nullopt;
         }
 
         auto arguments = guard_operator_operands(block, instruction, cache,
@@ -1065,14 +1073,13 @@ namespace cl::jit
                 builder_.emplace_instruction<CheckNotImplementedInstruction>(
                     block, tagged(result), retry));
         }
-        outputs.push_back(result);
-        return true;
+        return result;
     }
 
-    bool CoreBytecodeTranslator::lower_operator_trusted_call(
+    std::optional<ProgramValueRef>
+    CoreBytecodeTranslator::lower_operator_trusted_call(
         Block *block, const BytecodeInstruction &instruction,
-        const OperatorInlineCache &cache, State &state,
-        std::vector<ProgramValueRef> &outputs)
+        const OperatorInlineCache &cache, State &state)
     {
         const TrustedHandlerMetadata &metadata = cache.trusted_handler_metadata;
         const size_t arity = instruction.sources().size() +
@@ -1084,14 +1091,13 @@ namespace cl::jit
             code_object_.find_exception_handler(instruction.pc_offset())))
         {
             emit_unsupported(block, instruction, state);
-            return false;
+            return std::nullopt;
         }
 
         auto arguments = guard_operator_operands(
             block, instruction, cache,
             metadata.arity == TrustedHandlerArity::Unary ? 1 : 2, state);
-        emit_trusted_handler_call(block, cache, metadata, arguments, outputs);
-        return true;
+        return emit_trusted_handler_call(block, cache, metadata, arguments);
     }
 
     std::vector<TaggedValueRef> CoreBytecodeTranslator::guard_operator_operands(
@@ -1157,11 +1163,10 @@ namespace cl::jit
         return arguments;
     }
 
-    void CoreBytecodeTranslator::emit_trusted_handler_call(
+    ProgramValueRef CoreBytecodeTranslator::emit_trusted_handler_call(
         Block *block, const OperatorInlineCache &cache,
         const TrustedHandlerMetadata &metadata,
-        std::span<const TaggedValueRef> arguments,
-        std::vector<ProgramValueRef> &outputs)
+        std::span<const TaggedValueRef> arguments)
     {
         assert((metadata.arity == TrustedHandlerArity::Unary &&
                 arguments.size() == 1) ||
@@ -1172,13 +1177,10 @@ namespace cl::jit
         if(std::optional<ProgramValueRef> specialized =
                try_emit_exact_float_operation(block, cache, metadata,
                                               arguments))
-        {
-            outputs.push_back(*specialized);
-            return;
-        }
+            return *specialized;
         NativeCallTarget target{cache.trusted_handler.target(metadata.arity),
                                 metadata.effects};
-        outputs.emplace_back(
+        return ProgramValueRef(
             builder_.emplace_instruction<NativeCallInstruction>(
                 block, arguments, target));
     }
