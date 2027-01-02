@@ -21,6 +21,7 @@
 #include <optional>
 #include <ranges>
 #include <span>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -337,133 +338,90 @@ namespace cl::jit
             case Bytecode::InPlaceAdd:
             case Bytecode::AddSmi:
             case Bytecode::InPlaceAddSmi:
-                if(!lower_binary_arithmetic(
-                       block, instruction,
-                       BinaryArithmeticSMIWithSnapshotSubkind::AddSMI, inputs,
-                       state, outputs))
-                {
+                if(!lower_operator<AddSMIInstruction>(block, instruction, 2,
+                                                      state, outputs))
                     return;
-                }
                 break;
 
             case Bytecode::Sub:
             case Bytecode::InPlaceSub:
             case Bytecode::SubSmi:
             case Bytecode::InPlaceSubSmi:
-                if(!lower_binary_arithmetic(
-                       block, instruction,
-                       BinaryArithmeticSMIWithSnapshotSubkind::SubSMI, inputs,
-                       state, outputs))
-                {
+                if(!lower_operator<SubSMIInstruction>(block, instruction, 2,
+                                                      state, outputs))
                     return;
-                }
                 break;
 
             case Bytecode::Mul:
             case Bytecode::InPlaceMul:
             case Bytecode::MulSmi:
             case Bytecode::InPlaceMulSmi:
-                if(!lower_binary_arithmetic(
-                       block, instruction,
-                       BinaryArithmeticSMIWithSnapshotSubkind::MulSMI, inputs,
-                       state, outputs))
-                {
+                if(!lower_operator<MulSMIInstruction>(block, instruction, 2,
+                                                      state, outputs))
                     return;
-                }
                 break;
 
             case Bytecode::And:
             case Bytecode::InPlaceAnd:
             case Bytecode::AndSmi:
             case Bytecode::InPlaceAndSmi:
-                if(!lower_binary_logical(block, instruction,
-                                         BinaryLogicalSMISubkind::AndSMI,
-                                         inputs, state, outputs))
-                {
+                if(!lower_operator<AndSMIInstruction>(block, instruction, 2,
+                                                      state, outputs))
                     return;
-                }
                 break;
 
             case Bytecode::Or:
             case Bytecode::InPlaceOr:
             case Bytecode::OrSmi:
             case Bytecode::InPlaceOrSmi:
-                if(!lower_binary_logical(block, instruction,
-                                         BinaryLogicalSMISubkind::OrrSMI,
-                                         inputs, state, outputs))
-                {
+                if(!lower_operator<OrrSMIInstruction>(block, instruction, 2,
+                                                      state, outputs))
                     return;
-                }
                 break;
 
             case Bytecode::Xor:
             case Bytecode::InPlaceXor:
             case Bytecode::XorSmi:
             case Bytecode::InPlaceXorSmi:
-                if(!lower_binary_logical(block, instruction,
-                                         BinaryLogicalSMISubkind::EorSMI,
-                                         inputs, state, outputs))
-                {
+                if(!lower_operator<EorSMIInstruction>(block, instruction, 2,
+                                                      state, outputs))
                     return;
-                }
                 break;
 
             case Bytecode::TestEqual:
-                if(!lower_binary_comparison(
-                       block, instruction, BinaryComparisonSMISubkind::EqualSMI,
-                       inputs, state, outputs))
-                {
+                if(!lower_operator<EqualSMIInstruction>(block, instruction, 2,
+                                                        state, outputs))
                     return;
-                }
                 break;
 
             case Bytecode::TestNotEqual:
-                if(!lower_binary_comparison(
-                       block, instruction,
-                       BinaryComparisonSMISubkind::NotEqualSMI, inputs, state,
-                       outputs))
-                {
+                if(!lower_operator<NotEqualSMIInstruction>(block, instruction,
+                                                           2, state, outputs))
                     return;
-                }
                 break;
 
             case Bytecode::TestLess:
-                if(!lower_binary_comparison(block, instruction,
-                                            BinaryComparisonSMISubkind::LessSMI,
-                                            inputs, state, outputs))
-                {
+                if(!lower_operator<LessSMIInstruction>(block, instruction, 2,
+                                                       state, outputs))
                     return;
-                }
                 break;
 
             case Bytecode::TestLessEqual:
-                if(!lower_binary_comparison(
-                       block, instruction,
-                       BinaryComparisonSMISubkind::LessEqualSMI, inputs, state,
-                       outputs))
-                {
+                if(!lower_operator<LessEqualSMIInstruction>(block, instruction,
+                                                            2, state, outputs))
                     return;
-                }
                 break;
 
             case Bytecode::TestGreater:
-                if(!lower_binary_comparison(
-                       block, instruction,
-                       BinaryComparisonSMISubkind::GreaterSMI, inputs, state,
-                       outputs))
-                {
+                if(!lower_operator<GreaterSMIInstruction>(block, instruction, 2,
+                                                          state, outputs))
                     return;
-                }
                 break;
 
             case Bytecode::TestGreaterEqual:
-                if(!lower_binary_comparison(
-                       block, instruction,
-                       BinaryComparisonSMISubkind::GreaterEqualSMI, inputs,
-                       state, outputs))
-                {
+                if(!lower_operator<GreaterEqualSMIInstruction>(
+                       block, instruction, 2, state, outputs))
                     return;
-                }
                 break;
 
             case Bytecode::GetItem:
@@ -846,12 +804,62 @@ namespace cl::jit
         return Value::from_smi(instruction.operands()[0].value);
     }
 
+    template <typename SmiOperation>
     bool CoreBytecodeTranslator::lower_operator(
         Block *block, const BytecodeInstruction &instruction,
         size_t managed_guard_count, State &state,
         std::vector<ProgramValueRef> &outputs)
     {
         const OperatorInlineCache &cache = *instruction.operator_cache();
+        if(!cache.empty())
+            return lower_cached_operator(block, instruction, cache,
+                                         managed_guard_count, state, outputs);
+
+        if constexpr(std::is_void_v<SmiOperation>)
+        {
+            emit_unsupported(block, instruction, state);
+            return false;
+        }
+        else
+        {
+            outputs.push_back(
+                emit_smi_operator<SmiOperation>(block, instruction, state));
+            return true;
+        }
+    }
+
+    template <typename Operation>
+    ProgramValueRef CoreBytecodeTranslator::emit_smi_operator(
+        Block *block, const BytecodeInstruction &instruction, State &state)
+    {
+        SnapshotRef snapshot =
+            emit_snapshot(block, instruction.pc_offset(), state);
+        auto guard_operand = [&](size_t index) {
+            ProgramValueRef value =
+                state_tracker_.value_at(state, instruction.sources()[index]);
+            return TaggedValueRef(emit_inline_tag_guard(
+                block, value, snapshot, TaggedValueClass::smi(), state));
+        };
+
+        TaggedValueRef lhs = guard_operand(0);
+        std::optional<Value> immediate = operator_immediate(instruction);
+        TaggedValueRef rhs = immediate
+                                 ? tagged(emit_constant(block, *immediate))
+                                 : guard_operand(1);
+
+        if constexpr(requires { Operation::snapshot_operand_index; })
+            return ProgramValueRef(builder_.emplace_instruction<Operation>(
+                block, lhs, rhs, snapshot));
+        else
+            return ProgramValueRef(
+                builder_.emplace_instruction<Operation>(block, lhs, rhs));
+    }
+
+    bool CoreBytecodeTranslator::lower_cached_operator(
+        Block *block, const BytecodeInstruction &instruction,
+        const OperatorInlineCache &cache, size_t managed_guard_count,
+        State &state, std::vector<ProgramValueRef> &outputs)
+    {
         const bool reflectable = is_reflectable_operator(instruction);
         const size_t lookup_count = reflectable ? 2 : 1;
         for(size_t i = 0; i < lookup_count; ++i)
@@ -865,11 +873,6 @@ namespace cl::jit
         }
         if(auto rhs = operator_immediate(instruction);
            rhs && ShapeKey::from_value(*rhs) != cache.operand_shape_keys[1])
-        {
-            emit_unsupported(block, instruction, state);
-            return false;
-        }
-        if(cache.empty())
         {
             emit_unsupported(block, instruction, state);
             return false;
@@ -1151,106 +1154,6 @@ namespace cl::jit
         return ProgramValueRef(
             builder_.emplace_instruction<BinaryComparisonF64Instruction>(
                 block, *comparison, F64Ref(lhs), F64Ref(rhs)));
-    }
-
-    bool CoreBytecodeTranslator::lower_binary_arithmetic(
-        Block *block, const BytecodeInstruction &instruction,
-        BinaryArithmeticSMIWithSnapshotSubkind subkind,
-        std::span<const ProgramValueRef> inputs, State &state,
-        std::vector<ProgramValueRef> &outputs)
-    {
-        if(!instruction.operator_cache()->empty())
-            return lower_operator(block, instruction, 2, state, outputs);
-
-        assert(inputs.size() == 1 || inputs.size() == 2);
-        const bool has_immediate_rhs = inputs.size() == 1;
-        if(has_immediate_rhs)
-        {
-            assert(instruction.operands().size() == 2);
-        }
-
-        SnapshotRef snapshot =
-            emit_snapshot(block, instruction.pc_offset(), state);
-        InlineTagGuardInstruction lhs = emit_inline_tag_guard(
-            block, state_tracker_.value_at(state, instruction.sources()[0]),
-            snapshot, TaggedValueClass::smi(), state);
-        TaggedValueRef rhs = [&] {
-            if(has_immediate_rhs)
-            {
-                return tagged(emit_constant(
-                    block, Value::from_smi(instruction.operands()[0].value)));
-            }
-            return TaggedValueRef(emit_inline_tag_guard(
-                block, state_tracker_.value_at(state, instruction.sources()[1]),
-                snapshot, TaggedValueClass::smi(), state));
-        }();
-
-        outputs.emplace_back(builder_.emplace_instruction<
-                             BinaryArithmeticSMIWithSnapshotInstruction>(
-            block, subkind, TaggedValueRef(lhs), rhs, snapshot));
-        return true;
-    }
-
-    bool CoreBytecodeTranslator::lower_binary_logical(
-        Block *block, const BytecodeInstruction &instruction,
-        BinaryLogicalSMISubkind subkind,
-        std::span<const ProgramValueRef> inputs, State &state,
-        std::vector<ProgramValueRef> &outputs)
-    {
-        if(!instruction.operator_cache()->empty())
-            return lower_operator(block, instruction, 2, state, outputs);
-
-        assert(inputs.size() == 1 || inputs.size() == 2);
-        bool has_immediate_rhs = inputs.size() == 1;
-        if(has_immediate_rhs)
-        {
-            assert(instruction.operands().size() == 2);
-        }
-
-        SnapshotRef snapshot =
-            emit_snapshot(block, instruction.pc_offset(), state);
-        InlineTagGuardInstruction lhs = emit_inline_tag_guard(
-            block, state_tracker_.value_at(state, instruction.sources()[0]),
-            snapshot, TaggedValueClass::smi(), state);
-        TaggedValueRef rhs = [&] {
-            if(has_immediate_rhs)
-            {
-                return tagged(emit_constant(
-                    block, Value::from_smi(instruction.operands()[0].value)));
-            }
-            return TaggedValueRef(emit_inline_tag_guard(
-                block, state_tracker_.value_at(state, instruction.sources()[1]),
-                snapshot, TaggedValueClass::smi(), state));
-        }();
-
-        outputs.emplace_back(
-            builder_.emplace_instruction<BinaryLogicalSMIInstruction>(
-                block, subkind, TaggedValueRef(lhs), rhs));
-        return true;
-    }
-
-    bool CoreBytecodeTranslator::lower_binary_comparison(
-        Block *block, const BytecodeInstruction &instruction,
-        BinaryComparisonSMISubkind subkind,
-        std::span<const ProgramValueRef> inputs, State &state,
-        std::vector<ProgramValueRef> &outputs)
-    {
-        if(!instruction.operator_cache()->empty())
-            return lower_operator(block, instruction, 2, state, outputs);
-
-        assert(inputs.size() == 2);
-        SnapshotRef snapshot =
-            emit_snapshot(block, instruction.pc_offset(), state);
-        InlineTagGuardInstruction lhs = emit_inline_tag_guard(
-            block, state_tracker_.value_at(state, instruction.sources()[0]),
-            snapshot, TaggedValueClass::smi(), state);
-        InlineTagGuardInstruction rhs = emit_inline_tag_guard(
-            block, state_tracker_.value_at(state, instruction.sources()[1]),
-            snapshot, TaggedValueClass::smi(), state);
-        outputs.emplace_back(
-            builder_.emplace_instruction<BinaryComparisonSMIInstruction>(
-                block, subkind, TaggedValueRef(lhs), TaggedValueRef(rhs)));
-        return true;
     }
 
     InlineTagGuardInstruction CoreBytecodeTranslator::emit_inline_tag_guard(

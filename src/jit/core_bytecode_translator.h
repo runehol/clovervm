@@ -112,10 +112,20 @@ namespace cl::jit
                           TaggedValueRef dispatch_key,
                           std::span<const TaggedValueRef> arguments,
                           BytecodePCOffset return_pc);
+        template <typename SmiOperation = void>
         bool lower_operator(Block *block,
                             const BytecodeInstruction &instruction,
                             size_t managed_guard_count, State &state,
                             std::vector<ProgramValueRef> &outputs);
+        template <typename Operation>
+        ProgramValueRef
+        emit_smi_operator(Block *block, const BytecodeInstruction &instruction,
+                          State &state);
+        bool lower_cached_operator(Block *block,
+                                   const BytecodeInstruction &instruction,
+                                   const OperatorInlineCache &cache,
+                                   size_t managed_guard_count, State &state,
+                                   std::vector<ProgramValueRef> &outputs);
         bool lower_operator_managed_call(Block *block,
                                          const BytecodeInstruction &instruction,
                                          const OperatorInlineCache &cache,
@@ -142,23 +152,6 @@ namespace cl::jit
             Block *block, const OperatorInlineCache &cache,
             const TrustedHandlerMetadata &metadata,
             std::span<const TaggedValueRef> arguments);
-        bool lower_binary_arithmetic(
-            Block *block, const BytecodeInstruction &instruction,
-            BinaryArithmeticSMIWithSnapshotSubkind subkind,
-            std::span<const ProgramValueRef> inputs, State &state,
-            std::vector<ProgramValueRef> &outputs);
-        bool lower_binary_logical(Block *block,
-                                  const BytecodeInstruction &instruction,
-                                  BinaryLogicalSMISubkind subkind,
-                                  std::span<const ProgramValueRef> inputs,
-                                  State &state,
-                                  std::vector<ProgramValueRef> &outputs);
-        bool lower_binary_comparison(Block *block,
-                                     const BytecodeInstruction &instruction,
-                                     BinaryComparisonSMISubkind subkind,
-                                     std::span<const ProgramValueRef> inputs,
-                                     State &state,
-                                     std::vector<ProgramValueRef> &outputs);
         InlineTagGuardInstruction
         emit_inline_tag_guard(Block *block, ProgramValueRef value,
                               SnapshotRef snapshot,
