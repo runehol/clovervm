@@ -315,6 +315,7 @@ namespace cl
 
     struct StrEqOperator
     {
+        static constexpr auto effects = TrustedHandlerEffects::None;
         static constexpr const wchar_t *receiver_error =
             L"str.__eq__ expects a str receiver";
 
@@ -328,6 +329,7 @@ namespace cl
 
     struct StrNeOperator
     {
+        static constexpr auto effects = TrustedHandlerEffects::None;
         static constexpr const wchar_t *receiver_error =
             L"str.__ne__ expects a str receiver";
 
@@ -341,6 +343,7 @@ namespace cl
 
     struct StrLtOperator
     {
+        static constexpr auto effects = TrustedHandlerEffects::None;
         static constexpr const wchar_t *receiver_error =
             L"str.__lt__ expects a str receiver";
 
@@ -355,6 +358,7 @@ namespace cl
 
     struct StrLeOperator
     {
+        static constexpr auto effects = TrustedHandlerEffects::None;
         static constexpr const wchar_t *receiver_error =
             L"str.__le__ expects a str receiver";
 
@@ -369,6 +373,7 @@ namespace cl
 
     struct StrGtOperator
     {
+        static constexpr auto effects = TrustedHandlerEffects::None;
         static constexpr const wchar_t *receiver_error =
             L"str.__gt__ expects a str receiver";
 
@@ -383,6 +388,7 @@ namespace cl
 
     struct StrGeOperator
     {
+        static constexpr auto effects = TrustedHandlerEffects::None;
         static constexpr const wchar_t *receiver_error =
             L"str.__ge__ expects a str receiver";
 
@@ -397,6 +403,7 @@ namespace cl
 
     struct StrAddOperator
     {
+        static constexpr auto effects = TrustedHandlerEffects::Allocate;
         Value operator()(ThreadState *thread, TValue<String> left,
                          TValue<String> right) const
         {
@@ -438,8 +445,8 @@ namespace cl
         ShapeKey str_key = ShapeKey::from_shape(vm->str_instance_root_shape());
         if(operand0_key == str_key && operand1_key == str_key)
         {
-            return TrustedResolution::call_trusted(
-                trusted_str_str_operator<Operator>);
+            return TrustedHandlerDefinition<trusted_str_str_operator<Operator>,
+                                            Operator::effects>::resolution();
         }
         return TrustedResolution::no_trusted_handler_call_untrusted();
     }
@@ -483,7 +490,8 @@ namespace cl
         ShapeKey str_key = ShapeKey::from_shape(vm->str_instance_root_shape());
         if(operand0_key == str_key)
         {
-            return TrustedResolution::call_trusted(trusted_str_hash);
+            return TrustedHandlerDefinition<
+                trusted_str_hash, TrustedHandlerEffects::None>::resolution();
         }
         return TrustedResolution::no_trusted_handler_call_untrusted();
     }
@@ -629,24 +637,30 @@ namespace cl
         {
             return TrustedResolution::no_trusted_handler_call_untrusted();
         }
-        if(vm->shape_for_key(container_key)->get_class() != vm->str_class())
+        if(container_key != ShapeKey::from_shape(vm->str_instance_root_shape()))
         {
             return TrustedResolution::no_trusted_handler_call_untrusted();
         }
         if(key_key == ShapeKey::from_value(Value::from_smi(0)))
         {
-            return TrustedResolution::call_trusted(
-                trusted_str_getitem_smi_handler);
+            return TrustedHandlerDefinition<
+                trusted_str_getitem_smi_handler,
+                TrustedHandlerEffects::MayRaise |
+                    TrustedHandlerEffects::Allocate>::resolution();
         }
         if(key_key == ShapeKey::from_shape(vm->slice_step_none_shape()))
         {
-            return TrustedResolution::call_trusted(
-                trusted_str_getitem_nonstrided_slice_handler);
+            return TrustedHandlerDefinition<
+                trusted_str_getitem_nonstrided_slice_handler,
+                TrustedHandlerEffects::MayRaise |
+                    TrustedHandlerEffects::Allocate>::resolution();
         }
         if(key_key == ShapeKey::from_shape(vm->slice_general_shape()))
         {
-            return TrustedResolution::call_trusted(
-                trusted_str_getitem_general_slice_handler);
+            return TrustedHandlerDefinition<
+                trusted_str_getitem_general_slice_handler,
+                TrustedHandlerEffects::MayRaise |
+                    TrustedHandlerEffects::Allocate>::resolution();
         }
         return TrustedResolution::no_trusted_handler_call_untrusted();
     }
@@ -661,10 +675,11 @@ namespace cl
         {
             return TrustedResolution::no_trusted_handler_call_untrusted();
         }
-        if(vm->shape_for_key(container_key)->get_class() == vm->str_class())
+        if(container_key == ShapeKey::from_shape(vm->str_instance_root_shape()))
         {
-            return TrustedResolution::call_trusted(
-                trusted_str_contains_handler);
+            return TrustedHandlerDefinition<
+                trusted_str_contains_handler,
+                TrustedHandlerEffects::MayRaise>::resolution();
         }
         return TrustedResolution::no_trusted_handler_call_untrusted();
     }
