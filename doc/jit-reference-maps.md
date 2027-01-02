@@ -183,7 +183,7 @@ is visible before lowering assigns a reference map ID.
 Core has [two managed call families](../src/jit/instruction.def).
 Their arguments are already adapted to the target's parameter order.
 [Positional call translation](#specialization-before-core) supplies the
-guarded callable as the first operand of both Core forms. It keeps the
+guarded callable as the `dispatch_key` operand of both Core forms. It keeps the
 guards live even when the selected target needs no function register.
 
 The direct call’s `compiled_target` attribute holds a resolved
@@ -203,19 +203,19 @@ The examples pair each Core call with its lowered form.
 The native call has two possible lowered forms.
 Parentheses contain value operands and braces contain attributes.
 Each managed form has its own [instruction family](jit-instruction-representation.md).
-Lowering drops `callable` from both calls. Only the indirect form keeps
+Lowering drops `dispatch_key` from both calls. Only the indirect form keeps
 a fixed `function` operand before its variadic arguments. A class call
 can guard a class and dispatch through a separate constructor thunk.
 In both cases `arguments()[0]` denotes the first adapted argument when
 present. An indirect call with no arguments still takes the function.
 
 ```text
-DirectManagedCall(callable, args...)
+DirectManagedCall(dispatch_key, args...)
     { compiled_target, interpreter_return_pc_offset }
 DirectManagedCallWithRefMap(args...)
     { compiled_target, interpreter_return_pc_offset, reference_map_id }
 
-IndirectManagedCall(callable, function, args...)
+IndirectManagedCall(dispatch_key, function, args...)
     { interpreter_return_pc_offset }
 IndirectManagedCallWithRefMap(function, args...)
     { interpreter_return_pc_offset, reference_map_id }

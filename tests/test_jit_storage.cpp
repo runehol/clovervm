@@ -1144,7 +1144,8 @@ namespace cl::jit
         EXPECT_TRUE(call.operands_are_indirect());
         EXPECT_FALSE(call.has_reference_map());
         EXPECT_EQ(23u, call.slot(0));
-        EXPECT_EQ(callable.instruction_id(), call.callable().instruction_id());
+        EXPECT_EQ(callable.instruction_id(),
+                  call.dispatch_key().instruction_id());
         EXPECT_EQ(2u, call_without_arguments.operand_count());
         EXPECT_TRUE(call_without_arguments.arguments().empty());
         EXPECT_EQ(function.instruction_id(),

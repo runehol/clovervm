@@ -555,7 +555,7 @@ CL_JIT_INSTRUCTION(NoSafepointCall, CL_JIT_IR_LEVELS(MachineSSAMachine),
 #undef CL_JIT_NativeCall_ATTRIBUTES
 #undef CL_JIT_NativeCall_OPERANDS
 
-// Core keeps the guarded callable live even for a direct target or a
+// Core keeps the guarded dispatch key live even for a direct target or a
 // constructor thunk. Only the dispatch function and arguments reach the ABI.
 #define CL_JIT_DirectManagedCallWithRefMap_OPERANDS(fixed, variadic, values)   \
     variadic(arguments, ProgramValue, TaggedValue)
@@ -563,10 +563,10 @@ CL_JIT_INSTRUCTION(NoSafepointCall, CL_JIT_IR_LEVELS(MachineSSAMachine),
     fixed(function, ProgramValue, TaggedValue)                                 \
         CL_JIT_DirectManagedCallWithRefMap_OPERANDS(fixed, variadic, values)
 #define CL_JIT_DirectManagedCall_OPERANDS(fixed, variadic, values)             \
-    fixed(callable, ProgramValue, TaggedValue)                                 \
+    fixed(dispatch_key, ProgramValue, TaggedValue)                             \
         CL_JIT_DirectManagedCallWithRefMap_OPERANDS(fixed, variadic, values)
 #define CL_JIT_IndirectManagedCall_OPERANDS(fixed, variadic, values)           \
-    fixed(callable, ProgramValue, TaggedValue)                                 \
+    fixed(dispatch_key, ProgramValue, TaggedValue)                             \
         CL_JIT_IndirectManagedCallWithRefMap_OPERANDS(fixed, variadic, values)
 #define CL_JIT_DirectManagedCall_ATTRIBUTES(attribute)                         \
     attribute(compiled_target, JitCodeObject)                                  \

@@ -2454,7 +2454,7 @@ namespace cl::jit
         EXPECT_EQ(Value::True(), new_function.constant());
         EXPECT_EQ(new_function.id(),
                   new_snapshot.captured_values()[0].instruction_id());
-        EXPECT_EQ(new_function.id(), new_call.callable().instruction_id());
+        EXPECT_EQ(new_function.id(), new_call.dispatch_key().instruction_id());
         EXPECT_EQ(new_function.id(), new_call.function().instruction_id());
         ASSERT_EQ(2u, new_call.arguments().size());
         EXPECT_EQ(parameter.id(), new_call.arguments()[0].instruction_id());

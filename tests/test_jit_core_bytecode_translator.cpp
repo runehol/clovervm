@@ -2405,11 +2405,11 @@ closed(inner, 1, 2)
                 entry, InstructionKind::IndirectManagedCall);
             ASSERT_EQ(1u, calls.size());
             auto call = calls.front().as<IndirectManagedCallInstruction>();
-            EXPECT_EQ(call.callable().instruction_id(),
+            EXPECT_EQ(call.dispatch_key().instruction_id(),
                       call.function().instruction_id());
             EXPECT_EQ(InstructionKind::ValueGuard,
                       session.storage()
-                          ->instruction(call.callable().instruction_id())
+                          ->instruction(call.dispatch_key().instruction_id())
                           .kind());
         };
         check_indirect(L"caller");
@@ -2429,7 +2429,7 @@ closed(inner, 1, 2)
         ASSERT_EQ(1u, guards.size());
         ASSERT_EQ(1u, calls.size());
         auto call = calls.front().as<DirectManagedCallInstruction>();
-        EXPECT_EQ(guards.front().id(), call.callable().instruction_id());
+        EXPECT_EQ(guards.front().id(), call.dispatch_key().instruction_id());
         EXPECT_EQ(target.get(), call.compiled_target());
         ASSERT_EQ(2u, call.arguments().size());
         EXPECT_EQ(entry->parameter_at(2).id(),
@@ -2474,7 +2474,7 @@ caller(C)
             return session.storage()->instruction(ref.instruction_id());
         };
         auto validity =
-            definition(call.callable()).as<ValidityCellGuardInstruction>();
+            definition(call.dispatch_key()).as<ValidityCellGuardInstruction>();
         auto identity =
             definition(validity.value()).as<ValueGuardInstruction>();
         EXPECT_EQ(identity.snapshot().instruction_id(),

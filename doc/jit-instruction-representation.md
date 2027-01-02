@@ -289,12 +289,12 @@ compile time. Generic reference map and side exit accessors use the family's
 A variable operand range is always the final operand declaration. All fixed
 operands therefore occupy kind-constant leading indices in the indirect array,
 followed by the variable tail. Both Core managed calls start with the
-guarded callable. Lowering removes that operand before allocation.
+guarded dispatch key. Lowering removes that operand before allocation.
 
 | Instruction | Fixed operands in order | First argument index |
 |---|---|---|
-| `DirectManagedCall` | callable | 1 |
-| `IndirectManagedCall` | callable, function | 2 |
+| `DirectManagedCall` | dispatch_key | 1 |
+| `IndirectManagedCall` | dispatch_key, function | 2 |
 | `DirectManagedCallWithRefMap` | none | 0 |
 | `IndirectManagedCallWithRefMap` | function | 1 |
 
@@ -733,7 +733,7 @@ ValidityCellGuard
 
 DirectManagedCall
     result: ProgramValue(TaggedValue)
-    callable: ProgramValue(TaggedValue)
+    dispatch_key: ProgramValue(TaggedValue)
     arguments[]: ProgramValue(TaggedValue)
     compiled_target: attr JitCodeObject
     interpreter_return_pc_offset: attr BytecodePCOffset
@@ -747,7 +747,7 @@ DirectManagedCallWithRefMap
 
 IndirectManagedCall
     result: ProgramValue(TaggedValue)
-    callable: ProgramValue(TaggedValue)
+    dispatch_key: ProgramValue(TaggedValue)
     function: ProgramValue(TaggedValue)
     arguments[]: ProgramValue(TaggedValue)
     interpreter_return_pc_offset: attr BytecodePCOffset

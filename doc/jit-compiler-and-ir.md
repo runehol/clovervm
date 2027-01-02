@@ -295,12 +295,12 @@ cached identity as `expected`. A mutable lookup cell adds a
 pre-call snapshot. A global lookup guard alone cannot establish callable
 identity because the slot can be rebound.
 
-Both Core calls consume the guarded callable to order the checks before dispatch.
+Both Core calls consume the guarded `dispatch_key` to order the checks before dispatch.
 For a class call this value is the class, while the selected function
 is its constructor thunk. A compiled target without free variables can
 use `DirectManagedCall`. Otherwise `IndirectManagedCall` takes the selected
 function for dispatch. [MachineSSA lowering](jit-reference-maps.md#call-instructions-and-lowering)
-drops the callable dependency and lowers `ValidityCellGuard` to
+drops the dispatch key dependency and lowers `ValidityCellGuard` to
 `ValidityCellGuardWithSideExit`.
 It preserves the next bytecode PC and adds a reference map for the
 suspended caller. The call itself takes no snapshot.
