@@ -2999,6 +2999,96 @@ invoke(a)
         EXPECT_FALSE(fixture.thread()->has_pending_exception());
     }
 
+    TEST(AArch64Execution, SpecialMethodLengthInvalidatesCompiledTarget)
+    {
+        PythonJitExecutionFixture fixture;
+        fixture.execute_module(LR"(
+length = len
+def size(self, result=7): return result
+class A:
+    __len__ = size
+a = A()
+def measure(): return length(a)
+def replace():
+    A.__len__ = lambda self: 13
+measure()
+)");
+        ASSERT_FALSE(fixture.thread()->has_pending_exception());
+        ASSERT_TRUE(fixture.jit_compile(L"size"));
+        ManagedCallObserver observer;
+        ASSERT_TRUE(
+            fixture.jit_compile(L"length", JitCompilerOptions{&observer}));
+        ASSERT_EQ(1u, observer.direct_calls);
+        EXPECT_EQ(Value::from_smi(7), fixture.call(L"measure"));
+        ASSERT_EQ(Value::None(), fixture.call(L"replace"));
+        EXPECT_EQ(Value::from_smi(13), fixture.call(L"measure"));
+    }
+
+    TEST(AArch64Execution, ItemAndMembershipCallsPreserveArgumentOrder)
+    {
+        PythonJitExecutionFixture fixture;
+        fixture.execute_module(LR"(
+queries = []
+class A:
+    def __setitem__(self, key, value):
+        self.key = key
+        self.value = value
+    def __contains__(self, key):
+        queries.append(key)
+        return self.key == key
+    def __getitem__(self, key):
+        if self.key != key: raise KeyError(key)
+        return self.value
+    def __delitem__(self, key):
+        assert self.key == key
+        self.value = None
+a = A()
+def store(o, k, v): o[k] = v
+def lookup(o, k): return o[k]
+def increment(o, k): o[k] += 1
+def contains(o, k): return k in o
+def remove(o, k): del o[k]
+def collect(): pass
+def check():
+    store(a, 19, 5)
+    increment(a, 19)
+    assert lookup(a, 19) == 6
+    value = []
+    store(a, 19, value)
+    before = len(queries)
+    assert contains(a, 19) and not contains(a, 20)
+    assert queries[before:] == [19, 20]
+    assert lookup(a, 19) is value
+    remove(a, 19)
+    assert lookup(a, 19) is None
+    try: lookup(a, 20)
+    except KeyError: return True
+    return False
+check()
+)");
+        ThreadState *thread = fixture.thread();
+        ASSERT_FALSE(thread->has_pending_exception());
+        for(const wchar_t *name: {L"store", L"lookup", L"remove"})
+        {
+            SCOPED_TRACE(name);
+            ManagedCallObserver observer;
+            ASSERT_TRUE(
+                fixture.jit_compile(name, JitCompilerOptions{&observer}));
+            ASSERT_EQ(1u, observer.indirect_calls);
+        }
+        ManagedCallObserver update;
+        ASSERT_TRUE(
+            fixture.jit_compile(L"increment", JitCompilerOptions{&update}));
+        ASSERT_EQ(2u, update.indirect_calls);
+        // Contains returns the method result. The following ToBool still
+        // resumes in the interpreter and must not repeat the query.
+        ASSERT_TRUE(fixture.jit_compile(L"contains"));
+        thread->get_machine()->request_collection(CollectionKind::Full);
+        ASSERT_EQ(Value::None(), fixture.call(L"collect"));
+        EXPECT_EQ(Value::True(), fixture.call(L"check"));
+        ASSERT_FALSE(thread->has_pending_exception());
+    }
+
     TEST(AArch64Execution, BoundMethodPropagatesThroughDirectAndIndirectCalls)
     {
         PythonJitExecutionFixture fixture;
