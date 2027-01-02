@@ -5830,6 +5830,44 @@ def missing():
         fixture.thread()->clear_pending_exception();
     }
 
+    TEST(AArch64Execution, CheckNotImplementedExitsOnlyForSingleton)
+    {
+        PythonJitExecutionFixture fixture;
+        fixture.execute_module(L"def guarded(actual): return 73\n");
+        CompilationSession session{*fixture.thread()};
+        auto builder = GraphBuilder::core(session);
+        BytecodeStateTracker<ProgramValueRef> tracker(
+            *fixture.code_object(L"guarded"));
+        builder.set_bytecode_state_order(tracker.order());
+        Block *entry = builder.emplace_block();
+        auto actual = builder.emplace_parameter<ParameterInstruction>(entry);
+        auto fp = builder.emplace_parameter<ParameterPointerInstruction>(entry);
+        auto lr = builder.emplace_parameter<ParameterPointerInstruction>(entry);
+        ProgramValueRef empty(
+            builder.emplace_instruction<NotPresentInstruction>(entry));
+        auto state = tracker.make_entry_state(
+            std::array{ProgramValueRef(actual)},
+            std::array{ProgramValueRef(fp), ProgramValueRef(lr)}, empty, empty,
+            empty);
+        auto snapshot = builder.emplace_instruction<SnapshotInstruction>(
+            entry, tracker.snapshot_values(state, empty),
+            bytecode_length(Bytecode::Enter));
+        auto check =
+            builder.emplace_instruction<CheckNotImplementedInstruction>(
+                entry, TaggedValueRef(actual), SnapshotRef(snapshot));
+        builder.emplace_instruction<ReturnInstruction>(
+            entry, TaggedValueRef(check), PointerRef(fp));
+        ASSERT_NO_FATAL_FAILURE(publish_managed_caller(
+            fixture, L"guarded", session, *builder.finalize()));
+
+        EXPECT_EQ(Value::Ellipsis(),
+                  fixture.call(L"guarded", Value::Ellipsis()));
+        EXPECT_EQ(Value::from_smi(42),
+                  fixture.call(L"guarded", Value::from_smi(42)));
+        EXPECT_EQ(Value::from_smi(73),
+                  fixture.call(L"guarded", Value::NotImplemented()));
+    }
+
     TEST(AArch64Execution, ValueGuardChecksTaggedIdentityAcrossCollection)
     {
         PythonJitExecutionFixture fixture;

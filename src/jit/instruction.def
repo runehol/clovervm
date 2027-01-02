@@ -626,6 +626,21 @@ CL_JIT_INSTRUCTION(CheckNotImplemented, CL_JIT_IR_LEVELS(Core),
 #undef CL_JIT_CheckNotImplemented_ATTRIBUTES
 #undef CL_JIT_CheckNotImplemented_OPERANDS
 
+#define CL_JIT_CheckNotImplementedWithSideExit_OPERANDS(                      \
+    fixed, variadic, program_values)                                          \
+    fixed(call_result, ProgramValue, TaggedValue)                             \
+    program_values(side_exit_arguments, SideExit)
+#define CL_JIT_CheckNotImplementedWithSideExit_ATTRIBUTES(attribute)          \
+    attribute(side_exit_region, SideExitRegionId)
+CL_JIT_INSTRUCTION(CheckNotImplementedWithSideExit,
+                   CL_JIT_IR_LEVELS(MachineSSAMachine),
+                   CL_JIT_RESULT(ProgramValue, TaggedValue, ForwardingDef),
+                   CL_JIT_EFFECT_BOUNDS_MAY_TWO(None, SideExit, ControlFlow),
+                   CL_JIT_CheckNotImplementedWithSideExit_OPERANDS,
+                   CL_JIT_CheckNotImplementedWithSideExit_ATTRIBUTES)
+#undef CL_JIT_CheckNotImplementedWithSideExit_ATTRIBUTES
+#undef CL_JIT_CheckNotImplementedWithSideExit_OPERANDS
+
 #define CL_JIT_Snapshot_OPERANDS(fixed, variadic, program_values)              \
     program_values(captured_values, Snapshot)
 #define CL_JIT_Snapshot_ATTRIBUTES(attribute)                                 \

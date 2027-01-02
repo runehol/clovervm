@@ -1053,6 +1053,17 @@ namespace cl::jit
                     break;
                 }
 
+                CL_JIT_MACHINE_INSTRUCTION_CASE(CheckNotImplementedWithSideExit,
+                                                check)
+                {
+                    assembler.cmp(gpr(assignments.input(
+                                      check, check.call_result_operand_index)),
+                                  value_not_implemented);
+                    assembler.b(AArch64Condition::Equal,
+                                side_exit_target(check));
+                    break;
+                }
+
                 CL_JIT_MACHINE_INSTRUCTION_CASE(ValueGuardWithSideExit, guard)
                 {
                     assembler.cmp(gpr(assignments.input(
