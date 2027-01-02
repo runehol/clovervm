@@ -4154,6 +4154,149 @@ def check_errors():
         EXPECT_FALSE(fixture.thread()->has_pending_exception());
     }
 
+    TEST(AArch64Execution, SMIShiftsAndDivmodCanReuseEitherInput)
+    {
+        test::VmTestContext vm;
+        ThreadState::ActivationScope activation_scope(vm.thread());
+        CodeObject *code_object = vm.compile_file(L"pass\n");
+        code_object->function_signature.n_parameters = 2;
+        BytecodeStateOrder order(*code_object);
+        using Op = BinaryArithmeticSMIWithSideExitSubkind;
+        struct Case
+        {
+            Op op;
+            int64_t lhs, rhs, expected, exit_rhs;
+        };
+        constexpr Case cases[] = {
+            {Op::RShiftSMIWithSideExit, -7, 1, -4, 64},
+            {Op::LShiftSMIWithSideExit, -1, 58, value_smi_min, 59},
+            {Op::FloorDivSMIWithSideExit, 7, -3, -3, 0},
+            {Op::ModSMIWithSideExit, 7, -3, -2, 0},
+            // The tagged divisor has zero in its low 32 bits.
+            {Op::FloorDivSMIWithSideExit, 7, 1LL << 27, 0, 0},
+            {Op::ModSMIWithSideExit, 7, 1LL << 27, 7, 0},
+        };
+        CodeCache cache;
+        MachineAddress thunk = cl::detail::MachineAddressAccess::from_pointer(
+            reinterpret_cast<const void *>(&cl_test_guard_exit));
+        for(const Case &test: cases)
+        {
+            SCOPED_TRACE(static_cast<int>(test.op));
+            for(PhysicalRegister dst: {x0, x1})
+            {
+                SCOPED_TRACE(dst == x0 ? "lhs" : "rhs");
+                CompilationSession session{test::compiler_thread()};
+                auto builder = GraphBuilder::machine(session, {});
+                builder.set_bytecode_state_order(order);
+                Block *entry = builder.emplace_block();
+                ParameterInstruction lhs =
+                    builder.emplace_parameter<ParameterInstruction>(entry);
+                ParameterInstruction rhs =
+                    builder.emplace_parameter<ParameterInstruction>(entry);
+                // Only the other input remains live for side-exit recovery.
+                std::array inputs = {ProgramValueRef(dst == x0 ? rhs : lhs)};
+                SideExitRegionId region = make_single_value_exit(
+                    builder, order, BytecodePCOffset{17});
+                auto op = builder.emplace_instruction<
+                    BinaryArithmeticSMIWithSideExitInstruction>(
+                    entry, test.op, TaggedValueRef(lhs), TaggedValueRef(rhs),
+                    inputs, region);
+                MovInstruction move =
+                    builder.emplace_instruction<MovInstruction>(
+                        entry, TaggedValueRef(op));
+                builder.emplace_instruction<BareReturnInstruction>(
+                    entry, TaggedValueRef(move));
+                ControlFlowGraph *graph = builder.finalize();
+                HandAssignedLocations locations;
+                locations.assign_result(lhs.id(), PhysicalLocation::reg(x0));
+                locations.assign_result(rhs.id(), PhysicalLocation::reg(x1));
+                locations.assign_result(op.id(), PhysicalLocation::reg(dst));
+                locations.assign_result(move.id(), PhysicalLocation::reg(x0));
+                auto emission = emit_aarch64_from_cfg(
+                    *graph, std::move(locations).finish(*graph), cache,
+                    side_exit_targets(thunk));
+                ASSERT_TRUE(emission);
+                PublishedCode code = std::move(emission).value();
+                auto run = [&](int64_t right) {
+                    return execute_published_jit(
+                        code, {static_cast<uint64_t>(
+                                   Value::from_smi(test.lhs).as.integer),
+                               static_cast<uint64_t>(
+                                   Value::from_smi(right).as.integer)});
+                };
+                EXPECT_EQ(static_cast<uint64_t>(
+                              Value::from_smi(test.expected).as.integer),
+                          run(test.rhs));
+                EXPECT_EQ(static_cast<uint64_t>(Value::Ellipsis().as.integer),
+                          run(test.exit_rhs));
+            }
+        }
+    }
+
+    TEST(AArch64Execution, SMIShiftsAndDivmodRoundAndRecoverAtBoundaries)
+    {
+        PythonJitExecutionFixture fixture;
+        fixture.execute_module(LR"(
+def left(x, y): return x << y
+def right(x, y): return x >> y
+def divide(x, y): return x // y
+def modulo(x, y): return x % y
+def promoted(x):
+    return left(1, 58) == divide(x, -1) == -x
+def catches(operation, count, error):
+    try:
+        operation(7, count)
+    except error:
+        return True
+    return False
+def errors():
+    return (catches(left, -1, ValueError) and catches(right, -1, ValueError)
+            and catches(divide, 0, ZeroDivisionError)
+            and catches(modulo, 0, ZeroDivisionError))
+)");
+        ASSERT_FALSE(fixture.thread()->has_pending_exception());
+        for(const wchar_t *name: {L"left", L"right", L"divide", L"modulo"})
+        {
+            SCOPED_TRACE(name);
+            ManagedCallObserver observer;
+            ASSERT_TRUE(
+                fixture.jit_compile(name, JitCompilerOptions{&observer}));
+        }
+        auto check = [&](const wchar_t *name, int64_t x, int64_t y,
+                         int64_t expected) {
+            SCOPED_TRACE(name);
+            SCOPED_TRACE(x);
+            SCOPED_TRACE(y);
+            EXPECT_EQ(
+                Value::from_smi(expected),
+                fixture.call(name, Value::from_smi(x), Value::from_smi(y)));
+        };
+        check(L"right", -7, 1, -4);
+        check(L"right", value_smi_min, 63, -1);
+        check(L"right", value_smi_max, 64, 0);
+        check(L"right", -7, 64, -1);
+        check(L"left", value_smi_min, 0, value_smi_min);
+        check(L"left", -1, 58, value_smi_min);
+        check(L"left", 0, 63, 0);
+        check(L"left", 0, 64, 0);
+        for(int64_t a: {-1, 1})
+            for(int64_t b: {-1, 1})
+            {
+                check(L"divide", a * 7, b * 3, a == b ? 2 : -3);
+                check(L"modulo", a * 7, b * 3, a == b ? b : 2 * b);
+                check(L"divide", a * 6, b * 3, a * b * 2);
+                check(L"modulo", a * 6, b * 3, 0);
+            }
+        check(L"divide", value_smi_min, 1, value_smi_min);
+        check(L"modulo", value_smi_min, -1, 0);
+        check(L"divide", value_smi_max, value_smi_min, -1);
+        check(L"modulo", value_smi_max, value_smi_min, -1);
+        EXPECT_EQ(Value::True(),
+                  fixture.call(L"promoted", Value::from_smi(value_smi_min)));
+        EXPECT_EQ(Value::True(), fixture.call(L"errors"));
+        EXPECT_FALSE(fixture.thread()->has_pending_exception());
+    }
+
     TEST(AArch64Execution, UnarySMIExitsPreserveTheOriginalOperand)
     {
         PythonJitExecutionFixture fixture;
