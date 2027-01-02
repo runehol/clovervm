@@ -74,6 +74,22 @@ namespace cl::jit
                               TaggedValueRef receiver, ProgramValueRef selected,
                               const State &state,
                               std::vector<ProgramValueRef> &outputs);
+        enum class FunctionSource
+        {
+            DispatchKey,
+            CachedFunction
+        };
+        struct ManagedCallTarget
+        {
+            TValue<Function> function;
+            FunctionCallAdaptation adaptation;
+            FunctionSource source;
+        };
+        bool supports_managed_call(const BytecodeInstruction &instruction,
+                                   const ManagedCallTarget &target) const;
+        void adapt_positional_arguments(Block *block,
+                                        const ManagedCallTarget &target,
+                                        std::vector<TaggedValueRef> &arguments);
         bool lower_call_positional(Block *block,
                                    const BytecodeInstruction &instruction,
                                    std::span<const ProgramValueRef> inputs,
@@ -92,8 +108,8 @@ namespace cl::jit
         void append_default_arguments(Block *block, TValue<Function> function,
                                       std::vector<TaggedValueRef> &arguments);
         ProgramValueRef
-        emit_managed_call(Block *block, const FunctionCallInlineCache &cache,
-                          TaggedValueRef checked,
+        emit_managed_call(Block *block, const ManagedCallTarget &target,
+                          TaggedValueRef dispatch_key,
                           std::span<const TaggedValueRef> arguments,
                           BytecodePCOffset return_pc);
         bool lower_non_fastpathed_operator(

@@ -647,10 +647,16 @@ namespace cl::jit
                 block, TaggedValueRef(storage), index));
     }
 
-    static bool
-    supports_positional_adaptation(FunctionCallAdaptation adaptation)
+    bool CoreBytecodeTranslator::supports_managed_call(
+        const BytecodeInstruction &instruction,
+        const ManagedCallTarget &target) const
     {
-        switch(adaptation)
+        // Exception search skips suspended compiled frames.
+        if(code_object_.find_exception_handler(instruction.pc_offset()) ||
+           vm_.requires_interpreted_caller(target.function))
+            return false;
+
+        switch(target.adaptation)
         {
             case FunctionCallAdaptation::FixedArity:
             case FunctionCallAdaptation::Defaultable:
@@ -669,21 +675,19 @@ namespace cl::jit
         const FunctionCallInlineCache *cache =
             instruction.function_call_cache();
         assert(cache != nullptr);
-        // Exception search skips suspended compiled frames. Let the
-        // interpreter execute protected calls and handle any exception.
         if(cache->guard.kind != CallTargetGuardKind::ExactCallable ||
-           cache->receiver_binding != ReceiverBinding::None ||
-           code_object_.find_exception_handler(instruction.pc_offset()) ||
-           vm_.requires_interpreted_caller(
-               TValue<Function>::from_oop(cache->function)))
+           cache->receiver_binding != ReceiverBinding::None)
         {
             emit_unsupported(block, instruction, state);
             return false;
         }
 
-        FunctionCallAdaptation adaptation =
-            adaptation_kind(cache->adaptation_entry);
-        if(!supports_positional_adaptation(adaptation))
+        ManagedCallTarget target{TValue<Function>::from_oop(cache->function),
+                                 adaptation_kind(cache->adaptation_entry),
+                                 cache->guard.identity == cache->function
+                                     ? FunctionSource::DispatchKey
+                                     : FunctionSource::CachedFunction};
+        if(!supports_managed_call(instruction, target))
         {
             emit_unsupported(block, instruction, state);
             return false;
@@ -695,21 +699,26 @@ namespace cl::jit
             guard_callable(block, cache->guard, inputs.front(), snapshot);
         std::vector<TaggedValueRef> arguments = collect_positional_arguments(
             block, instruction, *cache, inputs, snapshot, state);
-        switch(adaptation)
+        adapt_positional_arguments(block, target, arguments);
+        outputs.push_back(emit_managed_call(block, target, checked, arguments,
+                                            instruction.next_pc_offset()));
+        return true;
+    }
+
+    void CoreBytecodeTranslator::adapt_positional_arguments(
+        Block *block, const ManagedCallTarget &target,
+        std::vector<TaggedValueRef> &arguments)
+    {
+        switch(target.adaptation)
         {
             case FunctionCallAdaptation::FixedArity:
-                break;
+                return;
             case FunctionCallAdaptation::Defaultable:
-                append_default_arguments(
-                    block, TValue<Function>::from_oop(cache->function),
-                    arguments);
-                break;
+                append_default_arguments(block, target.function, arguments);
+                return;
             case FunctionCallAdaptation::Full:
                 __builtin_unreachable();
         }
-        outputs.push_back(emit_managed_call(block, *cache, checked, arguments,
-                                            instruction.next_pc_offset()));
-        return true;
     }
 
     TaggedValueRef CoreBytecodeTranslator::guard_callable(
@@ -785,29 +794,27 @@ namespace cl::jit
     }
 
     ProgramValueRef CoreBytecodeTranslator::emit_managed_call(
-        Block *block, const FunctionCallInlineCache &cache,
-        TaggedValueRef checked, std::span<const TaggedValueRef> arguments,
+        Block *block, const ManagedCallTarget &target,
+        TaggedValueRef dispatch_key, std::span<const TaggedValueRef> arguments,
         BytecodePCOffset return_pc)
     {
-        CodeObject *target = cache.function->code_object.extract();
-        if(target->has_jit_code() && target->n_freevars == 0)
+        CodeObject *code = target.function.extract()->code_object.extract();
+        if(code->has_jit_code() && code->n_freevars == 0)
         {
             return ProgramValueRef(
                 builder_.emplace_instruction<DirectManagedCallInstruction>(
-                    block, checked, arguments, target->get_jit_code(),
+                    block, dispatch_key, arguments, code->get_jit_code(),
                     return_pc));
         }
         else
         {
-            // A constructor guards the class but calls its cached thunk.
             TaggedValueRef function =
-                cache.guard.identity == cache.function
-                    ? checked
-                    : tagged(emit_constant(block,
-                                           Value::from_oop(cache.function)));
+                target.source == FunctionSource::DispatchKey
+                    ? dispatch_key
+                    : tagged(emit_constant(block, target.function.raw_value()));
             return ProgramValueRef(
                 builder_.emplace_instruction<IndirectManagedCallInstruction>(
-                    block, checked, function, arguments, return_pc));
+                    block, dispatch_key, function, arguments, return_pc));
         }
     }
 
