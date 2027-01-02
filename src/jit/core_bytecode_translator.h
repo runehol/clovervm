@@ -14,8 +14,9 @@
 
 namespace cl
 {
+    enum class BarrierStrategy;
     class VirtualMachine;
-}
+}  // namespace cl
 
 namespace cl::jit
 {
@@ -102,6 +103,15 @@ namespace cl::jit
                                   BytecodePCOffset resume_pc_offset,
                                   const State &state);
 
+        TaggedValueRef guard_attribute_receiver(
+            Block *block, const BytecodeInstruction &instruction, State &state,
+            ProgramValueRef receiver, Shape *shape, ValidityCell *validity);
+        [[nodiscard]] TaggedValueRef
+        emit_write_barrier(Block *block, TaggedValueRef owner,
+                           TaggedValueRef child, BarrierStrategy strategy);
+        void emit_slot_store(Block *block, TaggedValueRef owner,
+                             TaggedValueRef value, StorageLocation location,
+                             BarrierStrategy strategy);
         ProgramValueRef emit_slot_load(Block *block, TaggedValueRef owner,
                                        StorageLocation location);
         ProgramValueRef emit_constant(Block *block, Value value);

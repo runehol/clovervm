@@ -23,6 +23,7 @@
 #include <cstdint>
 #include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace cl::jit
@@ -2000,6 +2001,78 @@ bound(a)
         }
         for(const wchar_t *name: {L"cold", L"bound"})
         {
+            Block *entry = translate(name)->normal_entry_block();
+            EXPECT_EQ(1u, instructions_of_kind(
+                              entry, InstructionKind::ResumeInInterpreter)
+                              .size());
+        }
+    }
+
+    TEST_F(WarmCacheTranslationTest, AttributeStoreProtectsPhysicalOwner)
+    {
+        ASSERT_NO_FATAL_FAILURE(execute(LR"(
+class A:
+    shared = 0
+a = A()
+a.x = 1
+for i in range(32):
+    setattr(a, "pad" + str(i), i)
+a.last = 2
+def first(obj, v): obj.x = v
+def last(obj, v): obj.last = v
+def cold(obj, v): obj.x = v
+def add(obj, v): obj.new = v
+def on_class(obj, v): obj.shared = v
+on_class(A, 3)
+add(A(), 4)
+first(a, 5)
+last(a, 6)
+)"));
+        for(const wchar_t *name: {L"first", L"last"})
+        {
+            SCOPED_TRACE(name);
+            CodeObject *code = code_for(name);
+            const auto &cache =
+                code->inline_caches.attribute_mutation_caches.at(0);
+            auto *graph = translate(name);
+            ASSERT_TRUE(optimize_core_ir(session, *graph));
+            Block *entry = graph->normal_entry_block();
+            bool overflow = cache.plan.storage_kind == StorageKind::Overflow;
+            EXPECT_EQ(std::wstring_view(name) == L"last", overflow);
+            auto stores = instructions_of_kind(
+                entry, overflow ? InstructionKind::StoreOverflowSlot
+                                : InstructionKind::StoreInlineSlot);
+            ASSERT_EQ(1u, stores.size());
+            auto store = stores.front().as<StoreSlotInstruction>();
+            EXPECT_EQ(cache.plan.physical_idx, store.slot_index());
+            auto definition = [&](TaggedValueRef v) {
+                return session.storage()->instruction(v.instruction_id());
+            };
+            auto barrier = definition(store.base())
+                               .as<WriteBarrierChildFirstInstruction>();
+            EXPECT_EQ(store.value().instruction_id(),
+                      barrier.child().instruction_id());
+            Instruction owner = definition(barrier.owner());
+            if(overflow)
+                owner = definition(
+                    owner.as<LoadOverflowStorageInstruction>().base());
+            auto cell = owner.as<ValidityCellGuardInstruction>();
+            auto shape =
+                definition(cell.value()).as<PointerAndShapeGuardInstruction>();
+            EXPECT_EQ(cache.receiver_shape, shape.expected_shape());
+            EXPECT_EQ(cache.lookup_validity_cell, cell.validity());
+            EXPECT_EQ(shape.snapshot().instruction_id(),
+                      cell.snapshot().instruction_id());
+            auto snapshot = session.storage()
+                                ->instruction(cell.snapshot().instruction_id())
+                                .as<SnapshotInstruction>();
+            EXPECT_EQ(Bytecode::StoreAttr,
+                      decode_instruction(*code, snapshot.resume_pc_offset())
+                          .semantic_opcode());
+        }
+        for(const wchar_t *name: {L"cold", L"add", L"on_class"})
+        {
+            SCOPED_TRACE(name);
             Block *entry = translate(name)->normal_entry_block();
             EXPECT_EQ(1u, instructions_of_kind(
                               entry, InstructionKind::ResumeInInterpreter)

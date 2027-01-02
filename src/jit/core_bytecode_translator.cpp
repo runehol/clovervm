@@ -1,6 +1,7 @@
 #include "jit/core_bytecode_translator.h"
 
 #include "builtin_types/module_object.h"
+#include "gc/write_barrier.h"
 #include "import_system/module_global_cache.h"
 #include "object_model/attribute_cache.h"
 #include "object_model/function.h"
@@ -257,19 +258,9 @@ namespace cl::jit
                         return;
                     }
 
-                    SnapshotRef snapshot =
-                        emit_snapshot(block, instruction.pc_offset(), state);
-                    auto shape = builder_.emplace_instruction<
-                        PointerAndShapeGuardInstruction>(
-                        block, tagged(inputs.front()), snapshot,
-                        cache->receiver_shape);
-                    auto checked =
-                        builder_
-                            .emplace_instruction<ValidityCellGuardInstruction>(
-                                block, TaggedValueRef(shape), snapshot,
-                                cache->lookup_validity_cell);
-                    state_tracker_.replace_value(state, inputs.front(),
-                                                 ProgramValueRef(checked));
+                    TaggedValueRef checked = guard_attribute_receiver(
+                        block, instruction, state, inputs.front(),
+                        cache->receiver_shape, cache->lookup_validity_cell);
 
                     if(plan.kind == AttributeReadPlanKind::ConstantValue)
                     {
@@ -285,6 +276,31 @@ namespace cl::jit
                                        plan.storage_owner))));
                     outputs.push_back(
                         emit_slot_load(block, owner, plan.storage_location));
+                    break;
+                }
+            case Bytecode::StoreAttr:
+                {
+                    const AttributeMutationInlineCache *cache =
+                        instruction.attribute_mutation_cache();
+                    assert(cache != nullptr);
+                    const AttributeMutationPlan &plan = cache->plan;
+                    if(cache->receiver_shape == nullptr ||
+                       cache->lookup_validity_cell == nullptr ||
+                       !cache->lookup_validity_cell->is_valid() ||
+                       plan.kind != AttributeMutationPlanKind::StoreExisting ||
+                       plan.storage_owner != nullptr ||
+                       cache->receiver_shape->has_flag(
+                           ShapeFlag::IsClassObject))
+                    {
+                        emit_unsupported(block, instruction, state);
+                        return;
+                    }
+                    TaggedValueRef checked = guard_attribute_receiver(
+                        block, instruction, state, inputs[0],
+                        cache->receiver_shape, cache->lookup_validity_cell);
+                    emit_slot_store(block, checked, tagged(inputs[1]),
+                                    plan.storage_location(),
+                                    BarrierStrategy::ChildFirst);
                     break;
                 }
             case Bytecode::LdaConstant:
@@ -505,6 +521,68 @@ namespace cl::jit
         }
 
         state_tracker_.write(state, instruction.destinations(), outputs);
+    }
+
+    TaggedValueRef CoreBytecodeTranslator::guard_attribute_receiver(
+        Block *block, const BytecodeInstruction &instruction, State &state,
+        ProgramValueRef receiver, Shape *shape, ValidityCell *validity)
+    {
+        SnapshotRef snapshot =
+            emit_snapshot(block, instruction.pc_offset(), state);
+        auto guarded =
+            builder_.emplace_instruction<PointerAndShapeGuardInstruction>(
+                block, tagged(receiver), snapshot, shape);
+        auto checked =
+            builder_.emplace_instruction<ValidityCellGuardInstruction>(
+                block, TaggedValueRef(guarded), snapshot, validity);
+        state_tracker_.replace_value(state, receiver, ProgramValueRef(checked));
+        return TaggedValueRef(checked);
+    }
+
+    void CoreBytecodeTranslator::emit_slot_store(Block *block,
+                                                 TaggedValueRef owner,
+                                                 TaggedValueRef value,
+                                                 StorageLocation location,
+                                                 BarrierStrategy strategy)
+    {
+        StoreSlotSubkind kind = StoreSlotSubkind::StoreInlineSlot;
+        if(location.kind == StorageKind::Overflow)
+        {
+            owner = TaggedValueRef(
+                builder_.emplace_instruction<LoadOverflowStorageInstruction>(
+                    block, owner));
+            kind = StoreSlotSubkind::StoreOverflowSlot;
+        }
+
+        owner = emit_write_barrier(block, owner, value, strategy);
+        builder_.emplace_instruction<StoreSlotInstruction>(
+            block, kind, owner, value,
+            static_cast<uint32_t>(location.physical_idx));
+    }
+
+    TaggedValueRef CoreBytecodeTranslator::emit_write_barrier(
+        Block *block, TaggedValueRef owner, TaggedValueRef child,
+        BarrierStrategy strategy)
+    {
+        switch(strategy)
+        {
+            case BarrierStrategy::ChildFirst:
+                return TaggedValueRef(
+                    builder_
+                        .emplace_instruction<WriteBarrierChildFirstInstruction>(
+                            block, owner, child));
+            case BarrierStrategy::OwnerFirst:
+                return TaggedValueRef(
+                    builder_
+                        .emplace_instruction<WriteBarrierOwnerFirstInstruction>(
+                            block, owner, child));
+            case BarrierStrategy::OwnerOnly:
+                return TaggedValueRef(
+                    builder_
+                        .emplace_instruction<WriteBarrierOwnerOnlyInstruction>(
+                            block, owner));
+        }
+        __builtin_unreachable();
     }
 
     ProgramValueRef
