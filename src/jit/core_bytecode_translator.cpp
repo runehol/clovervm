@@ -2,6 +2,7 @@
 
 #include "builtin_types/module_object.h"
 #include "import_system/module_global_cache.h"
+#include "object_model/attribute_cache.h"
 #include "object_model/function.h"
 #include "object_model/validity_cell.h"
 #include "runtime/call_adaptation.h"
@@ -236,24 +237,54 @@ namespace cl::jit
 
                     // The cell protects the slot location. Rebinding can
                     // change its value while the cell remains valid.
-                    StorageLocation location = cache->slot.storage_location;
-                    const uint32_t index =
-                        static_cast<uint32_t>(location.physical_idx);
-                    if(location.kind == StorageKind::Inline)
+                    outputs.push_back(emit_slot_load(
+                        block, checked, cache->slot.storage_location));
+                    break;
+                }
+            case Bytecode::LoadAttr:
+                {
+                    const AttributeReadInlineCache *cache =
+                        instruction.attribute_read_cache();
+                    assert(cache != nullptr);
+                    const AttributeReadPlan &plan = cache->plan;
+                    if(cache->receiver_shape == nullptr ||
+                       cache->lookup_validity_cell == nullptr ||
+                       !cache->lookup_validity_cell->is_valid() ||
+                       (plan.kind != AttributeReadPlanKind::ReceiverSlot &&
+                        plan.kind != AttributeReadPlanKind::ConstantValue))
                     {
-                        outputs.emplace_back(
-                            builder_
-                                .emplace_instruction<LoadInlineSlotInstruction>(
-                                    block, checked, index));
+                        emit_unsupported(block, instruction, state);
+                        return;
                     }
-                    else
+
+                    SnapshotRef snapshot =
+                        emit_snapshot(block, instruction.pc_offset(), state);
+                    auto shape = builder_.emplace_instruction<
+                        PointerAndShapeGuardInstruction>(
+                        block, tagged(inputs.front()), snapshot,
+                        cache->receiver_shape);
+                    auto checked =
+                        builder_
+                            .emplace_instruction<ValidityCellGuardInstruction>(
+                                block, TaggedValueRef(shape), snapshot,
+                                cache->lookup_validity_cell);
+                    state_tracker_.replace_value(state, inputs.front(),
+                                                 ProgramValueRef(checked));
+
+                    if(plan.kind == AttributeReadPlanKind::ConstantValue)
                     {
-                        auto storage = builder_.emplace_instruction<
-                            LoadOverflowStorageInstruction>(block, checked);
-                        outputs.emplace_back(builder_.emplace_instruction<
-                                             LoadOverflowSlotInstruction>(
-                            block, TaggedValueRef(storage), index));
+                        outputs.push_back(
+                            emit_constant(block, plan.constant_or_getter));
+                        break;
                     }
+
+                    TaggedValueRef owner(checked);
+                    if(plan.storage_owner != nullptr)
+                        owner = tagged(emit_constant(
+                            block, Value::from_oop(const_cast<Object *>(
+                                       plan.storage_owner))));
+                    outputs.push_back(
+                        emit_slot_load(block, owner, plan.storage_location));
                     break;
                 }
             case Bytecode::LdaConstant:
@@ -474,6 +505,23 @@ namespace cl::jit
         }
 
         state_tracker_.write(state, instruction.destinations(), outputs);
+    }
+
+    ProgramValueRef
+    CoreBytecodeTranslator::emit_slot_load(Block *block, TaggedValueRef owner,
+                                           StorageLocation location)
+    {
+        const uint32_t index = static_cast<uint32_t>(location.physical_idx);
+        if(location.kind == StorageKind::Inline)
+            return ProgramValueRef(
+                builder_.emplace_instruction<LoadInlineSlotInstruction>(
+                    block, owner, index));
+        auto storage =
+            builder_.emplace_instruction<LoadOverflowStorageInstruction>(block,
+                                                                         owner);
+        return ProgramValueRef(
+            builder_.emplace_instruction<LoadOverflowSlotInstruction>(
+                block, TaggedValueRef(storage), index));
     }
 
     bool CoreBytecodeTranslator::lower_call_positional(

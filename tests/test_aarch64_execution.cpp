@@ -2675,6 +2675,53 @@ def augmented_xor_immediate(a):
                   std::get<RegisterAllocationError>(result.error()));
     }
 
+    TEST(AArch64Execution, AttributeReadReloadsSlotsAndExitsOnLookupChanges)
+    {
+        PythonJitExecutionFixture fixture;
+        fixture.execute_module(LR"(
+class A:
+    shared = 17
+class B:
+    x = 81
+a = A()
+a.x = 42
+for i in range(32):
+    setattr(a, "pad" + str(i), i)
+a.last = 37
+def overflow(obj): return obj.last
+def own(obj): return obj.x
+def inherited(obj): return obj.shared
+def constant(obj): return obj.__class__
+def check():
+    assert overflow(a) == 37
+    a.last = 71
+    assert overflow(a) == 71
+    assert own(a) == 42
+    a.x = 73
+    assert own(a) == 73
+    assert inherited(a) == 17
+    assert constant(a) is A
+    assert constant(B()) is B
+    A.shared = 22
+    assert inherited(a) == 22
+    A.x = property(lambda self: 93)
+    assert own(a) == 93
+    return own(B())
+overflow(a)
+own(a)
+inherited(a)
+constant(a)
+)");
+        ASSERT_FALSE(fixture.thread()->has_pending_exception());
+        const auto &cache = fixture.code_object(L"overflow")
+                                ->inline_caches.attribute_read_caches.at(0);
+        ASSERT_EQ(StorageKind::Overflow, cache.plan.storage_location.kind);
+        for(const wchar_t *name:
+            {L"own", L"inherited", L"constant", L"overflow"})
+            ASSERT_TRUE(fixture.jit_compile(name));
+        EXPECT_EQ(Value::from_smi(81), fixture.call(L"check"));
+    }
+
     TEST(AArch64Execution, GlobalReadReloadsOverflowAfterCollectionAndRebinding)
     {
         PythonJitExecutionFixture fixture;

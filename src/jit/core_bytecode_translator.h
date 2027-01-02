@@ -102,6 +102,8 @@ namespace cl::jit
                                   BytecodePCOffset resume_pc_offset,
                                   const State &state);
 
+        ProgramValueRef emit_slot_load(Block *block, TaggedValueRef owner,
+                                       StorageLocation location);
         ProgramValueRef emit_constant(Block *block, Value value);
         BlockEdge *make_state_edge(Block *source, BytecodeBlockId target,
                                    const State &state);

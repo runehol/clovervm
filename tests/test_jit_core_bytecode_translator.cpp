@@ -1939,6 +1939,74 @@ builtin()
         }
     }
 
+    TEST_F(WarmCacheTranslationTest, AttributeReadGuardsShapeAndLookupAtLoad)
+    {
+        ASSERT_NO_FATAL_FAILURE(execute(LR"(
+class A:
+    shared = 17
+    def method(self): return 5
+a = A()
+a.x = 42
+def own(obj): return obj.x
+def inherited(obj): return obj.shared
+def constant(obj): return obj.__class__
+def cold(obj): return obj.x
+def bound(obj): return obj.method
+own(a)
+inherited(a)
+constant(a)
+bound(a)
+)"));
+        for(const wchar_t *name: {L"own", L"inherited", L"constant"})
+        {
+            SCOPED_TRACE(name);
+            CodeObject *code = code_for(name);
+            const auto &cache = code->inline_caches.attribute_read_caches.at(0);
+            ControlFlowGraph *graph = translate(name);
+            ASSERT_TRUE(optimize_core_ir(session, *graph));
+            Block *entry = graph->normal_entry_block();
+            auto shapes = instructions_of_kind(
+                entry, InstructionKind::PointerAndShapeGuard);
+            auto cells =
+                instructions_of_kind(entry, InstructionKind::ValidityCellGuard);
+            ASSERT_EQ(1u, shapes.size());
+            ASSERT_EQ(1u, cells.size());
+            auto shape = shapes.front().as<ShapeGuardInstruction>();
+            auto cell = cells.front().as<ValidityCellGuardInstruction>();
+            EXPECT_EQ(cache.receiver_shape, shape.expected_shape());
+            EXPECT_EQ(cache.lookup_validity_cell, cell.validity());
+            EXPECT_EQ(shape.snapshot().instruction_id(),
+                      cell.snapshot().instruction_id());
+            auto snapshot = session.storage()
+                                ->instruction(shape.snapshot().instruction_id())
+                                .as<SnapshotInstruction>();
+            EXPECT_EQ(Bytecode::LoadAttr,
+                      decode_instruction(*code, snapshot.resume_pc_offset())
+                          .semantic_opcode());
+            EXPECT_TRUE(instructions_of_kind(
+                            entry, InstructionKind::ResumeInInterpreter)
+                            .empty());
+            if(cache.plan.kind == AttributeReadPlanKind::ReceiverSlot)
+            {
+                InstructionKind kind =
+                    cache.plan.storage_location.kind == StorageKind::Inline
+                        ? InstructionKind::LoadInlineSlot
+                        : InstructionKind::LoadOverflowSlot;
+                auto loads = instructions_of_kind(entry, kind);
+                ASSERT_EQ(1u, loads.size());
+                EXPECT_EQ(cache.plan.storage_location.physical_idx,
+                          loads.front().as<LoadSlotInstruction>().slot_index());
+            }
+        }
+        for(const wchar_t *name: {L"cold", L"bound"})
+        {
+            Block *entry = translate(name)->normal_entry_block();
+            EXPECT_EQ(1u, instructions_of_kind(
+                              entry, InstructionKind::ResumeInInterpreter)
+                              .size());
+        }
+    }
+
     TEST_F(WarmCacheTranslationTest, GlobalOverflowUsesStorageRelativeIndex)
     {
         std::wstring source;
