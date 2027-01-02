@@ -2894,6 +2894,71 @@ def read(): return a.x
         EXPECT_EQ(Value::from_smi(42), fixture.call(L"read"));
     }
 
+    TEST(AArch64Execution, LoadMethodRecoversBoundAndUnboundCalls)
+    {
+        PythonJitExecutionFixture fixture;
+        fixture.execute_module(LR"(
+def plus_one(x): return x + 1
+def plus_two(x): return x + 2
+class A:
+    def method(self, x): return self.base + x
+    static = staticmethod(plus_one)
+a = A()
+b = A()
+a.base = 10
+b.base = 20
+a.own = plus_one
+b.own = plus_two
+def bound(obj): return obj.method(3)
+def static_call(obj): return obj.static(3)
+def own(obj): return obj.own(3)
+def constant(obj): return obj.__class__()
+bound(a)
+static_call(a)
+own(a)
+constant(a)
+def check():
+    assert bound(b) == 23
+    assert static_call(b) == 4
+    assert own(b) == 5
+    assert constant(b).__class__ is A
+    a.own = plus_two
+    assert own(a) == 5
+    a.method = plus_one
+    assert bound(a) == 4
+    A.static = staticmethod(plus_two)
+    assert static_call(b) == 5
+    A.method = lambda self, x: x + 40
+    return bound(b)
+)");
+        ASSERT_FALSE(fixture.thread()->has_pending_exception());
+        for(const wchar_t *name:
+            {L"bound", L"static_call", L"own", L"constant"})
+            ASSERT_TRUE(fixture.jit_compile(name));
+        EXPECT_EQ(Value::from_smi(43), fixture.call(L"check"));
+    }
+
+    TEST(AArch64Execution, LoadMethodKeepsBindingAcrossArgumentEvaluation)
+    {
+        PythonJitExecutionFixture fixture;
+        fixture.execute_module(LR"(
+class A:
+    def method(self, x): return x + 1
+a = A()
+def replace(obj):
+    obj.method = lambda x: x + 2
+    return 40
+def invoke(obj): return obj.method(replace(obj))
+invoke(A())
+def check():
+    assert invoke(a) == 41
+    return invoke(a)
+)");
+        ASSERT_FALSE(fixture.thread()->has_pending_exception());
+        ASSERT_TRUE(fixture.jit_compile(L"invoke"));
+        EXPECT_EQ(Value::from_smi(42), fixture.call(L"check"));
+    }
+
     TEST(AArch64Execution, AttributeReadReloadsSlotsAndExitsOnLookupChanges)
     {
         PythonJitExecutionFixture fixture;
