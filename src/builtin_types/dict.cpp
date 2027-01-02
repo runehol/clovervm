@@ -282,9 +282,9 @@ namespace cl
                                                   ShapeKey container_key,
                                                   ShapeKey key_key)
     {
-        return vm->shape_for_key(container_key) ==
-                   vm->exact_dict_string_key_shape() &&
-               vm->shape_for_key(key_key)->get_class() == vm->str_class();
+        return container_key ==
+                   ShapeKey::from_shape(vm->exact_dict_string_key_shape()) &&
+               key_key == ShapeKey::from_shape(vm->str_instance_root_shape());
     }
 
     static TrustedResolution resolve_trusted_dict_getitem_handler(
@@ -298,8 +298,9 @@ namespace cl
         }
         if(trusted_dict_str_key_shapes_match(vm, container_key, key_key))
         {
-            return TrustedResolution::call_trusted(
-                trusted_dict_getitem_str_handler);
+            return TrustedHandlerDefinition<
+                trusted_dict_getitem_str_handler,
+                TrustedHandlerEffects::MayRaise>::resolution();
         }
         return TrustedResolution::no_trusted_handler_call_untrusted();
     }
@@ -315,8 +316,9 @@ namespace cl
         }
         if(trusted_dict_str_key_shapes_match(vm, container_key, key_key))
         {
-            return TrustedResolution::call_trusted(
-                trusted_dict_contains_str_handler);
+            return TrustedHandlerDefinition<
+                trusted_dict_contains_str_handler,
+                TrustedHandlerEffects::None>::resolution();
         }
         return TrustedResolution::no_trusted_handler_call_untrusted();
     }
@@ -332,8 +334,10 @@ namespace cl
         }
         if(trusted_dict_str_key_shapes_match(vm, container_key, key_key))
         {
-            return TrustedResolution::call_trusted(
-                trusted_dict_setitem_str_handler);
+            return TrustedHandlerDefinition<
+                trusted_dict_setitem_str_handler,
+                TrustedHandlerEffects::MutateExistingObjects |
+                    TrustedHandlerEffects::Allocate>::resolution();
         }
         return TrustedResolution::no_trusted_handler_call_untrusted();
     }
@@ -349,8 +353,10 @@ namespace cl
         }
         if(trusted_dict_str_key_shapes_match(vm, container_key, key_key))
         {
-            return TrustedResolution::call_trusted(
-                trusted_dict_delitem_str_handler);
+            return TrustedHandlerDefinition<
+                trusted_dict_delitem_str_handler,
+                TrustedHandlerEffects::MayRaise |
+                    TrustedHandlerEffects::MutateExistingObjects>::resolution();
         }
         return TrustedResolution::no_trusted_handler_call_untrusted();
     }
