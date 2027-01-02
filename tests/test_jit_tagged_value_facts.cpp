@@ -22,6 +22,11 @@ namespace cl::jit
         EXPECT_EQ(value_tag_mask, boolean.mask());
         EXPECT_EQ(value_boolean_tag, boolean.expected());
 
+        TaggedValueClass absent = TaggedValueClass::not_present();
+        EXPECT_EQ(TaggedValueClassKind::MaskedEqual, absent.kind());
+        EXPECT_EQ(value_tag_mask, absent.mask());
+        EXPECT_EQ(value_not_present, absent.expected());
+
         TaggedValueClass pointer = TaggedValueClass::pointer();
         EXPECT_EQ(TaggedValueClassKind::MaskedNonZero, pointer.kind());
         EXPECT_EQ(value_ptr_mask, pointer.mask());
@@ -299,6 +304,39 @@ namespace cl::jit
                                        .as<BareReturnInstruction>()
                                        .return_value()
                                        .instruction_id());
+    }
+
+    TEST(JitTaggedValueGuardSimplification, RemovesGuardProvedByNotPresent)
+    {
+        CompilationSession session{test::compiler_thread()};
+        auto builder = GraphBuilder::core(session);
+        Block *entry = builder.emplace_block();
+        NotPresentInstruction absent =
+            builder.emplace_instruction<NotPresentInstruction>(entry);
+        SnapshotInstruction snapshot =
+            builder.emplace_instruction<SnapshotInstruction>(
+                entry, std::span<const ProgramValueRef>{}, BytecodePCOffset{7});
+        InlineTagGuardInstruction guard =
+            builder.emplace_instruction<InlineTagGuardInstruction>(
+                entry, TaggedValueRef(absent), SnapshotRef(snapshot),
+                TaggedValueClass::not_present());
+        builder.emplace_instruction<BareReturnInstruction>(
+            entry, TaggedValueRef(guard));
+        ControlFlowGraph *graph = builder.finalize();
+
+        GraphQueries queries =
+            graph->prepare_queries(GraphQuery::TaggedValueFacts);
+        EXPECT_EQ(TaggedValueSet::from_inline_tag(value_not_present),
+                  queries.tagged_value_facts_of(ProgramValueRef(absent)));
+
+        ASSERT_TRUE(optimize_core_ir(session, *graph));
+        EXPECT_TRUE(guard.is_poisoned());
+        EXPECT_TRUE(snapshot.is_poisoned());
+        ASSERT_EQ(2u, entry->instructions().size());
+        EXPECT_EQ(absent.id(), entry->instruction_at(1)
+                                   .as<BareReturnInstruction>()
+                                   .return_value()
+                                   .instruction_id());
     }
 
     TEST(JitTaggedValueGuardSimplification, RetainsGuardForUnknownParameter)
